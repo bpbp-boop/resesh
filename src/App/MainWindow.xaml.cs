@@ -110,6 +110,10 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         _powerMonitor = new Interop.SystemPowerMonitor(
             WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue);
         _powerMonitor.Changed += UpdateWindowHidden;
+        // Changed reports minimize and restore; activation is the fallback for a restore and
+        // tracks whether the window is in front (for cursor blinking and decorative pulses).
+        AppWindow.Changed += (_, _) => UpdateWindowHidden();
+        Activated += (_, e) => UpdateWindowActivation(e.WindowActivationState != WindowActivationState.Deactivated);
         InitializeTitleBar();
         InitializeNarrowLayout();
         AttachGroupView(ViewModel.Groups[0]);
@@ -772,10 +776,6 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         // Re-assert regions on every activation: layout changes elsewhere in the window
         // (e.g. opening a second split group) can disturb the non-client drag region.
         Activated += (_, _) => UpdateTitleBarRegions();
-        // Changed reports minimize and restore; activation is the fallback for a restore and
-        // tracks whether the window is in front (for cursor blinking and decorative pulses).
-        AppWindow.Changed += (_, _) => UpdateWindowHidden();
-        Activated += (_, e) => UpdateWindowActivation(e.WindowActivationState != WindowActivationState.Deactivated);
         // The center/right blocks move without AppTitleBar itself resizing (e.g. the
         // MenuBar collapsing items), so track them individually too.
         TitleBarMenus.SizeChanged += (_, _) => UpdateTitleBarRegions();
