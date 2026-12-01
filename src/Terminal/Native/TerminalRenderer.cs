@@ -834,7 +834,7 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         IntPtr surface = IntPtr.Zero;
         var getBuffer = (delegate* unmanaged[Stdcall]<IntPtr, uint, Guid*, IntPtr*, int>)(*(IntPtr**)swapChain)[9];
         var hr = getBuffer(swapChain, 0, &iid, &surface);
-        System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(hr);
+        new SharpGen.Runtime.Result(hr).CheckError();
         return new ID3D11Texture2D(surface);
     }
 

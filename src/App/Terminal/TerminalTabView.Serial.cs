@@ -173,7 +173,7 @@ public sealed partial class TerminalTabView
             {
                 checking = false;
             }
-            if (!ReferenceEquals(_serialPortWatch, timer) || _disposed || connection.Token.IsCancellationRequested)
+            if (!ReferenceEquals(_serialPortWatch, timer) || _disposed || _systemSuspended || connection.Token.IsCancellationRequested)
                 return;
             StopSerialPortWatch();
             _serialConnectFromWatch = true;

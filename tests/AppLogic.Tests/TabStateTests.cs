@@ -245,7 +245,7 @@ public sealed class TabStateTests
     }
 
     [Fact]
-    public void ChromeVisibilityAndAnimationsPauseWhenHiddenParkedOrInactive()
+    public void ChromeVisibilityAndAnimationsPauseWhenHiddenInBackgroundOrInactive()
     {
         var tab = Local();
         var changes = new List<string?>();

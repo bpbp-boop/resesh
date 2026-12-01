@@ -249,10 +249,19 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
                 return;
             _loaded = true;
             _visible = Visibility == Visibility.Visible;
+            RefreshCaretBlinkPreference();
+            SyncBlinkTimer();
             AttachSwapChain();
             Relayout();
             if (_visible && !_renderingPaused)
+            {
                 PrimeSwapChain();
+                if (_visualAnnotationsStale)
+                {
+                    _visualAnnotationsStale = false;
+                    QueueAnnotations();
+                }
+            }
             RequestFrame();
         };
         Unloaded += (_, _) =>
@@ -1047,6 +1056,8 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private void SetFocused(bool focused)
     {
         _focused = focused;
+        if (focused)
+            RefreshCaretBlinkPreference();
         // Settles first: focus moving between the surface, its text box and the find field
         // raises a lost/got pair that is not a focus change for the program.
         DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReportFocus);

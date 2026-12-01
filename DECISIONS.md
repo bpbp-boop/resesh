@@ -3094,9 +3094,11 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   the machine (~9 ms per call on a 374-process host), polled every 2 seconds per local tab.
   Replaced with `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`
   (~0.08 ms/call, ~113× faster) driven by one shared Windows Job Object I/O Completion Port
-  (`JobObjectAssociateCompletionPortInformation`), eliminating the 2-second timer completely
-  (150 ms one-shot debounce on process arrival/exit; polling retained only as a fallback if IOCP
-  attachment fails).
+  (`JobObjectAssociateCompletionPortInformation`) as the fast path (150 ms one-shot debounce on
+  process arrival/exit) paired with one coalesced 30-second reconciliation timer across eligible
+  local tabs since job completion notifications are best-effort on Windows (stops completely on
+  suspend or when no visible/agent-active local tabs remain; 2-second polling retained only if
+  IOCP attachment fails).
 - **Terminal cursor blink, window deactivation, and paused rendering**: WinUI `GotFocus`/`LostFocus`
   stay focused across window deactivation, so `_blinkTimer` kept redrawing every 530 ms behind
   other apps, and `ApplyEffects` could restart it while paused. `NativeTerminalSurface` now tracks

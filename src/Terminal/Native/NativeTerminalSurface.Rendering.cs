@@ -159,10 +159,15 @@ public sealed unsafe partial class NativeTerminalSurface
     [DllImport("user32.dll")]
     private static extern uint GetCaretBlinkTime();
 
+    // Cached so ApplyEffects doesn't P/Invoke on every frame; refreshed on focus/activation.
+    private bool _caretBlinkEnabled = GetCaretBlinkTime() != uint.MaxValue;
+
+    private void RefreshCaretBlinkPreference() => _caretBlinkEnabled = GetCaretBlinkTime() != uint.MaxValue;
+
     private bool ShouldBlink(in GhosttyFrameInfo info) =>
         !_disposed && !_renderingPaused && _visible && _loaded
         && EffectiveFocused && info.CursorBlinking != 0 && info.CursorVisible != 0
-        && GetCaretBlinkTime() != uint.MaxValue;
+        && _caretBlinkEnabled;
 
     private void SyncBlinkTimer()
     {
@@ -362,6 +367,8 @@ public sealed unsafe partial class NativeTerminalSurface
         if (_windowActive == active || _disposed)
             return;
         _windowActive = active;
+        if (active)
+            RefreshCaretBlinkPreference();
         _cursorBlinkOn = true;
         SyncBlinkTimer();
         DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReportFocus);

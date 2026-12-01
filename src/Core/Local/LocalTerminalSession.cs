@@ -52,12 +52,14 @@ public sealed class LocalTerminalSession : ITerminalBackend
     /// Never raised for a local <see cref="Stop"/>/<see cref="Dispose"/>.</summary>
     public event Action<int>? Exited;
 
-    /// <summary>Raised on the shared job-monitor thread whenever a process starts or exits
-    /// inside this shell's job object. Eliminates periodic polling for local agent detection.</summary>
+    /// <summary>Best-effort notification raised on the shared job-monitor thread when a process
+    /// starts or exits inside this shell's job object. Windows does not guarantee delivery of
+    /// every job completion packet under load, so callers treat this as the fast path and pair
+    /// it with low-frequency reconciliation.</summary>
     public event Action? JobProcessesChanged;
 
     /// <summary>True when Windows job-object completion notifications are active for this shell
-    /// and <see cref="JobProcessesChanged"/> will fire on process arrival/exit.</summary>
+    /// and <see cref="JobProcessesChanged"/> provides best-effort process arrival/exit events.</summary>
     public bool SupportsJobProcessEvents { get; private set; }
 
     /// <summary>Diagnostic hook (DEBUG builds wire this to a trace log).</summary>
