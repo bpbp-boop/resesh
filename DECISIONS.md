@@ -3077,11 +3077,15 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
 
 - **Compositor animations (`AgentPulse`, indeterminate `ProgressBar`)**: `AgentPulse`'s
   `IterationBehavior.Forever` opacity animation woke `dwmcorei.dll` every VSync (~5.1% of a core
-  while behind other windows and ~1.8% even when minimized). `TabViewModel` now exposes
-  `IsChromeVisible` (false when parked, minimized, display-off, locked, or suspended) and
-  `IsChromeAnimated` (also false when the host window is deactivated). `AgentPulse` also hooks
-  `Loaded`/`Unloaded` so recycled containers never leak compositor animations, and
-  `RemoteSessionsDialog` keeps `Progress.IsIndeterminate` off while collapsed.
+  and ~2.5% GPU 3D engine while active, ~5.1% CPU while behind other windows, and ~1.8% even when
+  minimized). `TabViewModel` now exposes `IsChromeVisible` (false when parked, minimized,
+  display-off, locked, or suspended) and `IsChromeAnimated` (also false when the host window is
+  deactivated). `AgentPulse` now drives `Visual.Opacity` via one shared 4 Hz (250 ms) stepped
+  `DispatcherQueueTimer` per UI thread (`AgentPulseClock`, 6-step cosine breath between 1.0 and
+  0.30 over 1.5 s) rather than a continuous 60/120 Hz `ScalarKeyFrameAnimation`, cutting active
+  compositor/GPU commits by 15×–30× and stopping completely when no pulsing tab is active,
+  loaded, or animated. `AgentPulse` also hooks `Loaded`/`Unloaded` so recycled containers never
+  leak timers, and `RemoteSessionsDialog` keeps `Progress.IsIndeterminate` off while collapsed.
 - **Display-off, session lock, and Modern Standby**: `AppWindow.IsVisible` and
   `OverlappedPresenterState` stay visible/restored when the screen turns off, the session locks,
   or Windows 11 enters Modern Standby. `SystemPowerMonitor` registers

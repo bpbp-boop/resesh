@@ -13,6 +13,7 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Core/Resesh.Core.csproj" />
     <!-- Execute the production view models without loading a WinUI application. -->
+    <Compile Include="../../src/App/AgentPulseClock.cs" Link="AgentPulseClock.cs" />
     <Compile Include="../../src/App/Controls/TransferProgressBuffer.cs" Link="Controls/TransferProgressBuffer.cs" />
     <Compile Include="../../src/App/Controls/FilePaneActivity.cs" Link="Controls/FilePaneActivity.cs" />
     <Compile Include="../../src/App/Interop/TaskbarRelaunchPlan.cs" Link="Interop/TaskbarRelaunchPlan.cs" />
