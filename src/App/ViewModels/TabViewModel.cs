@@ -461,6 +461,8 @@ public sealed partial class TabViewModel : ObservableObject
     }
 
     private bool _isInBackgroundWorkspace;
+    private bool _isWindowHidden;
+    private bool _isWindowActive = true;
 
     /// <summary>The tab belongs to a workspace its window is not showing. It stays connected
     /// but nobody can see it, even when it is its group's selected tab.</summary>
@@ -469,10 +471,48 @@ public sealed partial class TabViewModel : ObservableObject
         get => _isInBackgroundWorkspace;
         set
         {
-            if (SetProperty(ref _isInBackgroundWorkspace, value) && IsOnScreen)
-                HasUnseenOutput = false; // its workspace came back with it on show
+            if (SetProperty(ref _isInBackgroundWorkspace, value))
+            {
+                if (IsOnScreen)
+                    HasUnseenOutput = false; // its workspace came back with it on show
+                OnPropertyChanged(nameof(IsChromeVisible));
+                OnPropertyChanged(nameof(IsChromeAnimated));
+            }
         }
     }
+
+    /// <summary>True while the host window is minimized, hidden, locked, display-off, or suspended.</summary>
+    public bool IsWindowHidden
+    {
+        get => _isWindowHidden;
+        set
+        {
+            if (SetProperty(ref _isWindowHidden, value))
+            {
+                OnPropertyChanged(nameof(IsChromeVisible));
+                OnPropertyChanged(nameof(IsChromeAnimated));
+            }
+        }
+    }
+
+    /// <summary>True while the host window is the active foreground window.</summary>
+    public bool IsWindowActive
+    {
+        get => _isWindowActive;
+        set
+        {
+            if (SetProperty(ref _isWindowActive, value))
+                OnPropertyChanged(nameof(IsChromeAnimated));
+        }
+    }
+
+    /// <summary>True while this tab's header chrome can actually be seen on screen.</summary>
+    public bool IsChromeVisible => !IsInBackgroundWorkspace && !IsWindowHidden;
+
+    /// <summary>True while continuous decorative animations on this tab's header (such as the
+    /// agent working pulse) should run. Pausing them when the window is deactivated or hidden
+    /// stops the compositor waking at 60/120 Hz behind other apps.</summary>
+    public bool IsChromeAnimated => IsChromeVisible && IsWindowActive;
 
     /// <summary>The tab's content is on screen: its group's selected tab in the shown workspace.</summary>
     public bool IsOnScreen => IsActive && !IsInBackgroundWorkspace;

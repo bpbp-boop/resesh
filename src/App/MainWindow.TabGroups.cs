@@ -47,16 +47,31 @@ public sealed partial class MainWindow
     }
 
     public bool IsWindowHidden { get; private set; }
+    public bool IsWindowActive { get; private set; } = !Program.Profile.IsBackground;
+    public bool IsSystemSuspended => _powerMonitor.IsSuspended;
+    private bool _lastSyncedSuspended;
 
-    /// <summary>A minimized or hidden window shows nothing, so its terminals stop drawing
-    /// until it is back on screen.</summary>
-    private void UpdateWindowHidden()
+    private void UpdateWindowActivation(bool active)
+    {
+        var changed = IsWindowActive != active;
+        IsWindowActive = active;
+        UpdateWindowHidden(forceSync: changed);
+    }
+
+    /// <summary>A minimized, hidden, display-off, locked, or suspended window shows nothing,
+    /// so its terminals stop drawing and its animations/timers pause until it is back on screen.</summary>
+    private void UpdateWindowHidden() => UpdateWindowHidden(forceSync: false);
+
+    private void UpdateWindowHidden(bool forceSync)
     {
         var hidden = !AppWindow.IsVisible
-            || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
-        if (hidden == IsWindowHidden)
+            || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }
+            || _powerMonitor.IsSystemInactive;
+        var suspended = _powerMonitor.IsSuspended;
+        if (!forceSync && hidden == IsWindowHidden && suspended == _lastSyncedSuspended)
             return;
         IsWindowHidden = hidden;
+        _lastSyncedSuspended = suspended;
         foreach (var groupView in _groupViews.Values)
             groupView.SyncTerminalVisibility();
     }

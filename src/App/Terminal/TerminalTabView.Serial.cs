@@ -11,6 +11,8 @@ namespace Resesh.App.Terminal;
 public sealed partial class TerminalTabView
 {
     private static readonly TimeSpan SerialPortPollInterval = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan SerialPortBackoffAfter = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan SerialPortBackoffInterval = TimeSpan.FromSeconds(5);
     // PnP can remove COMx from SERIALCOMM slightly after ReadFile fails on unplug, and
     // create the registry entry slightly before the driver accepts CreateFile on replug.
     private static readonly TimeSpan[] SerialUnplugSettleDelays =
@@ -21,6 +23,7 @@ public sealed partial class TerminalTabView
     private DispatcherQueueTimer? _serialPortWatch;
     private string? _watchedSerialPort;
     private TerminalConnectionLifetime? _watchedConnection;
+    private long _serialWatchStartedTicks;
     private bool _serialConnectFromWatch;
     private int _serialWatchRetries;
 
@@ -136,6 +139,7 @@ public sealed partial class TerminalTabView
         StopSerialPortWatch();
         var timer = DispatcherQueue.CreateTimer();
         timer.Interval = SerialPortPollInterval;
+        _serialWatchStartedTicks = Environment.TickCount64;
         var checking = false;
         timer.OnTickAsync(async () =>
         {
@@ -144,6 +148,13 @@ public sealed partial class TerminalTabView
                 if (ReferenceEquals(_serialPortWatch, timer))
                     StopSerialPortWatch();
                 return;
+            }
+            if (_systemSuspended)
+                return;
+            if (timer.Interval == SerialPortPollInterval
+                && Environment.TickCount64 - _serialWatchStartedTicks >= (long)SerialPortBackoffAfter.TotalMilliseconds)
+            {
+                timer.Interval = SerialPortBackoffInterval;
             }
             if (checking)
                 return;
@@ -162,7 +173,7 @@ public sealed partial class TerminalTabView
             {
                 checking = false;
             }
-            if (!ReferenceEquals(_serialPortWatch, timer) || _disposed || connection.Token.IsCancellationRequested)
+            if (!ReferenceEquals(_serialPortWatch, timer) || _disposed || _systemSuspended || connection.Token.IsCancellationRequested)
                 return;
             StopSerialPortWatch();
             _serialConnectFromWatch = true;
@@ -171,7 +182,23 @@ public sealed partial class TerminalTabView
         _serialPortWatch = timer;
         _watchedSerialPort = portName;
         _watchedConnection = connection;
-        timer.Start();
+        if (!_systemSuspended)
+            timer.Start();
+    }
+
+    private void UpdateSerialPortWatchForSuspend(bool suspended)
+    {
+        if (_serialPortWatch is not { } timer)
+            return;
+        if (suspended)
+        {
+            timer.Stop();
+            return;
+        }
+        _serialWatchStartedTicks = Environment.TickCount64;
+        timer.Interval = SerialPortPollInterval;
+        if (!timer.IsRunning)
+            timer.Start();
     }
 
     /// <summary>Keeps an active port watch aligned if the user edits the session's protocol or

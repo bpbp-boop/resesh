@@ -33,12 +33,17 @@ public class AgentLocalDetectionTests
         };
 
         var local = new LocalTerminalSession();
+        TaskCompletionSource? jobEvent = null;
+        local.JobProcessesChanged += () => Volatile.Read(ref jobEvent)?.TrySetResult();
         try
         {
             local.Start(session, 80, 24);
+            Assert.True(local.SupportsJobProcessEvents);
             Assert.Contains("cmd", local.GetJobProcessNames(), StringComparer.OrdinalIgnoreCase);
             Assert.Null(AgentDetection.FromProcessNames(local.GetJobProcessNames()));
 
+            var childEvent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref jobEvent, childEvent);
             local.Write(System.Text.Encoding.UTF8.GetBytes("\"" + fakeAgent + "\" -t 127.0.0.1\r\n"));
 
             var deadline = DateTime.UtcNow.AddSeconds(30);
@@ -51,6 +56,8 @@ public class AgentLocalDetectionTests
                 await Task.Delay(200);
             }
 
+            var notified = await Task.WhenAny(childEvent.Task, Task.Delay(TimeSpan.FromSeconds(5))) == childEvent.Task;
+            Assert.True(notified, "Expected JobProcessesChanged notification after child process started.");
             Assert.Equal("claude", AgentDetection.FromProcessNames(names));
             Assert.Contains("cmd", names, StringComparer.OrdinalIgnoreCase);
 

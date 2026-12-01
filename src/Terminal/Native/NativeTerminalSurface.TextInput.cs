@@ -18,6 +18,7 @@ namespace Resesh.Terminal.Native;
 public sealed partial class NativeTerminalSurface
 {
     private readonly TextBox _textInput = new();
+    private readonly TranslateTransform _textInputTransform = new();
     private readonly SolidColorBrush _textInputForeground = new();
     private readonly SolidColorBrush _textInputBackground = new();
     private bool _composing;
@@ -42,6 +43,7 @@ public sealed partial class NativeTerminalSurface
         box.MinHeight = 0;
         box.HorizontalAlignment = HorizontalAlignment.Left;
         box.VerticalAlignment = VerticalAlignment.Top;
+        box.RenderTransform = _textInputTransform;
         box.Opacity = 0;
         // Composition text takes the terminal's colors in every visual state.
         foreach (var state in new[] { "", "PointerOver", "Focused", "Disabled" })
@@ -113,7 +115,9 @@ public sealed partial class NativeTerminalSurface
     }
 
     /// <summary>Keeps the box on the cursor cell, so a composition (and the IME's candidate
-    /// window, which follows the box's caret) starts where the text will go.</summary>
+    /// window, which follows the box's caret) starts where the text will go. Uses a
+    /// <see cref="TranslateTransform"/> instead of <c>Margin</c> so cursor movement does not
+    /// trigger full XAML layout passes.</summary>
     private void PlaceTextInput()
     {
         if (_fontScale <= 0)
@@ -122,9 +126,10 @@ public sealed partial class NativeTerminalSurface
         var column = Math.Clamp(_lastInfo.CursorX, 0, Math.Max(0, Columns - 1));
         var left = (_renderer.OriginX + column * _renderer.CellWidth) / _fontScale;
         var top = row * _renderer.CellHeight / _fontScale;
-        var margin = new Thickness(left, top, 0, 0);
-        if (_textInput.Margin != margin)
-            _textInput.Margin = margin;
+        if (_textInputTransform.X != left)
+            _textInputTransform.X = left;
+        if (_textInputTransform.Y != top)
+            _textInputTransform.Y = top;
         var height = _renderer.CellHeight / _fontScale;
         if (_textInput.Height != height)
             _textInput.Height = height;

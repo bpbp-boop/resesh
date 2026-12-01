@@ -31,6 +31,9 @@ public static class PresentationValues
     public static bool ProgressIndeterminate(TerminalProgress progress) =>
         progress.State == TerminalProgressState.Indeterminate;
 
+    public static bool ProgressIndeterminate(TerminalProgress progress, bool chromeVisible) =>
+        chromeVisible && progress.State == TerminalProgressState.Indeterminate;
+
     public static bool ProgressShowError(TerminalProgress progress) => progress.State == TerminalProgressState.Error;
 
     public static bool ProgressShowPaused(TerminalProgress progress) => progress.State == TerminalProgressState.Paused;
@@ -117,9 +120,12 @@ public static class PresentationValues
     public static Thickness AgentBadgeMargin(bool programStatus, double size) =>
         programStatus ? new Thickness(0) : size > 8 ? new Thickness(0, 0, -6, -6) : new Thickness(0, 0, -2, -2);
 
-    /// <summary>Only a visible working dot pulses, so a hidden one costs no frames.</summary>
+    /// <summary>Only a visible working dot pulses, so a hidden or backgrounded one costs no frames.</summary>
     public static bool AgentBadgePulses(string? key, AgentAttention attention) =>
         attention == AgentAttention.Working && AgentIcon(key) is not null;
+
+    public static bool AgentBadgePulses(string? key, AgentAttention attention, bool chromeAnimated) =>
+        chromeAnimated && attention == AgentAttention.Working && AgentIcon(key) is not null;
 
     public static Windows.UI.Color TabHeaderBackgroundColor(
         string appTheme,

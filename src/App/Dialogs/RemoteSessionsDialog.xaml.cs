@@ -116,6 +116,7 @@ public sealed partial class RemoteSessionsDialog : ContentDialog
         _loading = true;
         RefreshButton.IsEnabled = EndDetachedButton.IsEnabled = false;
         IsPrimaryButtonEnabled = IsSecondaryButtonEnabled = false;
+        Progress.IsIndeterminate = true;
         Progress.Visibility = Visibility.Visible;
         StatusText.Text = "Loading remote sessions…";
         Items.Clear();
@@ -157,6 +158,7 @@ public sealed partial class RemoteSessionsDialog : ContentDialog
             _loading = false;
             RefreshButton.IsEnabled = true;
             EndDetachedButton.IsEnabled = DetachedSlots.Count > 0;
+            Progress.IsIndeterminate = false;
             Progress.Visibility = Visibility.Collapsed;
             IsPrimaryButtonEnabled = IsSecondaryButtonEnabled = Selected is not null;
         }

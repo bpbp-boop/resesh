@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -34,6 +35,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
     private FileStream? _inputStream;
     private IntPtr _console;               // HPCON
     private IntPtr _job;
+    private nuint _jobCompletionKey;
     private SafeProcessHandle? _process;
     private int _processId;
     private Thread? _readerThread;
@@ -49,6 +51,16 @@ public sealed class LocalTerminalSession : ITerminalBackend
     /// <summary>Raised once when the process ends on its own, with its exit code.
     /// Never raised for a local <see cref="Stop"/>/<see cref="Dispose"/>.</summary>
     public event Action<int>? Exited;
+
+    /// <summary>Best-effort notification raised on the shared job-monitor thread when a process
+    /// starts or exits inside this shell's job object. Windows does not guarantee delivery of
+    /// every job completion packet under load, so callers treat this as the fast path and pair
+    /// it with low-frequency reconciliation.</summary>
+    public event Action? JobProcessesChanged;
+
+    /// <summary>True when Windows job-object completion notifications are active for this shell
+    /// and <see cref="JobProcessesChanged"/> provides best-effort process arrival/exit events.</summary>
+    public bool SupportsJobProcessEvents { get; private set; }
 
     /// <summary>Diagnostic hook (DEBUG builds wire this to a trace log).</summary>
     public static Action<string>? TraceHook { get; set; }
@@ -176,6 +188,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
                     ref limits, Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
                 || !_assignProcessToJob(_job, _process))
                 throw new LocalSessionException("Could not secure the process tree.", new Win32Exception());
+            SupportsJobProcessEvents = TryAttachJobCompletionPort(_job);
             if (ResumeThread(processThread) == uint.MaxValue)
                 throw new LocalSessionException("Could not start the shell thread.", new Win32Exception());
             CloseHandle(processThread);
@@ -347,7 +360,9 @@ public sealed class LocalTerminalSession : ITerminalBackend
     /// Names of the processes currently inside this shell's job object — the shell itself
     /// plus everything it started. Agent awareness (Phase 6.2) uses this as the local
     /// identity signal: job membership is authoritative in both directions, unlike a
-    /// prompt guess, and it costs one kernel call plus a name lookup per process.
+    /// prompt guess, and each lookup uses <c>QueryFullProcessImageNameW</c> directly on the
+    /// PID rather than <c>Process.GetProcessById().ProcessName</c> (which snapshots every
+    /// process and thread on the machine via <c>NtQuerySystemInformation</c>).
     /// Empty when the shell is gone or the query fails; never throws.
     /// </summary>
     public IReadOnlyList<string> GetJobProcessNames()
@@ -358,17 +373,45 @@ public sealed class LocalTerminalSession : ITerminalBackend
         var names = new List<string>(ids.Count);
         foreach (var id in ids)
         {
-            try
-            {
-                using var process = System.Diagnostics.Process.GetProcessById(id);
-                names.Add(process.ProcessName);
-            }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException)
-            {
-                // Exited between the job snapshot and the lookup.
-            }
+            if (TryGetProcessName(id) is { Length: > 0 } name)
+                names.Add(name);
         }
         return names;
+    }
+
+    private static string? TryGetProcessName(int processId)
+    {
+        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)processId);
+        if (handle == IntPtr.Zero)
+            return null;
+        try
+        {
+            for (var capacity = 512; capacity <= 32768; capacity *= 4)
+            {
+                var buffer = ArrayPool<char>.Shared.Rent(capacity);
+                try
+                {
+                    var length = (uint)buffer.Length;
+                    if (QueryFullProcessImageNameW(handle, 0, buffer, ref length))
+                    {
+                        if (length == 0)
+                            return null;
+                        return Path.GetFileNameWithoutExtension(buffer.AsSpan(0, (int)length)).ToString();
+                    }
+                    if (Marshal.GetLastWin32Error() != ERROR_INSUFFICIENT_BUFFER)
+                        return null;
+                }
+                finally
+                {
+                    ArrayPool<char>.Shared.Return(buffer);
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
     }
 
     /// <summary>Reads the shell process's live Windows current directory. This does not
@@ -495,6 +538,87 @@ public sealed class LocalTerminalSession : ITerminalBackend
 
     private readonly object _jobGate = new();
 
+    // One shared IOCP + blocked kernel listener thread serves every live local shell:
+    // zero polling timers and zero wakeups while shells sit idle.
+    private static readonly object s_jobMonitorGate = new();
+    private static readonly Dictionary<nuint, LocalTerminalSession> s_jobSessions = [];
+    private static IntPtr s_jobIocp;
+    private static Thread? s_jobMonitorThread;
+    private static nuint s_nextJobKey;
+
+    private bool TryAttachJobCompletionPort(IntPtr job)
+    {
+        lock (s_jobMonitorGate)
+        {
+            if (s_jobIocp == IntPtr.Zero)
+            {
+                var iocp = CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
+                if (iocp == IntPtr.Zero)
+                    return false;
+                s_jobIocp = iocp;
+                s_jobMonitorThread = new Thread(JobMonitorLoop)
+                {
+                    IsBackground = true,
+                    Name = "conpty-job-monitor",
+                };
+                s_jobMonitorThread.Start();
+            }
+
+            var key = ++s_nextJobKey;
+            if (key == 0)
+                key = ++s_nextJobKey;
+            var port = new JOBOBJECT_ASSOCIATE_COMPLETION_PORT
+            {
+                CompletionKey = (IntPtr)key,
+                CompletionPort = s_jobIocp,
+            };
+            if (!SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation,
+                    ref port, Marshal.SizeOf<JOBOBJECT_ASSOCIATE_COMPLETION_PORT>()))
+                return false;
+
+            _jobCompletionKey = key;
+            s_jobSessions[key] = this;
+            return true;
+        }
+    }
+
+    private void DetachJobCompletionPort()
+    {
+        lock (s_jobMonitorGate)
+        {
+            if (_jobCompletionKey != 0)
+            {
+                s_jobSessions.Remove(_jobCompletionKey);
+                _jobCompletionKey = 0;
+            }
+        }
+    }
+
+    private static void JobMonitorLoop()
+    {
+        while (true)
+        {
+            if (!GetQueuedCompletionStatus(s_jobIocp, out var message, out var key, out _, INFINITE))
+                continue;
+            if (message is not (JOB_OBJECT_MSG_NEW_PROCESS or JOB_OBJECT_MSG_EXIT_PROCESS or JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS))
+                continue;
+
+            LocalTerminalSession? session;
+            lock (s_jobMonitorGate)
+                s_jobSessions.TryGetValue(key, out session);
+            if (session is null || session._lifecycle.IsStopped)
+                continue;
+            try
+            {
+                session.JobProcessesChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                TraceHook?.Invoke($"job monitor callback: {ex.Message}");
+            }
+        }
+    }
+
     /// <summary>Kills the process tree without raising <see cref="Exited"/> (a user-initiated
     /// stop is reported by the caller). Idempotent; also the Dispose path.</summary>
     public void Stop()
@@ -532,6 +656,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
         _inputWrite = null;
         _outputRead?.Dispose(); // unblocks the reader thread
         _outputRead = null;
+        DetachJobCompletionPort();
         lock (_jobGate)
         {
             if (_job != IntPtr.Zero)
@@ -615,9 +740,15 @@ public sealed class LocalTerminalSession : ITerminalBackend
     private const uint CREATE_SUSPENDED = 0x00000004;
     private const int STARTF_USESTDHANDLES = 0x00000100;
     private const int JobObjectExtendedLimitInformation = 9;
+    private const int JobObjectAssociateCompletionPortInformation = 7;
     private const int JobObjectBasicProcessIdList = 3;
     private const int ERROR_MORE_DATA = 234;
+    private const int ERROR_INSUFFICIENT_BUFFER = 122;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+    private const uint JOB_OBJECT_MSG_NEW_PROCESS = 6;
+    private const uint JOB_OBJECT_MSG_EXIT_PROCESS = 7;
+    private const uint JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS = 8;
     private const uint INFINITE = 0xFFFFFFFF;
     private const int ProcessBasicInformation = 0;
     private const int PebProcessParametersOffset = 0x20;
@@ -764,10 +895,38 @@ public sealed class LocalTerminalSession : ITerminalBackend
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_ASSOCIATE_COMPLETION_PORT
+    {
+        public IntPtr CompletionKey;
+        public IntPtr CompletionPort;
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetInformationJobObject(
         IntPtr hJob, int jobObjectInfoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION lpJobObjectInfo,
         int cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(
+        IntPtr hJob, int jobObjectInfoClass, ref JOBOBJECT_ASSOCIATE_COMPLETION_PORT lpJobObjectInfo,
+        int cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateIoCompletionPort(
+        IntPtr fileHandle, IntPtr existingCompletionPort, UIntPtr completionKey, uint numberOfConcurrentThreads);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetQueuedCompletionStatus(
+        IntPtr completionPort, out uint lpNumberOfBytesTransferred, out nuint lpCompletionKey,
+        out IntPtr lpOverlapped, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageNameW(
+        IntPtr hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool QueryInformationJobObject(

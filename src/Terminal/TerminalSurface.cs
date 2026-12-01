@@ -94,6 +94,11 @@ public abstract partial class TerminalSurface : Grid, IDisposable
     /// <summary>Stops drawing while nothing can show this terminal (a background tab, a
     /// minimized window). Output is still parsed and tracked; resuming redraws in full.</summary>
     public abstract void SetRenderingPaused(bool paused);
+
+    /// <summary>Tracks whether the host window is currently active. When deactivated, cursor
+    /// blinking pauses and focus reporting reflects the unfocused window instead of keeping
+    /// the render thread and compositor waking up behind other apps.</summary>
+    public virtual void SetWindowActive(bool active) { }
     public abstract void ToggleCommandsPanel();
 
     /// <summary>Pastes text as the user's input, honoring the shell's bracketed-paste mode.</summary>

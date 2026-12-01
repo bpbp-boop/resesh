@@ -51,7 +51,7 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
     private ShellStream? _shell;
     private CancellationTokenSource? _readerCts;
     private Task? _readerTask;
-    private System.Threading.Timer? _watchdog;
+    private IDisposable? _watchdog;
     private volatile bool _execOnly;
 
     public event Backend.TerminalOutputHandler? OutputReceived;
@@ -278,14 +278,14 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
         // A jump that dies can leave the forwarded socket this client dialled looking alive.
         if (Volatile.Read(ref _jumpChain) is { } chain)
             chain.Lost += reason => RaiseClosed(new SshSessionException(SshFailureKind.HostUnreachable, reason));
-        Interlocked.Exchange(ref _watchdog, new System.Threading.Timer(_ =>
+        Interlocked.Exchange(ref _watchdog, SshWatchdog.Register(() =>
         {
             if (_lifecycle.IsOpen && _client?.IsConnected != true)
             {
                 TraceHook?.Invoke("watchdog: client no longer connected");
                 RaiseClosed(null);
             }
-        }, null, dueTime: 5000, period: 5000));
+        }))?.Dispose();
         // A Disconnect that landed after the publish may have run before these existed.
         if (_lifecycle.IsStopped)
             Teardown();

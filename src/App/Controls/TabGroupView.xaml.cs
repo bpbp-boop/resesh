@@ -15,8 +15,14 @@ public interface ITabGroupHost
 {
     MainViewModel ViewModel { get; }
 
-    /// <summary>The window is minimized or hidden, so nothing in it is on screen.</summary>
+    /// <summary>The window is minimized, hidden, locked, display-off, or suspended, so nothing in it is on screen.</summary>
     bool IsWindowHidden { get; }
+
+    /// <summary>The window is the active foreground window.</summary>
+    bool IsWindowActive { get; }
+
+    /// <summary>The system is currently suspending (sleep / Modern Standby).</summary>
+    bool IsSystemSuspended { get; }
     /// <summary>The user or the app chose this pane.</summary>
     void FocusGroup(TabGroupViewModel group, bool userInitiated = false);
 
@@ -721,13 +727,22 @@ public sealed partial class TabGroupView : UserControl
 
     /// <summary>The selected tab's terminal is shown, every other one collapsed. Terminals draw
     /// in-process, so a switch needs no hold or fade. A terminal nobody can see (a background
-    /// tab, a minimized window) also stops drawing: collapsing its parent does not tell it.</summary>
+    /// tab, a minimized/locked/display-off window) also stops drawing and blinking, and tab
+    /// chrome animations follow window visibility and activation.</summary>
     public void SyncTerminalVisibility()
     {
         if (_terminalVisibilityDeferred)
             return;
         var selected = Group.SelectedTab?.View;
-        var windowHidden = _host.IsWindowHidden || _isParked;
+        var hostHidden = _host.IsWindowHidden;
+        var hostActive = _host.IsWindowActive;
+        var systemSuspended = _host.IsSystemSuspended;
+        var windowHidden = hostHidden || _isParked;
+        foreach (var tab in Group.Tabs)
+        {
+            tab.IsWindowHidden = hostHidden;
+            tab.IsWindowActive = hostActive;
+        }
         foreach (var child in TerminalHost.Children)
         {
             var shown = ReferenceEquals(child, selected);
@@ -736,9 +751,15 @@ public sealed partial class TabGroupView : UserControl
                 child.Visibility = visibility;
             var paused = !shown || windowHidden;
             if (child is Terminal.TerminalTabView terminal)
+            {
                 terminal.SetRenderingPaused(paused);
+                terminal.SetWindowActive(hostActive && !windowHidden);
+                terminal.SetSystemSuspended(systemSuspended);
+            }
             else if (child is Terminal.TerminalPlayerView player)
+            {
                 player.SetRenderingPaused(paused);
+            }
         }
     }
 

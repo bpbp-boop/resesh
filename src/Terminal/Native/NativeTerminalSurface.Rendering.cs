@@ -34,8 +34,13 @@ public sealed unsafe partial class NativeTerminalSurface
     // Set from any thread; the next frame takes them.
     private int _forceFull = 1;
     private int _cursorRowDirty;
+    private int _outputPendingWhilePaused;
     private volatile bool _cursorBlinkOn = true;
     private volatile bool _focused;
+    private volatile bool _windowActive = true;
+    private bool _visualAnnotationsStale;
+
+    private bool EffectiveFocused => _focused && _windowActive;
 
     // Render-side frame state (under _renderGate).
     private GhosttyFrameInfo _renderInfo = new() { MouseShape = GhosttyNative.MouseShapeText };
@@ -150,6 +155,35 @@ public sealed unsafe partial class NativeTerminalSurface
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetCaretBlinkTime();
+
+    // Cached so ApplyEffects doesn't P/Invoke on every frame; refreshed on focus/activation.
+    private bool _caretBlinkEnabled = GetCaretBlinkTime() != uint.MaxValue;
+
+    private void RefreshCaretBlinkPreference() => _caretBlinkEnabled = GetCaretBlinkTime() != uint.MaxValue;
+
+    private bool ShouldBlink(in GhosttyFrameInfo info) =>
+        !_disposed && !_renderingPaused && _visible && _loaded
+        && EffectiveFocused && info.CursorBlinking != 0 && info.CursorVisible != 0
+        && _caretBlinkEnabled;
+
+    private void SyncBlinkTimer()
+    {
+        var blink = ShouldBlink(_lastInfo);
+        if (blink == _blinkTimer.IsRunning)
+            return;
+        if (blink)
+        {
+            _blinkTimer.Start();
+        }
+        else
+        {
+            _blinkTimer.Stop();
+            _cursorBlinkOn = true;
+        }
+    }
 
     private static void RenderLoop()
     {
@@ -276,13 +310,9 @@ public sealed unsafe partial class NativeTerminalSurface
             _appliedInfoSequence = effects.Sequence;
             var info = effects.Info;
             _lastInfo = info;
-            var blink = info.CursorBlinking != 0 && _focused && info.CursorVisible != 0;
-            if (blink != _blinkTimer.IsRunning)
-            {
-                if (blink) _blinkTimer.Start(); else { _blinkTimer.Stop(); _cursorBlinkOn = true; }
-            }
+            SyncBlinkTimer();
             UpdatePointerCursor();
-            if (effects.CursorMoved)
+            if (effects.CursorMoved && EffectiveFocused && !_renderingPaused && _visible)
                 PlaceTextInput();
             UpdateScrollBar(info);
             if (_findOpen)
@@ -310,8 +340,7 @@ public sealed unsafe partial class NativeTerminalSurface
         _renderingPaused = paused;
         if (paused)
         {
-            _blinkTimer.Stop(); // the next frame restarts it
-            _cursorBlinkOn = true;
+            SyncBlinkTimer();
             lock (_renderGate)
                 _renderer.Trim();
             return;
@@ -321,8 +350,37 @@ public sealed unsafe partial class NativeTerminalSurface
         {
             PrimeSwapChain();
             DrawFrame();
+            if (EffectiveFocused)
+                PlaceTextInput();
+            if (_visualAnnotationsStale)
+            {
+                _visualAnnotationsStale = false;
+                QueueAnnotations();
+            }
         }
+        SyncBlinkTimer();
         RequestFrame();
+    }
+
+    public override void SetWindowActive(bool active)
+    {
+        if (_windowActive == active || _disposed)
+            return;
+        _windowActive = active;
+        if (active)
+            RefreshCaretBlinkPreference();
+        _cursorBlinkOn = true;
+        SyncBlinkTimer();
+        DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReportFocus);
+        if (!active)
+            _suppressedKey.Clear();
+        else if (_focused && !_renderingPaused && _visible)
+            PlaceTextInput();
+        if (_focused && !_renderingPaused && _visible)
+        {
+            MarkCursorDirty();
+            RequestFrame();
+        }
     }
 
     /// <summary>Reads the dirty rows, highlights them and draws. Under <see cref="_renderGate"/>,
@@ -332,7 +390,9 @@ public sealed unsafe partial class NativeTerminalSurface
         if (_disposed || _term == IntPtr.Zero)
             return default;
         if (_renderingPaused)
-            return new FrameEffects { Annotate = true }; // nothing to draw, but command tracking follows the output
+            return Interlocked.Exchange(ref _outputPendingWhilePaused, 0) != 0
+                ? new FrameEffects { Annotate = true } // nothing to draw, but command tracking follows the output
+                : default;
         if (!_loaded || _replaying || !_visible || _cells == null)
             return default;
         if (!_renderer.EnsureResources())
@@ -410,7 +470,7 @@ public sealed unsafe partial class NativeTerminalSurface
             _dirty[_lastCursorRow] = 1;
 
         var drawStart = FrameStats.Enabled ? FrameStats.Now() : 0;
-        if (!_renderer.Draw(_cells, Columns, Rows, _dirty, info, _cursorBlinkOn, _focused, _theme.Selection, _theme.SelectionForeground, full))
+        if (!_renderer.Draw(_cells, Columns, Rows, _dirty, info, _cursorBlinkOn, EffectiveFocused, _theme.Selection, _theme.SelectionForeground, full))
         {
             ForceFull(); // recovery needs a full frame
             return effects;
