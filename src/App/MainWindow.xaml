@@ -528,7 +528,7 @@
                         </ResourceDictionary.ThemeDictionaries>
                     </ResourceDictionary>
                 </Border.Resources>
-                <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Background="Transparent" ContextRequested="Rail_ContextRequested">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" Background="Transparent" ContextRequested="Rail_ContextRequested">
                     <Button
                         x:Name="SessionsPaneToggleButton"
                         Width="44"
@@ -540,14 +540,17 @@
                         AutomationProperties.Name="Show or hide the sessions pane">
                         <FontIcon Glyph="&#xE700;" FontSize="16" />
                     </Button>
+                    <!-- Sits inside the 44px top slot so it lines up with the tab strip's bottom divider. -->
                     <Rectangle
-                        Grid.Row="1"
+                        Grid.Row="0"
                         Height="1"
                         Margin="8,0"
-                        Fill="{StaticResource SessionChromeFrameBrush}" />
+                        VerticalAlignment="Bottom"
+                        Fill="{StaticResource SessionChromeFrameBrush}"
+                        IsHitTestVisible="False" />
                     <NavigationView
                         x:Name="SessionsRail"
-                        Grid.Row="2"
+                        Grid.Row="1"
                         Width="44"
                         Margin="0,4,0,0"
                         HorizontalAlignment="Left"
@@ -609,7 +612,7 @@
                          their own. Home appears once a workspace exists; + is always there. -->
                     <ScrollViewer
                         x:Name="WorkspaceRailSection"
-                        Grid.Row="3"
+                        Grid.Row="2"
                         VerticalScrollBarVisibility="Hidden"
                         HorizontalScrollMode="Disabled">
                         <StackPanel Padding="0,0,0,8">
@@ -674,7 +677,7 @@
                          the foot of the rail and opens the Settings tab in the shown workspace. -->
                     <Button
                         x:Name="RailSettingsButton"
-                        Grid.Row="4"
+                        Grid.Row="3"
                         Width="44"
                         Height="44"
                         Padding="0"
