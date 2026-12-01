@@ -33,9 +33,12 @@ public class AgentLocalDetectionTests
         };
 
         var local = new LocalTerminalSession();
+        var jobEventCount = 0;
+        local.JobProcessesChanged += () => Interlocked.Increment(ref jobEventCount);
         try
         {
             local.Start(session, 80, 24);
+            Assert.True(local.SupportsJobProcessEvents);
             Assert.Contains("cmd", local.GetJobProcessNames(), StringComparer.OrdinalIgnoreCase);
             Assert.Null(AgentDetection.FromProcessNames(local.GetJobProcessNames()));
 
@@ -51,6 +54,7 @@ public class AgentLocalDetectionTests
                 await Task.Delay(200);
             }
 
+            Assert.True(Volatile.Read(ref jobEventCount) > 0);
             Assert.Equal("claude", AgentDetection.FromProcessNames(names));
             Assert.Contains("cmd", names, StringComparer.OrdinalIgnoreCase);
 

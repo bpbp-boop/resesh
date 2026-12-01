@@ -297,7 +297,7 @@
                                     IsHitTestVisible="False"
                                     Maximum="100"
                                     Value="{x:Bind local:PresentationValues.ProgressValue(Progress), Mode=OneWay}"
-                                    IsIndeterminate="{x:Bind local:PresentationValues.ProgressIndeterminate(Progress), Mode=OneWay}"
+                                    IsIndeterminate="{x:Bind local:PresentationValues.ProgressIndeterminate(Progress, IsChromeVisible), Mode=OneWay}"
                                     ShowError="{x:Bind local:PresentationValues.ProgressShowError(Progress), Mode=OneWay}"
                                     ShowPaused="{x:Bind local:PresentationValues.ProgressShowPaused(Progress), Mode=OneWay}"
                                     Visibility="{x:Bind local:PresentationValues.ProgressVisibility(Progress), Mode=OneWay}"
@@ -366,7 +366,7 @@
                                             Margin="{x:Bind local:PresentationValues.AgentBadgeMargin(ShowsProgramStatus, AgentBadgeSize), Mode=OneWay}"
                                             HorizontalAlignment="{x:Bind local:PresentationValues.AgentBadgeHorizontalAlignment(ShowsProgramStatus), Mode=OneWay}"
                                             VerticalAlignment="{x:Bind local:PresentationValues.AgentBadgeVerticalAlignment(ShowsProgramStatus), Mode=OneWay}"
-                                            local:AgentPulse.IsActive="{x:Bind local:PresentationValues.AgentBadgePulses(AgentIconKey, Agent.Attention), Mode=OneWay}"
+                                            local:AgentPulse.IsActive="{x:Bind local:PresentationValues.AgentBadgePulses(AgentIconKey, Agent.Attention, IsChromeAnimated), Mode=OneWay}"
                                             Visibility="{x:Bind local:PresentationValues.AgentBadgeVisibility(AgentIconKey, Agent.Attention, ShowsProgramStatus), Mode=OneWay}">
                                             <controls:AgentBadge.RingBrush>
                                                 <SolidColorBrush Color="{x:Bind local:PresentationValues.TabHeaderBackgroundColor(TabTheme, IsActive, IsPointerOver), Mode=OneWay}" />

@@ -243,4 +243,39 @@ public sealed class TabStateTests
         Assert.False(tab.CommitCountdown.IsShown);
         Assert.Contains(nameof(TabViewModel.CommitCountdown), changes);
     }
+
+    [Fact]
+    public void ChromeVisibilityAndAnimationsPauseWhenHiddenParkedOrInactive()
+    {
+        var tab = Local();
+        var changes = new List<string?>();
+        tab.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        Assert.True(tab.IsChromeVisible);
+        Assert.True(tab.IsChromeAnimated);
+
+        tab.IsWindowActive = false;
+        Assert.True(tab.IsChromeVisible);
+        Assert.False(tab.IsChromeAnimated);
+        Assert.Contains(nameof(TabViewModel.IsChromeAnimated), changes);
+
+        changes.Clear();
+        tab.IsWindowActive = true;
+        Assert.True(tab.IsChromeAnimated);
+
+        changes.Clear();
+        tab.IsWindowHidden = true;
+        Assert.False(tab.IsChromeVisible);
+        Assert.False(tab.IsChromeAnimated);
+        Assert.Contains(nameof(TabViewModel.IsChromeVisible), changes);
+        Assert.Contains(nameof(TabViewModel.IsChromeAnimated), changes);
+
+        tab.IsWindowHidden = false;
+        Assert.True(tab.IsChromeVisible);
+        Assert.True(tab.IsChromeAnimated);
+
+        tab.IsInBackgroundWorkspace = true;
+        Assert.False(tab.IsChromeVisible);
+        Assert.False(tab.IsChromeAnimated);
+    }
 }

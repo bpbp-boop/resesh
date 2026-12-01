@@ -35,7 +35,7 @@
                 Click="Refresh_Click" />
         </Grid>
 
-        <ProgressBar x:Name="Progress" IsIndeterminate="True" Visibility="Collapsed" />
+        <ProgressBar x:Name="Progress" IsIndeterminate="False" Visibility="Collapsed" />
 
         <ListView
             x:Name="SessionList"

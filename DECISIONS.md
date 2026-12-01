@@ -3068,3 +3068,44 @@ and the Kitty keyboard protocol stuck on (wheel events printed `64;x;yM`, Ctrl+C
   terminal. Mouse reporting is also gated on `_connection.IsLive`.
 - Exposed as **Reset Terminal** in the Session menu and Command Palette so users can also recover
   when an inner SSH hop drops or a remote TUI crashes while the outer connection stays up.
+
+## 2026-12-01 - Eliminate idle CPU and Modern Standby wakeups
+
+A 7-day live Release instance accumulated ~7,300 CPU-seconds (~61% on WinUI's in-process
+`DWM Compositor Thread` in `dwmcorei.dll`, ~18.5% on the UI thread, ~7% on `Terminal render`).
+Live EventPipe stack sampling and isolated Release benchmarks identified five idle wake sources:
+
+- **Compositor animations (`AgentPulse`, indeterminate `ProgressBar`)**: `AgentPulse`'s
+  `IterationBehavior.Forever` opacity animation woke `dwmcorei.dll` every VSync (~5.1% of a core
+  while behind other windows and ~1.8% even when minimized). `TabViewModel` now exposes
+  `IsChromeVisible` (false when parked, minimized, display-off, locked, or suspended) and
+  `IsChromeAnimated` (also false when the host window is deactivated). `AgentPulse` also hooks
+  `Loaded`/`Unloaded` so recycled containers never leak compositor animations, and
+  `RemoteSessionsDialog` keeps `Progress.IsIndeterminate` off while collapsed.
+- **Display-off, session lock, and Modern Standby**: `AppWindow.IsVisible` and
+  `OverlappedPresenterState` stay visible/restored when the screen turns off, the session locks,
+  or Windows 11 enters Modern Standby. `SystemPowerMonitor` registers
+  `PowerRegisterSuspendResumeNotification`, `PowerSettingRegisterNotification`
+  (`GUID_CONSOLE_DISPLAY_STATE`, `GUID_SESSION_DISPLAY_STATUS`), and
+  `WTSRegisterSessionNotification` via `SetWindowSubclass` (Native AOT safe) and feeds
+  `IsSystemInactive` into `MainWindow.IsWindowHidden`.
+- **Local agent detection (`LocalTerminalSession`)**: `Process.GetProcessById(id).ProcessName`
+  calls `NtQuerySystemInformation(SystemProcessInformation)` across every process and thread on
+  the machine (~9 ms per call on a 374-process host), polled every 2 seconds per local tab.
+  Replaced with `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`
+  (~0.08 ms/call, ~113× faster) driven by one shared Windows Job Object I/O Completion Port
+  (`JobObjectAssociateCompletionPortInformation`), eliminating the 2-second timer completely
+  (150 ms one-shot debounce on process arrival/exit; polling retained only as a fallback if IOCP
+  attachment fails).
+- **Terminal cursor blink, window deactivation, and paused rendering**: WinUI `GotFocus`/`LostFocus`
+  stay focused across window deactivation, so `_blinkTimer` kept redrawing every 530 ms behind
+  other apps, and `ApplyEffects` could restart it while paused. `NativeTerminalSurface` now tracks
+  `SetWindowActive`, checks `GetCaretBlinkTime() != uint.MaxValue`, gates `_blinkTimer` on
+  `!_renderingPaused && _visible && _loaded && EffectiveFocused`, defers ruler repaints and
+  `OverviewIndex` highlight passes while hidden, positions `_textInput` via `TranslateTransform`
+  instead of mutating `Margin` (avoiding `ArrangeOverride` layout passes), and acquires swap-chain
+  buffer 0 via `IDXGISwapChain::GetBuffer` vtable slot 9 (avoiding per-frame Vortice reflection).
+- **Coalesced SSH watchdogs and suspend-aware timers**: All `SshTerminalSession` and `SshJumpChain`
+  dead-peer fallback checks now share one 5-second `SshWatchdog` timer (disposed when no SSH
+  connections are open). `TerminalTabView` pauses `_commitTick` while hidden and pauses
+  `_serialPortWatch` on suspend (backing off from 1.5 s to 5 s after 1 minute unplugged).

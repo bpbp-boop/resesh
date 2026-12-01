@@ -65,8 +65,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     // Agent awareness (Phase 6.2). One tracker per tab, fed only by this tab's own page
     // and backend — a session cannot describe another tab's agent, whatever it writes.
     private readonly AgentTracker _agent;
+    private LocalTerminalSession? _watchedLocalJob;
+    private DispatcherQueueTimer? _agentDebounce;
     private DispatcherQueueTimer? _agentPoll;
     private bool _agentPollBusy;
+    private bool _agentPollAgain;
+    private bool _renderingPaused;
+    private bool _systemSuspended;
 
     // Confirmed commits on network devices, read from the output on the reader thread; the
     // tab counts down to the rollback. One per tab: the device's timer outlives a reconnect.
@@ -698,14 +703,60 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// shell's own job. It needs no shell integration, works for PowerShell and cmd (whose
     /// prompts the command-mark regex deliberately can't discover), and — unlike any screen
     /// heuristic — an agent's disappearance is as definite as its arrival.
+    /// Uses Windows job-object completion notifications when available (zero idle polling);
+    /// falls back to a 2-second timer only if completion-port registration failed.
     /// </summary>
     private void StartAgentPolling()
     {
+        if (_disposed || _agent.Suppressed || _backend is not LocalTerminalSession { IsRunning: true } local)
+            return;
+        if (local.SupportsJobProcessEvents)
+        {
+            _agentPoll?.Stop();
+            if (!ReferenceEquals(_watchedLocalJob, local))
+            {
+                DetachLocalJobWatch();
+                _watchedLocalJob = local;
+                local.JobProcessesChanged += OnLocalJobProcessesChanged;
+            }
+            _ = PollLocalAgentProcessesAsync();
+            return;
+        }
+        _agentPoll ??= CreateAgentPollTimer();
+        if (!_systemSuspended && !_agentPoll.IsRunning)
+            _agentPoll.Start();
+    }
+
+    private void OnLocalJobProcessesChanged()
+    {
+        if (_disposed)
+            return;
+        DispatcherQueue.TryPost(ScheduleLocalAgentRefresh);
+    }
+
+    private void ScheduleLocalAgentRefresh()
+    {
         if (_disposed || _agent.Suppressed || _backend is not LocalTerminalSession { IsRunning: true })
             return;
-        _agentPoll ??= CreateAgentPollTimer();
-        if (!_agentPoll.IsRunning)
-            _agentPoll.Start();
+        if (_agentDebounce is null)
+        {
+            _agentDebounce = DispatcherQueue.CreateTimer();
+            _agentDebounce.Interval = TimeSpan.FromMilliseconds(150);
+            _agentDebounce.IsRepeating = false;
+            _agentDebounce.OnTick(() => _ = PollLocalAgentProcessesAsync());
+        }
+        _agentDebounce.Stop();
+        _agentDebounce.Start();
+    }
+
+    private void DetachLocalJobWatch()
+    {
+        if (_watchedLocalJob is not null)
+        {
+            _watchedLocalJob.JobProcessesChanged -= OnLocalJobProcessesChanged;
+            _watchedLocalJob = null;
+        }
+        _agentDebounce?.Stop();
     }
 
     private DispatcherQueueTimer CreateAgentPollTimer()
@@ -719,17 +770,23 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     private async Task PollLocalAgentProcessesAsync()
     {
-        if (_disposed || _agentPollBusy)
+        if (_disposed)
             return;
+        if (_agentPollBusy)
+        {
+            _agentPollAgain = true;
+            return;
+        }
         if (_backend is not LocalTerminalSession { IsRunning: true } local || _agent.Suppressed)
         {
+            DetachLocalJobWatch();
             _agentPoll?.Stop();
             return;
         }
         _agentPollBusy = true;
         try
         {
-            // Off the UI thread: one kernel call plus a name lookup per process in the job.
+            // Off the UI thread: one kernel call plus a direct per-PID image-name lookup.
             var names = await Task.Run(local.GetJobProcessNames);
             if (!_disposed)
                 ApplyAgent(tracker => tracker.ObserveProcesses(names));
@@ -741,12 +798,18 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         finally
         {
             _agentPollBusy = false;
+            if (_agentPollAgain && !_disposed)
+            {
+                _agentPollAgain = false;
+                _ = PollLocalAgentProcessesAsync();
+            }
         }
     }
 
     /// <summary>The shell ended: everything detected about the agent is stale.</summary>
     private void EndAgentTracking()
     {
+        DetachLocalJobWatch();
         _agentPoll?.Stop();
         ApplyAgent(tracker => tracker.ObserveEnded());
     }
@@ -792,13 +855,45 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     }
 
     /// <summary>Stops the terminal drawing while this tab is in the background or its
-    /// window is minimized.</summary>
+    /// window is minimized, locked, display-off, or suspended.</summary>
     public void SetRenderingPaused(bool paused)
     {
         if (_disposed)
             return;
+        _renderingPaused = paused;
         _terminal.SetRenderingPaused(paused);
         _rewindPlayer?.SetRenderingPaused(paused);
+        if (paused)
+        {
+            _commitTick?.Stop();
+        }
+        else if (_tab.CommitTimer.Status != CommitTimerStatus.None)
+        {
+            _tab.RefreshCommitCountdown(DateTimeOffset.UtcNow);
+            if (_tab.CommitCountdown.IsShown && _commitTick is { IsRunning: false })
+                _commitTick.Start();
+        }
+    }
+
+    /// <summary>Tracks whether the host window is active so cursor blinking pauses behind other apps.</summary>
+    public void SetWindowActive(bool active)
+    {
+        if (_disposed)
+            return;
+        _terminal.SetWindowActive(active);
+    }
+
+    /// <summary>Pauses periodic fallback/replug watches while the system is suspended.</summary>
+    public void SetSystemSuspended(bool suspended)
+    {
+        if (_disposed || _systemSuspended == suspended)
+            return;
+        _systemSuspended = suspended;
+        UpdateSerialPortWatchForSuspend(suspended);
+        if (suspended)
+            _agentPoll?.Stop();
+        else if (_backend is LocalTerminalSession { IsRunning: true, SupportsJobProcessEvents: false } && !_agent.Suppressed)
+            _agentPoll?.Start();
     }
 
     /// <summary>Adjusts the annotated scrollbar for the current group layout and focus.</summary>
@@ -990,7 +1085,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                     _commitTick?.Stop();
             });
         }
-        if (!_commitTick.IsRunning)
+        if (!_renderingPaused && !_commitTick.IsRunning)
             _commitTick.Start();
     }
 
@@ -2669,6 +2764,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _tab.Progress = TerminalProgress.None;
         CancelPacedPaste();
         StopSerialPortWatch();
+        DetachLocalJobWatch();
+        _agentDebounce = null;
         _agentPoll?.Stop();
         _agentPoll = null;
         _commitTick?.Stop();

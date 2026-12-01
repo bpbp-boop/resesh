@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     private FrameworkElement? _animatedSessionsPane;
     private int _sessionsPaneAnimationVersion;
     private readonly UISettings _uiSettings = new();
+    private readonly Interop.SystemPowerMonitor _powerMonitor;
     private bool _isHighContrast = App.IsHighContrast;
 
     private readonly ViewModelEnvironment _viewModelEnvironment = new()
@@ -106,6 +107,9 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         SplitterHitArea.Apply(TreeSplitter, columns: true);
         ConfigureSplitter(TreeSplitter, TreeSplitterLine);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico"));
+        _powerMonitor = new Interop.SystemPowerMonitor(
+            WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue);
+        _powerMonitor.Changed += UpdateWindowHidden;
         InitializeTitleBar();
         InitializeNarrowLayout();
         AttachGroupView(ViewModel.Groups[0]);
@@ -154,6 +158,8 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
             App.Workspaces.Changed -= Workspaces_Changed;
             Interop.SignInLaunch.Changed -= SignInLaunch_Changed;
             _uiSettings.ColorValuesChanged -= SystemColorsChanged;
+            _powerMonitor.Changed -= UpdateWindowHidden;
+            _powerMonitor.Dispose();
             Resesh.Core.Backend.CleanupActions.Run(App.ReportRecoverableError,
                 SaveTreePaneWidth,
                 SaveWorkspacesOnClose,
@@ -766,9 +772,10 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         // Re-assert regions on every activation: layout changes elsewhere in the window
         // (e.g. opening a second split group) can disturb the non-client drag region.
         Activated += (_, _) => UpdateTitleBarRegions();
-        // Changed reports minimize and restore; activation is the fallback for a restore.
+        // Changed reports minimize and restore; activation is the fallback for a restore and
+        // tracks whether the window is in front (for cursor blinking and decorative pulses).
         AppWindow.Changed += (_, _) => UpdateWindowHidden();
-        Activated += (_, _) => UpdateWindowHidden();
+        Activated += (_, e) => UpdateWindowActivation(e.WindowActivationState != WindowActivationState.Deactivated);
         // The center/right blocks move without AppTitleBar itself resizing (e.g. the
         // MenuBar collapsing items), so track them individually too.
         TitleBarMenus.SizeChanged += (_, _) => UpdateTitleBarRegions();

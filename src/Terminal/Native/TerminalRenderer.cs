@@ -547,7 +547,7 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         _dc.FillRectangle(new Rect(0, 0, _bufferWidth, _bufferHeight), _brush);
         if (_dc.EndDraw().Failure)
             return; // the next real draw recovers the device
-        using (var backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
+        using (var backBuffer = GetBackBufferLocked())
             s_context!.CopyResource(backBuffer, _canvas!);
         _swapChain.Present(1, PresentFlags.None);
         _regions.InvalidateAll(); // the other buffer still holds what was there before
@@ -798,7 +798,7 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         endDraw.CheckError();
 
         var copyStart = stats ? FrameStats.Now() : 0;
-        using (var backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
+        using (var backBuffer = GetBackBufferLocked())
             CopyToBackBuffer(backBuffer);
         if (stats)
             EndGpuTiming(gpuSlot);
@@ -821,6 +821,21 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         }
         present.CheckError();
         return true;
+    }
+
+    private static readonly Guid BackBufferIid = typeof(ID3D11Texture2D).GUID;
+
+    /// <summary>Gets buffer 0 via IDXGISwapChain::GetBuffer (vtable slot 9), avoiding
+    /// Vortice's reflection-based <c>GetBuffer&lt;T&gt;</c> path on every frame.</summary>
+    private ID3D11Texture2D GetBackBufferLocked()
+    {
+        var swapChain = _swapChain!.NativePointer;
+        var iid = BackBufferIid;
+        IntPtr surface = IntPtr.Zero;
+        var getBuffer = (delegate* unmanaged[Stdcall]<IntPtr, uint, Guid*, IntPtr*, int>)(*(IntPtr**)swapChain)[9];
+        var hr = getBuffer(swapChain, 0, &iid, &surface);
+        System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(hr);
+        return new ID3D11Texture2D(surface);
     }
 
     /// <summary>A drawn row's band, with a row of slack each side: glyphs that overhang their

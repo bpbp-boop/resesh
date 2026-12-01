@@ -23,7 +23,7 @@ public sealed class SshJumpChain : IDisposable
     private volatile ForwardedPortLocal? _lastForward;
     private int _disposed;
     private int _lost;
-    private Timer? _watchdog;
+    private IDisposable? _watchdog;
     private readonly Lock _lostGate = new();
     private Action<string>? _lostHandlers;
     private string? _lostReason;
@@ -95,7 +95,7 @@ public sealed class SshJumpChain : IDisposable
             _links[index].Client.ErrorOccurred += (_, e) => RaiseLost(jump, e.Exception);
         }
         var links = _links.Select(link => link.Client).ToList();
-        _watchdog = new Timer(_ =>
+        _watchdog = SshWatchdog.Register(() =>
         {
             try
             {
@@ -110,7 +110,7 @@ public sealed class SshJumpChain : IDisposable
             {
                 // Disposed between the check and the poll: nothing to report.
             }
-        }, null, dueTime: 5000, period: 5000);
+        });
         // A Dispose that ran while this was being set up could not see the timer.
         if (Volatile.Read(ref _disposed) != 0)
             Interlocked.Exchange(ref _watchdog, null)?.Dispose();

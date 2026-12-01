@@ -262,6 +262,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             if (IsLoaded)
                 return;
             _loaded = false;
+            SyncBlinkTimer();
             CancelPointerGesture();
             AttachSwapChain(detach: true);
             lock (_renderGate)
@@ -270,6 +271,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
         {
             _visible = Visibility == Visibility.Visible;
+            SyncBlinkTimer();
             ForceFull();
             if (_visible)
             {
@@ -280,6 +282,11 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
                     // A hidden surface never draws, so its buffers hold whatever was last shown.
                     // Draw before the frame that reveals it (a tab switch, a split).
                     DrawFrame();
+                    if (_visualAnnotationsStale)
+                    {
+                        _visualAnnotationsStale = false;
+                        QueueAnnotations();
+                    }
                 }
             }
             else
@@ -500,6 +507,8 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             fixed (byte* p = data)
                 GhosttyNative.rvt_write(_term, p, (nuint)data.Length);
         }
+        if (_renderingPaused)
+            Volatile.Write(ref _outputPendingWhilePaused, 1);
         RequestFrame();
     }
 
@@ -1042,7 +1051,9 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         // raises a lost/got pair that is not a focus change for the program.
         DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReportFocus);
         _cursorBlinkOn = true;
+        SyncBlinkTimer();
         if (!focused) _suppressedKey.Clear();
+        else if (EffectiveFocused && !_renderingPaused && _visible) PlaceTextInput();
         MarkCursorDirty();
         RequestFrame();
     }
@@ -1050,11 +1061,12 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     /// <summary>Focus reporting (mode 1004): vim, tmux and others refresh or redraw on it.</summary>
     private void ReportFocus()
     {
-        if (_focused == _reportedFocus || _disposed || _term == IntPtr.Zero || _readOnly || !_connection.IsLive)
+        var effective = EffectiveFocused;
+        if (effective == _reportedFocus || _disposed || _term == IntPtr.Zero || _readOnly || !_connection.IsLive)
             return;
-        _reportedFocus = _focused;
+        _reportedFocus = effective;
         var report = stackalloc byte[8];
-        var n = GhosttyNative.rvt_focus(_term, _focused ? 1 : 0, report, 8);
+        var n = GhosttyNative.rvt_focus(_term, effective ? 1 : 0, report, 8);
         if (n > 0)
             InputReceived?.Invoke(new ReadOnlySpan<byte>(report, n).ToArray());
     }
@@ -2002,8 +2014,15 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         if (_disposed || RefreshCommands() is not { } commands)
             return;
         commands.NoteOutput(_lastObservedMs);
-        _annotations?.Request(!_replaying && _lastObservedMs > 0 ? _lastObservedMs : 0);
         commands.OnOutputParsed();
+        if (_renderingPaused || !_visible)
+        {
+            // Keep command tracking live in the background, but defer ruler repaints and
+            // scrollback highlight scans until the terminal is back on screen.
+            _visualAnnotationsStale = true;
+            return;
+        }
+        _annotations?.Request(!_replaying && _lastObservedMs > 0 ? _lastObservedMs : 0);
         var marks = commands.Commands();
         // A full-screen program's screen has no scrollback to map, and an agent's transcript
         // has no shell commands in it: its marks would only be noise beside the scroll bar.
