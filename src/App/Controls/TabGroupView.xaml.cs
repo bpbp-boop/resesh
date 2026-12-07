@@ -28,6 +28,8 @@ public interface ITabGroupHost
 
     /// <summary>The pane's tab strip changed its selection.</summary>
     void FocusGroupForSelection(TabGroupViewModel group);
+    /// <summary>Moves keyboard focus into the tab's terminal through the window's focus coordinator.</summary>
+    void FocusTabContent(TabViewModel tab, bool userInitiated = false);
     Task RequestCloseTabAsync(TabViewModel tab);
     Task RequestCloseManyAsync(IReadOnlyList<TabViewModel> tabs, string description);
     void SplitRight(TabViewModel tab);
@@ -477,14 +479,14 @@ public sealed partial class TabGroupView : UserControl
     /// <summary>Where this group's terminals are drawn, below the tab strip.</summary>
     public FrameworkElement TerminalArea => TerminalHost;
 
-    public void AddTerminal(UIElement view)
+    public void AddTerminal(UIElement view, bool focusIfSelected = true)
     {
         TerminalHost.Children.Add(view);
         SyncTerminalVisibility();
         // A new tab is selected before its view exists, so the selection change had
         // nothing to focus. Focus it now if it is the focused group's active tab, unless
-        // the user is typing in the palette or session search (FocusTerminal checks).
-        if (Group.SelectedTab is { IsGroupFocused: true } tab && ReferenceEquals(tab.View, view))
+        // the caller handles focus itself or the user is typing in search.
+        if (focusIfSelected && Group.SelectedTab is { IsGroupFocused: true } tab && ReferenceEquals(tab.View, view))
             FocusTerminal(tab);
     }
 
@@ -743,6 +745,23 @@ public sealed partial class TabGroupView : UserControl
             tab.IsWindowHidden = hostHidden;
             tab.IsWindowActive = hostActive;
         }
+        // Show the selected terminal before collapsing any sibling. If focus is currently in a
+        // sibling that is about to collapse, hand it straight to the newly shown terminal so
+        // WinUI never has to pick an arbitrary fallback control (such as the filter box).
+        var handoffFocus = !_isParked
+            && ReferenceEquals(_host.ViewModel.FocusedGroup, Group)
+            && selected is Terminal.TerminalTabView
+            && TerminalHost.Children.Any(child => !ReferenceEquals(child, selected)
+                && child is Terminal.TerminalTabView { IsTerminalFocused: true });
+
+        if (selected is UIElement selectedElement && TerminalHost.Children.Contains(selectedElement))
+        {
+            if (selectedElement.Visibility != Visibility.Visible)
+                selectedElement.Visibility = Visibility.Visible;
+            if (handoffFocus && selectedElement is Terminal.TerminalTabView selectedTerminal)
+                selectedTerminal.TryFocusTerminal();
+        }
+
         foreach (var child in TerminalHost.Children)
         {
             var shown = ReferenceEquals(child, selected);
@@ -915,11 +934,11 @@ public sealed partial class TabGroupView : UserControl
 
     private void ShowCommandsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (Group.SelectedTab?.View is Terminal.TerminalTabView view)
+        if (Group.SelectedTab is { View: Terminal.TerminalTabView view } tab)
         {
             view.ToggleCommandsPanel();
             // Keep keystrokes flowing to the terminal (panel rows refocus it likewise).
-            view.FocusTerminal();
+            FocusTerminal(tab, userInitiated: true);
         }
     }
 
@@ -980,22 +999,13 @@ public sealed partial class TabGroupView : UserControl
         }
     }
 
-    /// <summary>Gives the tab's terminal keyboard focus once queued work settles, if this pane
-    /// is shown and focused then. Several panes can change selection in one layout change;
-    /// only the one the window ends up focusing takes the keyboard. A selection change the
-    /// user did not make here (a tab opening or closing in the background) leaves focus in
-    /// the palette or session search while the user types there; a click on a tab always
-    /// focuses its terminal.</summary>
+    /// <summary>Routes terminal focus through the window's single focus coordinator when this
+    /// pane is shown and focused.</summary>
     private void FocusTerminal(TabViewModel? tab, bool userInitiated = false)
     {
-        if (_isParked || tab?.View is not Terminal.TerminalTabView view)
+        if (_isParked || tab is null || !ReferenceEquals(_host.ViewModel.FocusedGroup, Group))
             return;
-        DispatcherQueue.TryPost(() =>
-        {
-            if (!_isParked && ReferenceEquals(_host.ViewModel.FocusedGroup, Group)
-                && (userInitiated || view.IsFocusHeldElsewhere?.Invoke() != true))
-                view.FocusTerminal();
-        });
+        _host.FocusTabContent(tab, userInitiated);
     }
 
     // ---- the single confirmed-close pathway (X button converges here too) ----

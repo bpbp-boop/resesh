@@ -52,7 +52,12 @@ public sealed partial class NativeTerminalSurface
             box.Resources["TextControlBackground" + state] = _textInputBackground;
             box.Resources["TextControlBorderBrush" + state] = _textInputBackground;
         }
-        box.Loaded += (_, _) => HideDeleteButton(box);
+        box.Loaded += (_, _) =>
+        {
+            HideDeleteButton(box);
+            if (!_disposed && IsLoaded && Visibility == Visibility.Visible)
+                FocusReady?.Invoke();
+        };
         // TextChanging, not TextChanged: the latter is raised late and not for every change
         // (a UI Automation SetValue never raises it). The box cannot be edited inside the
         // event, so the flush is queued; it still runs before the next key message.

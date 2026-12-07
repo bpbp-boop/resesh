@@ -368,7 +368,7 @@ public sealed partial class MainWindow
                 }
                 else
                 {
-                    tab = ConnectSession(session, targetGroup, trackRecent: false);
+                    tab = ConnectSession(session, targetGroup, trackRecent: false, userInitiated: false);
                 }
 
                 tab.IsPinned = savedTab.Pinned;

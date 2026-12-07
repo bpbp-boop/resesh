@@ -154,6 +154,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     public override event Action? ReconnectRequested;
     public override event Action<string, int>? ShortcutRequested;
     public override event Action<int, int>? Ready;
+    public override event Action? FocusReady;
     public override event Action<string>? TitleChanged;
     public override event Action<string, bool>? CommandChanged;
     public override event Action<TerminalCommandExecution>? CommandExecutionChanged;
@@ -262,6 +263,8 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
                 }
             }
             RequestFrame();
+            if (_visible && _textInput.IsLoaded)
+                FocusReady?.Invoke();
         };
         Unloaded += (_, _) =>
         {
@@ -296,6 +299,8 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
                         QueueAnnotations();
                     }
                 }
+                if (_loaded && _textInput.IsLoaded)
+                    FocusReady?.Invoke();
             }
             else
             {
@@ -1046,10 +1051,33 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     // ---- focus ----------------------------------------------------------------------------
 
-    public override void FocusTerminal()
+    public override bool IsTerminalFocused =>
+        !_disposed && _textInput.FocusState != FocusState.Unfocused;
+
+    public override bool HasSurfaceFocus =>
+        !_disposed && ((_findOpen && IsFocusInside(_findBar)) || (_commandsPanelOpen && IsFocusInside(_commandsPanel)));
+
+    private bool IsFocusInside(DependencyObject ancestor)
     {
-        if (!_disposed)
-            _textInput.Focus(FocusState.Programmatic);
+        if (XamlRoot is not { } root)
+            return false;
+        for (var element = FocusManager.GetFocusedElement(root) as DependencyObject;
+            element is not null;
+            element = VisualTreeHelper.GetParent(element))
+        {
+            if (ReferenceEquals(element, ancestor))
+                return true;
+        }
+        return false;
+    }
+
+    public override bool FocusTerminal()
+    {
+        if (_disposed || !IsLoaded || !_textInput.IsLoaded || Visibility != Visibility.Visible)
+            return false;
+        if (_textInput.FocusState != FocusState.Unfocused)
+            return true;
+        return _textInput.Focus(FocusState.Programmatic);
     }
 
     private void SetFocused(bool focused)

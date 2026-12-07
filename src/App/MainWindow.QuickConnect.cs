@@ -76,23 +76,29 @@ public sealed partial class MainWindow
         }
         if (target is null)
             return;
-        ConnectSession(target);
+        sender.IsSuggestionListOpen = false;
         sender.Text = "";
         sender.ItemsSource = null;
+        ConnectSession(target);
     }
 
     private void QuickConnect_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Escape)
         {
+            QuickConnectBox.IsSuggestionListOpen = false;
             QuickConnectBox.Text = "";
             QuickConnectBox.ItemsSource = null;
+            FocusActiveTerminal();
             e.Handled = true;
         }
     }
 
     private void QuickConnect_FocusChanged(object sender, RoutedEventArgs e)
     {
+        if (e.OriginalSource is Control { FocusState: FocusState.Pointer or FocusState.Keyboard }
+            && QuickConnectHasFocus())
+            CancelTerminalFocus();
         UpdateQuickConnectHint();
         CollapseQuickConnectIfIdle();
     }

@@ -3116,6 +3116,45 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   connections are open). `TerminalTabView` pauses `_commitTick` while hidden and pauses
   `_serialPortWatch` on suspend (backing off from 1.5 s to 5 s after 1 minute unplugged).
 
+## 2026-12-07 - One coordinator owns terminal keyboard focus
+
+Opening a new session (especially a fast local shell such as `cmd`) could still leave the pane
+unfocused because focus was split across fire-and-forget calls in `MainWindow`, `TabGroupView`,
+and `TerminalTabView`:
+
+- `NativeTerminalSurface.FocusTerminal()` called `_textInput.Focus(FocusState.Programmatic)` and
+  discarded the `bool` result. When `AddTerminal` queued a normal-priority focus pass before
+  `_textInput` entered the loaded visual tree, `Focus()` silently returned `false` and nothing
+  retried when `_textInput` finished loading.
+- `ConnectSession` treated user-initiated opens as passive, so opening a session while
+  `FilterBox` held focus (or when collapsing the previous terminal bounced WinUI fallback focus
+  into `FilterBox`) was blocked by `IsTypingInSearch`.
+- Launching WinUI controls stole focus back after the open handler returned: `TreeViewItem`
+  raises `DoubleTapped` on the second `PointerPressed` (before `PointerReleased`), `MenuFlyout`
+  and `AutoSuggestBox` restore focus when their popups close, `HistoryView.OpenSelectedSession`
+  triggered an async `TryFocusAsync` back to the prior element before connecting, and collapsing
+  a sidebar pane holding focus let WinUI pick a fallback chrome control.
+- `TerminalTabView.FocusTerminalOnConnect` bypassed the window entirely, ran twice per connect,
+  and did not check whether the tab was still the active tab of the focused pane or whether
+  `HistoryOverlay`, `QuickConnectBox`, find, or the file pane held focus.
+
+All terminal focus transitions now go through one generation-tracked state machine per window
+(`TerminalFocusCoordinator`, headless-tested in `AppLogic.Tests`, wired in `MainWindow.Focus.cs`):
+
+- `TerminalSurface.FocusTerminal()` returns `bool`, reports `IsTerminalFocused` and
+  `HasSurfaceFocus`, and raises `FocusReady` when `_textInput` loads or becomes visible.
+- Interactive opens pass `userInitiated: true` (overriding search/filter focus) and stay armed
+  across `FocusReady`, open interactive popups (`Popup.Closed` on hit-test-visible popups,
+  excluding `ToolTip` and `WorkspaceHoverCard`), a low-priority settle pass, and pointer release
+  for `SessionTree` double-clicks.
+- Background/passive events (`TerminalTabView.Connected`, startup restore, background selection)
+  never override an armed user-initiated request for the same tab and never steal focus from
+  another tab/pane, `CommandPalette`, `HistoryOverlay`, `FilterBox`, `QuickConnectBox`, find, or
+  the file pane.
+- Explicit user focus moves to search, quick connect, or overlays cancel the pending generation;
+  `TabGroupView.SyncTerminalVisibility` shows and hands off focus to the newly selected terminal
+  before collapsing the previous one so WinUI does not perform a fallback focus search.
+
 ## 2026-12-09 - Runtime safety, central packages, and expanded static guardrails
 - **Unique temp files for atomic writes:** `AtomicFile.Write` and `SessionsBackup.Export` now
   stage to `<path>.<guid>.tmp` instead of a fixed `<path>.tmp` so concurrent writers never collide
