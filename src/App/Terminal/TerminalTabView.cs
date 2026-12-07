@@ -157,6 +157,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// with terminal input enabled.</summary>
     public event Action? Connected;
 
+    /// <summary>Raised on the UI thread when keyboard focus enters this tab's own chrome (find
+    /// bar, commands panel, or file pane), so a deferred terminal focus request does not pull
+    /// focus back out of it.</summary>
+    public event Action? InternalChromeFocused;
+
     public bool IsRecording => _capture?.IsRecording == true;
     public bool CanRecord => _capture is not null && !_disposed;
     public bool IsRewinding => _rewindPlayer is not null;
@@ -298,6 +303,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         WireConnectionFollowers();
 
         Loaded += TerminalTabView_Loaded;
+        GotFocus += (_, args) =>
+        {
+            if (!_disposed && HasInternalChromeFocus
+                && (args.OriginalSource is Control { FocusState: FocusState.Pointer or FocusState.Keyboard }
+                    || _terminal.HasSurfaceFocus))
+                InternalChromeFocused?.Invoke();
+        };
     }
 
     private async void TerminalTabView_Loaded(object sender, RoutedEventArgs e)

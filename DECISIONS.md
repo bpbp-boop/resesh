@@ -3138,8 +3138,12 @@ and `TerminalTabView`:
   and did not check whether the tab was still the active tab of the focused pane or whether
   `HistoryOverlay`, `QuickConnectBox`, find, or the file pane held focus.
 
-All terminal focus transitions now go through one generation-tracked state machine per window
-(`TerminalFocusCoordinator`, headless-tested in `AppLogic.Tests`, wired in `MainWindow.Focus.cs`):
+Window- and tab-level focus transitions now go through one generation-tracked state machine per
+window (`TerminalFocusCoordinator`, headless-tested in `AppLogic.Tests`, wired in
+`MainWindow.Focus.cs`); in-tab transitions on an already-loaded active tab (such as
+`NativeTerminalSurface.CloseFind`, `TerminalTabView.HideFilePane` / `ReturnToLive`, and
+`TabGroupView.SyncTerminalVisibility`'s immediate sibling handoff) still focus `_textInput`
+directly:
 
 - `TerminalSurface.FocusTerminal()` returns `bool`, reports `IsTerminalFocused` and
   `HasSurfaceFocus`, and raises `FocusReady` when `_textInput` loads or becomes visible.

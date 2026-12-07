@@ -66,9 +66,14 @@ test("background refocus respects a focus held by search", () => {
   assert.match(search, /FilterBox\.FocusState != FocusState\.Unfocused/);
   assert.match(search, /QuickConnectHasFocus\(\)/);
 
-  // TerminalTabView reports connect completion to the window instead of stealing focus directly.
+  // TerminalTabView reports connect completion and internal chrome focus to the window.
   assert.doesNotMatch(tabView, /FocusTerminalOnConnect/);
   assert.match(source, /view\.Connected \+= \(\) => App\.WindowFor\(tab\)\?\.OnTabConnected\(tab\)/);
+  assert.match(source, /view\.InternalChromeFocused \+= \(\) => App\.WindowFor\(tab\)\?\.CancelTerminalFocus\(\)/);
+
+  // FocusGroup's queued re-assert respects explicit focus cancellations made after it was queued.
+  const focusGroup = method(/public void FocusGroup\(TabGroupViewModel group, bool userInitiated = false\)[\s\S]*?\n    }\r?\n/);
+  assert.match(focusGroup, /var cancelCount = _terminalFocus\.CancellationCount;[\s\S]*?_terminalFocus\.CancellationCount == cancelCount/);
 
   // Opening a session from History closes History without async focus restore to the prior control.
   const historyOpen = method(/HistoryOverlay\.OpenSession = entry =>[\s\S]*?\n        };/);

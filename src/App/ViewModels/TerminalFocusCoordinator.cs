@@ -48,11 +48,15 @@ public sealed class TerminalFocusCoordinator(
     private bool _awaitingPointerRelease;
     private bool _settleScheduled;
     private int _generation;
+    private int _cancellationCount;
 
     public TabViewModel? PendingTab => _pendingTab;
     public bool PendingUserInitiated => _pendingUserInitiated;
     public bool AwaitingPointerRelease => _awaitingPointerRelease;
     public int Generation => _generation;
+    /// <summary>Counts explicit cancellations (<see cref="Cancel"/>), independent of new
+    /// requests, so queued callbacks can tell whether focus was explicitly moved elsewhere.</summary>
+    public int CancellationCount => _cancellationCount;
 
     /// <summary>Requests keyboard focus for <paramref name="tab"/>.</summary>
     public TerminalFocusAction Request(
@@ -60,6 +64,12 @@ public sealed class TerminalFocusCoordinator(
         bool userInitiated,
         bool waitForPointerRelease = false)
     {
+        // A passive, ineligible request for another tab (e.g. background selection or connect)
+        // must never clobber a different tab's pending focus intent.
+        if (!userInitiated && _pendingTab is not null && !ReferenceEquals(_pendingTab, tab)
+            && !isEligible(tab, false))
+            return new(_generation, TerminalFocusOutcome.Dropped, ScheduleSettle: false, ObservePopups: false);
+
         // A redundant request for the same pending tab must not lose an active user-initiated
         // or pointer-release hold (for example, FocusGroup's low-priority re-assert landing
         // while a double-click's button is still down).
@@ -86,6 +96,8 @@ public sealed class TerminalFocusCoordinator(
     {
         if (ReferenceEquals(_pendingTab, tab))
             return ApplyCore(_generation, fromSettle: false);
+        if (_pendingTab is not null)
+            return new(_generation, TerminalFocusOutcome.Dropped, ScheduleSettle: false, ObservePopups: false);
         if (isTerminalFocused(tab))
             return new(_generation, TerminalFocusOutcome.Focused, ScheduleSettle: false, ObservePopups: false);
         return Request(tab, userInitiated: false);
@@ -143,6 +155,7 @@ public sealed class TerminalFocusCoordinator(
     /// quick connect, or an overlay).</summary>
     public void Cancel()
     {
+        _cancellationCount++;
         _generation++;
         Clear();
     }

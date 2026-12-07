@@ -355,6 +355,81 @@ public sealed class TerminalFocusCoordinatorTests
     }
 
     [Fact]
+    public void BackgroundTabFinishingConnect_DoesNotClobberAnotherTabsPendingFocus()
+    {
+        var background = MakeTab("ssh");
+        var opened = MakeTab("cmd");
+        var loaded = false;
+        var focusedTab = (TabViewModel?)null;
+
+        var coordinator = new TerminalFocusCoordinator(
+            isEligible: (tab, _) => ReferenceEquals(tab, opened),
+            hasBlockingPopup: () => false,
+            isTerminalFocused: tab => ReferenceEquals(tab, focusedTab),
+            tryFocus: tab =>
+            {
+                if (!loaded)
+                    return false;
+                focusedTab = tab;
+                return true;
+            });
+
+        // User opens cmd; its text input has not loaded yet.
+        var initial = coordinator.Request(opened, userInitiated: true, waitForPointerRelease: true);
+        Assert.Equal(TerminalFocusOutcome.Deferred, initial.Outcome);
+
+        // Background SSH tab finishes connecting while cmd is still waiting to load.
+        var bgConnect = coordinator.OnTabConnected(background);
+        Assert.Equal(TerminalFocusOutcome.Dropped, bgConnect.Outcome);
+        Assert.Same(opened, coordinator.PendingTab);
+        Assert.True(coordinator.PendingUserInitiated);
+        Assert.True(coordinator.AwaitingPointerRelease);
+
+        // cmd finishes loading and receives focus as expected.
+        loaded = true;
+        var ready = coordinator.OnTerminalReady(opened);
+        Assert.Equal(TerminalFocusOutcome.Focused, ready.Outcome);
+        Assert.Same(opened, focusedTab);
+    }
+
+    [Fact]
+    public void PassiveIneligibleRequest_DoesNotClobberAnotherTabsPendingFocus()
+    {
+        var background = MakeTab("ssh");
+        var opened = MakeTab("cmd");
+
+        var coordinator = new TerminalFocusCoordinator(
+            isEligible: (tab, _) => ReferenceEquals(tab, opened),
+            hasBlockingPopup: () => false,
+            isTerminalFocused: _ => false,
+            tryFocus: _ => false);
+
+        coordinator.Request(opened, userInitiated: true);
+        var passive = coordinator.Request(background, userInitiated: false);
+        Assert.Equal(TerminalFocusOutcome.Dropped, passive.Outcome);
+        Assert.Same(opened, coordinator.PendingTab);
+    }
+
+    [Fact]
+    public void CancellationCount_IncrementsOnCancelNotOnRequest()
+    {
+        var tab = MakeTab();
+        var coordinator = new TerminalFocusCoordinator(
+            isEligible: (_, _) => true,
+            hasBlockingPopup: () => false,
+            isTerminalFocused: _ => false,
+            tryFocus: _ => true);
+
+        Assert.Equal(0, coordinator.CancellationCount);
+        coordinator.Request(tab, userInitiated: true);
+        Assert.Equal(0, coordinator.CancellationCount);
+        coordinator.Cancel();
+        Assert.Equal(1, coordinator.CancellationCount);
+        coordinator.Request(tab, userInitiated: true);
+        Assert.Equal(1, coordinator.CancellationCount);
+    }
+
+    [Fact]
     public void CancelForClosedTab_ClearsOnlyMatchingTab()
     {
         var first = MakeTab("first");

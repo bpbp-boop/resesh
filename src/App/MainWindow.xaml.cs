@@ -474,8 +474,8 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
             return false;
         var tab = group.Tabs[index];
         group.SelectedTab = tab;
-        // Asked for by a key, so it focuses even from the palette or session search, where
-        // the selection change alone would leave focus.
+        // Asked for by a key, so it focuses even from session search or quick connect, where
+        // the selection change alone would leave focus. Modal overlays keep focus while open.
         FocusTabContent(tab, userInitiated: true);
         return true;
     }

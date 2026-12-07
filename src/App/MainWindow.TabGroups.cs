@@ -211,6 +211,7 @@ public sealed partial class MainWindow
         };
         view.FocusReady += () => App.WindowFor(tab)?.OnTerminalFocusReady(tab);
         view.Connected += () => App.WindowFor(tab)?.OnTabConnected(tab);
+        view.InternalChromeFocused += () => App.WindowFor(tab)?.CancelTerminalFocus();
         view.UnlockRequested += () => { if (App.WindowFor(tab) is { } owner) _ = owner.HandleUnlockAsync(tab, view); };
         view.IconSuggested += key =>
         {
@@ -331,6 +332,7 @@ public sealed partial class MainWindow
             return;
         SetFocusedGroup(group);
         var intent = ++_focusIntent;
+        var cancelCount = _terminalFocus.CancellationCount;
         DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (intent != _focusIntent || !ViewModel.Groups.Contains(group))
@@ -342,7 +344,7 @@ public sealed partial class MainWindow
             }
             else if (!userInitiated)
                 return;
-            if (group.SelectedTab is { } selected)
+            if (group.SelectedTab is { } selected && _terminalFocus.CancellationCount == cancelCount)
                 FocusTabContent(selected, userInitiated);
         });
     }
