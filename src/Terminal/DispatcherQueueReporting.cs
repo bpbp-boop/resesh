@@ -20,28 +20,28 @@ public static class DispatcherQueueReporting
     /// <paramref name="callback"/> throws.</summary>
     public static bool TryPost(this DispatcherQueue queue, Action callback) =>
 #pragma warning disable RS0030 // the one place the raw API is wrapped
-        queue.TryEnqueue(() => Run(callback));
+        queue.TryEnqueue(() => DispatcherCallbackRunner.Run(callback, UnhandledException));
 #pragma warning restore RS0030
 
     /// <summary><see cref="DispatcherQueue.TryEnqueue(DispatcherQueuePriority, DispatcherQueueHandler)"/>,
     /// reporting what <paramref name="callback"/> throws.</summary>
     public static bool TryPost(this DispatcherQueue queue, DispatcherQueuePriority priority, Action callback) =>
 #pragma warning disable RS0030 // the one place the raw API is wrapped
-        queue.TryEnqueue(priority, () => Run(callback));
+        queue.TryEnqueue(priority, () => DispatcherCallbackRunner.Run(callback, UnhandledException));
 #pragma warning restore RS0030
 
     /// <summary><see cref="DispatcherQueue.TryEnqueue(DispatcherQueueHandler)"/> for async work,
     /// reporting what <paramref name="callback"/> throws before or after an await.</summary>
     public static bool TryPostAsync(this DispatcherQueue queue, Func<Task> callback) =>
 #pragma warning disable RS0030 // the one place the raw API is wrapped
-        queue.TryEnqueue(() => RunAsync(callback));
+        queue.TryEnqueue(() => DispatcherCallbackRunner.RunAsync(callback, UnhandledException, ex => RethrowOnQueue(queue, ex)));
 #pragma warning restore RS0030
 
     /// <summary><see cref="DispatcherQueue.TryEnqueue(DispatcherQueuePriority, DispatcherQueueHandler)"/>
     /// for async work, reporting what <paramref name="callback"/> throws before or after an await.</summary>
     public static bool TryPostAsync(this DispatcherQueue queue, DispatcherQueuePriority priority, Func<Task> callback) =>
 #pragma warning disable RS0030 // the one place the raw API is wrapped
-        queue.TryEnqueue(priority, () => RunAsync(callback));
+        queue.TryEnqueue(priority, () => DispatcherCallbackRunner.RunAsync(callback, UnhandledException, ex => RethrowOnQueue(queue, ex)));
 #pragma warning restore RS0030
 
     /// <summary>Runs <paramref name="tick"/> on every tick of <paramref name="timer"/>, reporting
@@ -49,7 +49,7 @@ public static class DispatcherQueueReporting
     public static void OnTick(this DispatcherQueueTimer timer, Action tick)
     {
 #pragma warning disable RS0030 // the one place the raw API is wrapped
-        timer.Tick += (_, _) => Run(tick);
+        timer.Tick += (_, _) => DispatcherCallbackRunner.Run(tick, UnhandledException);
 #pragma warning restore RS0030
     }
 
@@ -58,69 +58,24 @@ public static class DispatcherQueueReporting
     public static void OnTickAsync(this DispatcherQueueTimer timer, Func<Task> tick)
     {
 #pragma warning disable RS0030 // the one place the raw API is wrapped
-        timer.Tick += (_, _) => RunAsync(tick);
+        timer.Tick += (_, _) =>
+        {
+            var queue = DispatcherQueue.GetForCurrentThread();
+            DispatcherCallbackRunner.RunAsync(tick, UnhandledException, ex => RethrowOnQueue(queue, ex));
+        };
 #pragma warning restore RS0030
     }
 
-    private static void Run(Action callback)
+    private static void RethrowOnQueue(DispatcherQueue? queue, Exception exception)
     {
-        try
-        {
-            callback();
-        }
-        // The filter runs before the stack unwinds, so the report has the throwing frames, and
-        // never catches: the exception goes on to fail fast exactly as it did unwrapped.
-        catch (Exception exception) when (Report(exception))
-        {
-        }
-    }
-
-    private static void RunAsync(Func<Task> callback)
-    {
-        Task task;
-        try
-        {
-            task = callback();
-        }
-        catch (Exception exception) when (Report(exception))
-        {
+        // Re-post to the UI queue so an async fault fails fast the same way a synchronous one
+        // does, instead of silently leaving half-mutated UI state behind. UnhandledException was
+        // already notified before this runs.
+        var target = queue ?? DispatcherQueue.GetForCurrentThread();
+        if (target is null)
             return;
-        }
-        if (task.IsCompleted)
-        {
-            if (task.IsFaulted && task.Exception is { } aggregate)
-            {
-                var inner = aggregate.InnerExceptions.Count == 1 ? aggregate.InnerExceptions[0] : aggregate;
-                Report(inner);
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(inner);
-            }
-            return;
-        }
-        _ = ObserveAsync(task);
-    }
-
-    private static async Task ObserveAsync(Task task)
-    {
-        try
-        {
-            await task;
-        }
-        catch (Exception exception)
-        {
-            Report(exception);
-        }
-    }
-
-    private static bool Report(Exception exception)
-    {
-        try
-        {
-            UnhandledException?.Invoke(exception);
-        }
-        catch
-        {
-            // Reporting must never replace the exception being reported.
-        }
-        return false;
+#pragma warning disable RS0030 // rethrowing an already-reported async fault on the UI queue
+        target.TryEnqueue(() => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(exception));
+#pragma warning restore RS0030
     }
 }

@@ -7,6 +7,7 @@ using Resesh.Core.Ssh;
 namespace Resesh.Core.Tests;
 
 /// <summary>Jump hosts, proxies and tunnels against loopback SSH servers.</summary>
+[Collection("ProcessState")]
 public sealed class SshConnectivityTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("ssh-connectivity-tests").FullName;

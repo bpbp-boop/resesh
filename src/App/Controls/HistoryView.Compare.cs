@@ -73,7 +73,6 @@ public sealed partial class HistoryView
         Transparent);
 
     private IReadOnlyList<CommandHistoryEntry> _runs = [];
-    private IReadOnlyDictionary<string, OutputComparison> _runChanges = new Dictionary<string, OutputComparison>();
     private int _runsVersion;
     private int _compareVersion;
     private bool _compareMode;
@@ -94,7 +93,6 @@ public sealed partial class HistoryView
         CompareButton.Visibility = Visibility.Collapsed;
         CompareFlyout.Items.Clear();
         _runs = [];
-        _runChanges = new Dictionary<string, OutputComparison>();
         if (entry is null)
             return;
 
@@ -136,7 +134,6 @@ public sealed partial class HistoryView
         }
         if (version != _runsVersion || !ReferenceEquals(entry, _selected))
             return;
-        _runChanges = changes;
         BuildRunMenu(entry, changes);
     }
 

@@ -56,7 +56,9 @@ internal static class ModalDialogPresenter
             using var hide = cancellationToken.Register(() => dispatcher.TryPost(dialog.Hide));
             try
             {
+#pragma warning disable RS0030 // the one place ContentDialog.ShowAsync is wrapped
                 var result = await dialog.ShowAsync();
+#pragma warning restore RS0030
                 return cancellationToken.IsCancellationRequested ? ContentDialogResult.None : result;
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested || xamlRoot.Content is null)

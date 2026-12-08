@@ -55,7 +55,11 @@ internal static class FrameStats
         Enabled = true;
         // Benchmarks stop the app by killing it, so flush often rather than only at exit.
         s_flushTimer = new Timer(_ => Flush(), null, 250, 250);
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            s_flushTimer?.Dispose();
+            Flush();
+        };
     }
 
     /// <summary>A line of run context (adapter, display) in <c>info-&lt;pid&gt;.txt</c>.</summary>

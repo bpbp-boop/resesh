@@ -66,8 +66,10 @@ class App:
         return self.proc.pid
 
     def size(self, width, height, x=20, y=20):
-        user32.ShowWindow(self.hwnd, 9)
-        user32.SetWindowPos(self.hwnd, 0, x, y, width, height, 0x0040 | 0x0004)
+        # SW_SHOWNOACTIVATE (4) + HWND_BOTTOM (1) with SWP_NOACTIVATE (0x0010) | SWP_SHOWWINDOW (0x0040)
+        # keeps the window behind everything without ever stealing focus from the user.
+        user32.ShowWindow(self.hwnd, 4)
+        user32.SetWindowPos(self.hwnd, 1, x, y, width, height, 0x0010 | 0x0040)
 
     def winapp(self, *args, timeout=60):
         r = subprocess.run(["winapp", "ui", *args, "-w", str(self.hwnd)], capture_output=True,
@@ -79,9 +81,9 @@ class App:
         found = re.findall(r'(\S+) Group "Terminal" \((\d+),(\d+)', self.winapp("search", "Terminal"))
         return sorted(((s, int(x), int(y)) for s, x, y in found), key=lambda t: (t[1], t[2]))
 
-    def focus_terminal(self, index=0):
-        self.winapp("focus", self.terminals()[index][0])
-        time.sleep(0.2)
+    def terminal_slug(self, index=0):
+        """Returns the UIA element slug for a terminal pane so callers can target it without focusing."""
+        return self.terminals()[index][0]
 
     def add_to_selection(self, *name_prefixes):
         """Adds list items to a multi-select list through UIA, since posted Shift and Ctrl
@@ -136,13 +138,20 @@ class App:
         time.sleep(pause)
 
     def tree(self, expand=()):
-        """Collapses the session tree, then expands each folder path given (parents first)."""
+        """Collapses the session tree, then expands each folder path given (parents first) via
+        UIA ExpandCollapsePattern so the window stays strictly in the background."""
         self.winapp("invoke", "CollapseAllButton")
         time.sleep(0.5)
-        for path in expand:
-            # InvokePattern only selects a tree item; Right expands the focused one.
-            self.winapp("focus", f"SessionFolder_{path}")
-            self.winapp("send-keys", "right")
+        for folder in expand:
+            aid = f"SessionFolder_{folder}".replace("'", "''")
+            script = (
+                "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
+                f"$root=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]{self.hwnd});"
+                "$item=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,"
+                f"(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'{aid}')));"
+                "if($item){$item.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()}"
+            )
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], capture_output=True, timeout=60)
             time.sleep(0.3)
 
     def capture(self, path=None, crop=None) -> Image.Image:

@@ -61,5 +61,5 @@ New-Item -ItemType Directory -Force $out | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'reseshvt build failed' }
 Copy-Item (Join-Path $prefix 'bin\ghostty-vt.dll') $out -Force
 Copy-Item (Join-Path $prefix 'LICENSE') (Join-Path $out 'LICENSE.ghostty.txt') -Force
-Remove-Item (Join-Path $out '*.pdb'), (Join-Path $out '*.lib') -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $out '*.lib') -ErrorAction SilentlyContinue
 Write-Host "libghostty-vt $($pin.ghostty.version) for $Architecture -> $out"

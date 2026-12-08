@@ -251,8 +251,6 @@ public sealed partial class MainWindow
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    private void ClearSelection() => TreeSelection.Clear();
-
     private void SelectOnly(TreeNodeViewModel node) => TreeSelection.SelectOnly(node);
 
     private void ToggleSelection(TreeNodeViewModel node) => TreeSelection.Toggle(node);

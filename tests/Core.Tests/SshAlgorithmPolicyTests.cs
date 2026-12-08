@@ -4,6 +4,7 @@ using Resesh.Core.Storage;
 
 namespace Resesh.Core.Tests;
 
+[Collection("ProcessState")]
 public sealed class SshAlgorithmPolicyTests
 {
     private static readonly string[] Defaults = ["curve25519-sha256", "ecdh-sha2-nistp256", "diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1"];

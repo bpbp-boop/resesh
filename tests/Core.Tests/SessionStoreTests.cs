@@ -327,7 +327,7 @@ public sealed class SessionStoreTests : IDisposable
         store.Add(NewSession("web-02", host: "10.0.0.2"));
         Assert.True(File.Exists(StorePath));
         Assert.True(File.Exists(StorePath + ".bak"));
-        Assert.False(File.Exists(StorePath + ".tmp"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(StorePath)!, "*.tmp"));
     }
 
     [Theory]
@@ -394,25 +394,20 @@ public sealed class SessionStoreTests : IDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
         };
 
-        Directory.CreateDirectory(StorePath + ".tmp");
-        try
-        {
-            var error = Record.Exception(mutate);
-            Assert.True(error is IOException or UnauthorizedAccessException,
-                $"Expected an atomic-write failure, got {error}.");
-            Assert.Equal(sessions, store.Sessions);
-            Assert.Equal(folders, store.Folders);
-            Assert.Equal(localFolders, store.FoldersOf(SessionKind.Local));
-            Assert.Equal(folderSettings, store.FolderSettings);
-            Assert.Equal(first, store.Find(first.Id));
-            Assert.Null(store.Find(attempted.Id));
-            Assert.Equal(originalFile, File.ReadAllText(StorePath));
-            Assert.Equal(originalBackup, File.ReadAllText(StorePath + ".bak"));
-        }
-        finally
-        {
-            Directory.Delete(StorePath + ".tmp");
-        }
+        Exception? error;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            error = Record.Exception(mutate);
+        Assert.True(error is IOException or UnauthorizedAccessException,
+            $"Expected an atomic-write failure, got {error}.");
+        Assert.Equal(sessions, store.Sessions);
+        Assert.Equal(folders, store.Folders);
+        Assert.Equal(localFolders, store.FoldersOf(SessionKind.Local));
+        Assert.Equal(folderSettings, store.FolderSettings);
+        Assert.Equal(first, store.Find(first.Id));
+        Assert.Null(store.Find(attempted.Id));
+        Assert.Equal(originalFile, File.ReadAllText(StorePath));
+        Assert.Equal(originalBackup, File.ReadAllText(StorePath + ".bak"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(StorePath)!, "*.tmp"));
 
         var committed = NewSession("committed");
         store.Add(committed);
@@ -437,19 +432,14 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Contains("recovered from the backup", recovered.LoadWarning);
 
         var attempted = NewSession("failed");
-        Directory.CreateDirectory(StorePath + ".tmp");
-        try
-        {
-            var error = Record.Exception(() => recovered.Add(attempted));
-            Assert.True(error is IOException or UnauthorizedAccessException,
-                $"Expected an atomic-write failure, got {error}.");
-            Assert.Equal(new[] { original }, recovered.Sessions);
-            Assert.Equal(backup, File.ReadAllText(StorePath + ".bak"));
-        }
-        finally
-        {
-            Directory.Delete(StorePath + ".tmp");
-        }
+        Exception? error;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            error = Record.Exception(() => recovered.Add(attempted));
+        Assert.True(error is IOException or UnauthorizedAccessException,
+            $"Expected an atomic-write failure, got {error}.");
+        Assert.Equal(new[] { original }, recovered.Sessions);
+        Assert.Equal(backup, File.ReadAllText(StorePath + ".bak"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(StorePath)!, "*.tmp"));
 
         var committed = NewSession("committed");
         recovered.Add(committed);

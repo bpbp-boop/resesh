@@ -256,34 +256,36 @@ public sealed class WorkspaceStoreTests : IDisposable
         var lastLayout = store.LastLayout;
         var primary = File.ReadAllBytes(path);
         var backup = File.ReadAllBytes(path + ".bak");
-        Directory.CreateDirectory(path + ".tmp");
-
-        var exception = Record.Exception(() =>
+        Exception? exception;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            switch (mutation)
+            exception = Record.Exception(() =>
             {
-                case "SaveAs":
-                    store.SaveAs("Rejected", EmptyLayout());
-                    break;
-                case "Rename":
-                    store.Rename(first.Id, "Rejected");
-                    break;
-                case "Update":
-                    store.Update(first.Id, EmptyLayout());
-                    break;
-                case "Delete":
-                    store.Delete(first.Id);
-                    break;
-                case "Reorder":
-                    store.Reorder([second.Id, first.Id]);
-                    break;
-                case "SaveLastLayout":
-                    store.SaveLastLayout(EmptyLayout());
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(mutation));
-            }
-        });
+                switch (mutation)
+                {
+                    case "SaveAs":
+                        store.SaveAs("Rejected", EmptyLayout());
+                        break;
+                    case "Rename":
+                        store.Rename(first.Id, "Rejected");
+                        break;
+                    case "Update":
+                        store.Update(first.Id, EmptyLayout());
+                        break;
+                    case "Delete":
+                        store.Delete(first.Id);
+                        break;
+                    case "Reorder":
+                        store.Reorder([second.Id, first.Id]);
+                        break;
+                    case "SaveLastLayout":
+                        store.SaveLastLayout(EmptyLayout());
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(mutation));
+                }
+            });
+        }
 
         Assert.True(exception is IOException or UnauthorizedAccessException);
         Assert.Equal(before.Count, store.Workspaces.Count);
@@ -293,7 +295,6 @@ public sealed class WorkspaceStoreTests : IDisposable
         Assert.Equal(primary, File.ReadAllBytes(path));
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
 
-        Directory.Delete(path + ".tmp");
         store.Rename(second.Id, "Committed");
 
         var loaded = new WorkspaceStore(path);
@@ -324,9 +325,9 @@ public sealed class WorkspaceStoreTests : IDisposable
         var before = Assert.Single(recovered.Workspaces);
         var warning = recovered.LoadWarning;
         Assert.NotNull(warning);
-        Directory.CreateDirectory(path + ".tmp");
-
-        var exception = Record.Exception(() => recovered.Rename(saved.Id, "Rejected"));
+        Exception? exception;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            exception = Record.Exception(() => recovered.Rename(saved.Id, "Rejected"));
 
         Assert.True(exception is IOException or UnauthorizedAccessException);
         Assert.Same(before, Assert.Single(recovered.Workspaces));
@@ -334,7 +335,6 @@ public sealed class WorkspaceStoreTests : IDisposable
         Assert.Equal("not json", File.ReadAllText(path));
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
 
-        Directory.Delete(path + ".tmp");
         recovered.Rename(saved.Id, "Recovered");
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
         var loaded = new WorkspaceStore(path);
@@ -362,9 +362,9 @@ public sealed class WorkspaceStoreTests : IDisposable
             Workspaces = [saved with { Name = "Rejected" }],
             LastLayout = new WorkspaceLayout(),
         };
-        Directory.CreateDirectory(path + ".tmp");
-
-        var exception = Record.Exception(() => store.ReplaceWithImport(imported));
+        Exception? exception;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            exception = Record.Exception(() => store.ReplaceWithImport(imported));
 
         Assert.True(exception is IOException or UnauthorizedAccessException);
         Assert.Same(saved, Assert.Single(store.Workspaces));
@@ -374,7 +374,6 @@ public sealed class WorkspaceStoreTests : IDisposable
         Assert.Equal("Rejected", Assert.Single(imported.Workspaces!).Name);
         Assert.Empty(imported.LastLayout!.Groups);
 
-        Directory.Delete(path + ".tmp");
         store.Rename(saved.Id, "Committed");
         var loaded = new WorkspaceStore(path);
         loaded.Load();

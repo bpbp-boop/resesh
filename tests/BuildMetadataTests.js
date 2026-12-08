@@ -13,7 +13,10 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8").replace(/\r\
 const workflow = read(".github/workflows/build-release.yml");
 const terminalProject = read("src/Terminal/Resesh.Terminal.csproj");
 const appProject = read("src/App/Resesh.App.csproj");
-const sdkProps = read("eng/WindowsAppSdk.props");
+const packagesProps = read("Directory.Packages.props");
+const ghosttyPin = JSON.parse(read("eng/ghostty-vt.json"));
+const reseshvtShim = read("src/Terminal/Native/Shim/reseshvt.c");
+const ghosttyNative = read("src/Terminal/Native/GhosttyNative.cs");
 const packageWxs = read("installer/Package.wxs");
 const bundleWxs = read("installer/Bundle.wxs");
 const buildInfo = read("src/App/AppBuildInfo.cs");
@@ -107,18 +110,32 @@ test("unsigned and signed builds package the MSI and bundle the same way", () =>
 });
 
 test("the app and the terminal library restore the same Windows App SDK packages", () => {
+  assert.match(packagesProps, /<ManagePackageVersionsCentrally>true<\/ManagePackageVersionsCentrally>/);
+  for (const [name, property] of [
+    ["Microsoft.WindowsAppSDK.Runtime", "WindowsAppSdkRuntimeVersion"],
+    ["Microsoft.WindowsAppSDK.WinUI", "WindowsAppSdkWinUIVersion"],
+    ["Microsoft.WindowsAppSDK.InteractiveExperiences", "WindowsAppSdkInteractiveExperiencesVersion"],
+  ]) {
+    assert.match(packagesProps, new RegExp(`<${property}>\\d+\\.\\d+\\.\\d+</${property}>`));
+    assert.match(packagesProps, new RegExp(`<PackageVersion Include="${name}" Version="\\$\\(${property}\\)" />`));
+  }
   for (const project of [appProject, terminalProject]) {
-    assert.match(project, /<Import Project="\.\.\\\.\.\\eng\\WindowsAppSdk\.props" \/>/);
-    for (const [name, property] of [
-      ["Microsoft.WindowsAppSDK.WinUI", "WindowsAppSdkWinUIVersion"],
-      ["Microsoft.WindowsAppSDK.InteractiveExperiences", "WindowsAppSdkInteractiveExperiencesVersion"],
-    ]) {
-      assert.match(project, new RegExp(`Include="${name}" Version="\\$\\(${property}\\)"`));
-      assert.match(sdkProps, new RegExp(`<${property}>\\d+\\.\\d+\\.\\d+</${property}>`));
+    for (const name of ["Microsoft.WindowsAppSDK.WinUI", "Microsoft.WindowsAppSDK.InteractiveExperiences"]) {
+      assert.match(project, new RegExp(`<PackageReference Include="${name}" />`));
+      assert.doesNotMatch(project, new RegExp(`Include="${name}"[^>]*Version(Override)?=`));
     }
   }
-  assert.match(appProject, /Include="Microsoft\.WindowsAppSDK\.Runtime" Version="\$\(WindowsAppSdkRuntimeVersion\)"/);
+  assert.match(appProject, /<PackageReference Include="Microsoft\.WindowsAppSDK\.Runtime" \/>/);
   assert.doesNotMatch(appProject, /<WindowsAppSdkRuntimeVersion>/);
+});
+
+test("reseshvt ABI version matches across ghostty-vt.json, reseshvt.c, and GhosttyNative.cs", () => {
+  const pinnedAbi = ghosttyPin.abi?.reseshvt;
+  assert.equal(typeof pinnedAbi, "number", "eng/ghostty-vt.json defines abi.reseshvt");
+  const shimAbi = Number(reseshvtShim.match(/#define\s+RVT_ABI_VERSION\s+(\d+)/)?.[1]);
+  const nativeAbi = Number(ghosttyNative.match(/const int ExpectedAbi = (\d+);/)?.[1]);
+  assert.equal(shimAbi, pinnedAbi, "reseshvt.c RVT_ABI_VERSION must match eng/ghostty-vt.json");
+  assert.equal(nativeAbi, pinnedAbi, "GhosttyNative.ExpectedAbi must match eng/ghostty-vt.json");
 });
 
 test("the installer's Start menu shortcut groups with the running app on the taskbar", () => {

@@ -9,6 +9,7 @@ namespace Resesh.Core.Tests;
 /// (antivirus, OneDrive) used to leave the store empty, and its first two saves rotated the
 /// user's file into .bak and then over it.
 /// </summary>
+[Collection("ProcessState")]
 public sealed class StoreLoadStateTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("store-load-state-tests").FullName;
@@ -314,5 +315,48 @@ public sealed class StoreLoadStateTests : IDisposable
         Seed("knownHosts");
         var store = new KnownHostsStore(StorePath);
         Assert.Throws<StoreReadOnlyException>(() => store.Check("host0", 22, "ssh-ed25519", "abc"));
+    }
+
+    [Fact]
+    public void AtomicWrite_UsesUniqueTempFileAndCleansUpOnFailure()
+    {
+        // A leftover path.tmp (or another process's temp file) must not block atomic writes.
+        File.WriteAllText(StorePath, "initial");
+        File.WriteAllText(StorePath + ".tmp", "unrelated");
+
+        AtomicFile.Write(StorePath, "updated");
+        Assert.Equal("updated", File.ReadAllText(StorePath));
+        Assert.Equal("unrelated", File.ReadAllText(StorePath + ".tmp"));
+
+        using (Lock(StorePath))
+            Assert.ThrowsAny<IOException>(() => AtomicFile.Write(StorePath, "blocked"));
+
+        Assert.Equal("updated", File.ReadAllText(StorePath));
+        Assert.Equal([StorePath + ".tmp"], Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void StoresTable_CoversEveryJsonStoreWithStoreLoadState()
+    {
+        var storeTypes = typeof(SessionStore).Assembly
+            .GetTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false }
+                && type.GetProperty("LoadState")?.PropertyType == typeof(StoreLoadState))
+            .Select(type => type.Name)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        string[] expected =
+        [
+            nameof(HighlightsStore),
+            nameof(IdentityStore),
+            nameof(KnownHostsStore),
+            nameof(SessionStore),
+            nameof(SettingsStore),
+            nameof(SshKeyStore),
+            nameof(WorkspaceStore),
+        ];
+        Assert.Equal(expected, storeTypes);
+        Assert.Equal(expected.Length, Enumerable.Count<object[]>(Stores));
     }
 }

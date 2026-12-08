@@ -1,3 +1,6 @@
 M:Microsoft.UI.Dispatching.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueueHandler);Use TryPost: WinUI fails fast on a throwing callback without logging it (DispatcherQueueReporting)
 M:Microsoft.UI.Dispatching.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority,Microsoft.UI.Dispatching.DispatcherQueueHandler);Use TryPost: WinUI fails fast on a throwing callback without logging it (DispatcherQueueReporting)
 E:Microsoft.UI.Dispatching.DispatcherQueueTimer.Tick;Use OnTick: WinUI fails fast on a throwing tick without logging it (DispatcherQueueReporting)
+T:Microsoft.UI.Xaml.DispatcherTimer;Use DispatcherQueue.CreateTimer() + OnTick: DispatcherTimer bypasses DispatcherQueueReporting
+M:Microsoft.UI.Xaml.Controls.ContentDialog.ShowAsync;Use ModalDialogPresenter.ShowModalAsync so dialogs serialize and cancel cleanly
+M:Microsoft.UI.Xaml.Controls.ContentDialog.ShowAsync(Microsoft.UI.Xaml.Controls.ContentDialogPlacement);Use ModalDialogPresenter.ShowModalAsync so dialogs serialize and cancel cleanly

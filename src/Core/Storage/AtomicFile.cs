@@ -70,7 +70,7 @@ internal static class AtomicFile
     private static void Write(string path, Action<string> writeTemporary, string? backupPath)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             writeTemporary(temporary);

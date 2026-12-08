@@ -27,7 +27,9 @@ internal static class Program
         WinRT.ComWrappersSupport.InitializeComWrappers();
         TaskbarIntegration.SetProcessIdentity();
         var key = ActivationKey();
+#if DEBUG
         CommandCompletionNotifications.TraceHook = message => MainWindow.Trace(message);
+#endif
         CommandCompletionNotifications.SetOwner(key);
         // A notification launch must register before GetActivatedEventArgs; any other
         // launch registers after its first window is up (App.OnLaunched).

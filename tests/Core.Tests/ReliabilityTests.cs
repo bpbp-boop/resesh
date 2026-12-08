@@ -5,6 +5,7 @@ using Resesh.Core.Storage;
 
 namespace Resesh.Core.Tests;
 
+[Collection("ProcessState")]
 public sealed class ReliabilityTests : IDisposable
 {
     private readonly string _directory = Directory.CreateTempSubdirectory("resesh-reliability-").FullName;

@@ -1,14 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Resesh.App.ViewModels;
 
 namespace Resesh.App.Controls;
-
-public sealed class WorkspaceLayoutIconNode
-{
-    public bool SplitIntoColumns { get; set; }
-    public List<WorkspaceLayoutIconNode> Children { get; set; } = [];
-}
 
 /// <summary>A fixed square thumbnail of a saved workspace split tree.</summary>
 public sealed partial class WorkspaceLayoutIcon : Grid

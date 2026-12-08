@@ -82,19 +82,21 @@ public sealed class IdentityStoreTests : IDisposable
         var saved = File.ReadAllText(StorePath);
         var changes = 0;
         store.Changed += () => changes++;
-        Directory.CreateDirectory(StorePath + ".tmp");
-
-        var failure = Record.Exception(() =>
+        Exception? failure;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            switch (mutation)
+            failure = Record.Exception(() =>
             {
-                case "add": store.Add(rejected); break;
-                case "update": store.Update(original with { Name = "Changed", Username = "rejected" }); break;
-                case "remove": store.Remove(original.Id); break;
-                case "merge": store.MergeImport([rejected, new Identity { Name = "New", Username = "also rejected" }]); break;
-                default: throw new ArgumentOutOfRangeException(nameof(mutation));
-            }
-        });
+                switch (mutation)
+                {
+                    case "add": store.Add(rejected); break;
+                    case "update": store.Update(original with { Name = "Changed", Username = "rejected" }); break;
+                    case "remove": store.Remove(original.Id); break;
+                    case "merge": store.MergeImport([rejected, new Identity { Name = "New", Username = "also rejected" }]); break;
+                    default: throw new ArgumentOutOfRangeException(nameof(mutation));
+                }
+            });
+        }
 
         Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
         Assert.Equal(snapshot, store.Identities.ToArray());
@@ -103,7 +105,6 @@ public sealed class IdentityStoreTests : IDisposable
         Assert.Equal(saved, File.ReadAllText(StorePath));
         Assert.Equal(0, changes);
 
-        Directory.Delete(StorePath + ".tmp");
         var intended = store.Add(new Identity { Name = "New", Username = "intended" });
         Assert.Equal("New", intended.Name);
         Assert.Equal(1, changes);
@@ -125,14 +126,13 @@ public sealed class IdentityStoreTests : IDisposable
         var store = new IdentityStore(StorePath);
         store.Load();
         Assert.NotNull(store.LoadWarning);
-        Directory.CreateDirectory(StorePath + ".tmp");
-
-        var failure = Record.Exception(() => store.Add(new Identity { Name = "Rejected", Username = "rejected" }));
+        Exception? failure;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            failure = Record.Exception(() => store.Add(new Identity { Name = "Rejected", Username = "rejected" }));
         Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
         Assert.Equal(original, Assert.Single(store.Identities));
         Assert.Equal(backup, File.ReadAllText(StorePath + ".bak"));
 
-        Directory.Delete(StorePath + ".tmp");
         store.Add(new Identity { Name = "Intended", Username = "intended" });
         Assert.Equal(backup, File.ReadAllText(StorePath + ".bak"));
         var firstSuccessfulSave = File.ReadAllText(StorePath);

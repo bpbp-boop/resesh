@@ -3115,3 +3115,32 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   dead-peer fallback checks now share one 5-second `SshWatchdog` timer (disposed when no SSH
   connections are open). `TerminalTabView` pauses `_commitTick` while hidden and pauses
   `_serialPortWatch` on suspend (backing off from 1.5 s to 5 s after 1 minute unplugged).
+
+## 2026-12-09 - Runtime safety, central packages, and expanded static guardrails
+- **Unique temp files for atomic writes:** `AtomicFile.Write` and `SessionsBackup.Export` now
+  stage to `<path>.<guid>.tmp` instead of a fixed `<path>.tmp` so concurrent writers never collide
+  on the same temp file. Store save-failure tests now lock the target file exclusively instead of
+  creating a `.tmp` directory.
+- **Async dispatcher fault parity:** `DispatcherQueueReporting.ObserveAsync` previously logged and
+  swallowed faults thrown after an `await`, leaving half-mutated UI state behind while sync
+  callbacks failed fast. Async faults are now reported and re-posted to the UI `DispatcherQueue`
+  via `ExceptionDispatchInfo.Throw` so they fail fast identically. Core fault-handling logic lives
+  in `DispatcherCallbackRunner` and is unit-tested headless in `Terminal.Tests`.
+- **Structured, rotating `crash.log` and archived PDBs:** `CrashLog` writes a one-line
+  `AppBuildInfo.SummaryLine()` header and severity tag (`FATAL`, `UNOBSERVED`, `RECOVERABLE`),
+  rotating to `crash.log.1` at 1 MiB. Release CI builds PDBs (`Resesh.App.pdb` and `reseshvt.pdb`),
+  moves them out of the shipped app directory before packaging/signing, and uploads them as a
+  separate `resesh-symbols-<arch>` artifact.
+- **Central Package Management and build-time guardrails:** `Directory.Packages.props` replaces
+  `eng/WindowsAppSdk.props` as the single source of truth for all NuGet versions; `BannedApiAnalyzers`
+  now applies to all of `src/` (`src/Directory.Build.props`) and also bans `DispatcherTimer` and
+  direct `ContentDialog.ShowAsync`. `.editorconfig` + `EnforceCodeStyleInBuild` promote `IDE0051`,
+  `IDE0052`, `IDE0059`, and `CA1812` to errors in `src/`.
+- **Closed test/guardrail gaps:** `AppLogic.Tests` now globs `src/App/ViewModels/**/*.cs` (after
+  moving pure `WorkspaceLayoutIconNode` out of `Controls/WorkspaceLayoutIcon.cs`), `CoreJsonTests` /
+  `StoreLoadStateTests` / `StoreEventLockTests` reflectively enforce full store/context coverage,
+  process-global `Core.Tests` classes share `[Collection("ProcessState")]`, `PresentationBoundaryTests`
+  bans `{Binding}` repo-wide and enforces `DisplayMemberPath` + `[GeneratedBindableCustomProperty]`
+  pairing, `BuildMetadataTests` pins `RVT_ABI_VERSION` across `ghostty-vt.json`/`reseshvt.c`/`GhosttyNative.cs`,
+  `eng/check.ps1` provides a single verification command (with `-AotPublish`), and `tools/screenshot-rig/rig.py`
+  now stays strictly non-activating (`SW_SHOWNOACTIVATE` + `SWP_NOACTIVATE` + UIA `ExpandCollapsePattern`).

@@ -38,11 +38,7 @@ jobs:
           node-version: 24.x
 
       - name: Run .NET tests
-        run: >-
-          dotnet test tests/Core.Tests/Resesh.Core.Tests.csproj
-          --configuration Release
-          --
-          RunConfiguration.MaxCpuCount=1
+        run: dotnet test tests/Core.Tests/Resesh.Core.Tests.csproj --configuration Release
 
       - name: Run app logic tests
         run: dotnet test tests/AppLogic.Tests/Resesh.AppLogic.Tests.csproj --configuration Release
@@ -142,6 +138,7 @@ jobs:
           # The AOT linker finds the Visual C++ tools through vswhere.
           $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
           $publishDir = Join-Path $env:RUNNER_TEMP "app-publish"
+          $symbolsDir = Join-Path $env:RUNNER_TEMP "app-symbols"
           dotnet publish src/App/Resesh.App.csproj `
             --configuration Release `
             --runtime "${{ matrix.runtime }}" `
@@ -149,11 +146,24 @@ jobs:
             -p:Platform="${{ matrix.platform }}" `
             -p:Version="$env:VERSION" `
             -p:PublishDir="$publishDir/" `
-            -p:DebugSymbols=false `
-            -p:DebugType=None
+            -p:DebugSymbols=true `
+            -p:DebugType=portable
 
           if ($LASTEXITCODE -ne 0) {
             throw "Build failed with exit code $LASTEXITCODE."
+          }
+
+          # Archive PDBs out of the shipped app directory so crash dumps can be symbolized without shipping symbols to users.
+          New-Item -ItemType Directory -Path $symbolsDir -Force | Out-Null
+          Get-ChildItem $publishDir -Recurse -Filter *.pdb -File | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination (Join-Path $symbolsDir $_.Name) -Force
+          }
+          $shimPdb = Join-Path $env:GITHUB_WORKSPACE ".artifacts/ghostty-vt/${{ matrix.asset_architecture }}/reseshvt.pdb"
+          if (Test-Path $shimPdb -PathType Leaf) {
+            Copy-Item -LiteralPath $shimPdb -Destination (Join-Path $symbolsDir "reseshvt.pdb") -Force
+          }
+          if (Get-ChildItem $publishDir -Recurse -Filter *.pdb -File) {
+            throw "Published output still contains .pdb symbol files."
           }
 
           $appExe = Get-ChildItem $publishDir -Filter Resesh.App.exe -File | Select-Object -First 1
@@ -198,6 +208,7 @@ jobs:
           }
 
           "APP_OUTPUT_DIR=$($appExe.Directory.FullName)" >> $env:GITHUB_ENV
+          "SYMBOLS_OUTPUT_DIR=$symbolsDir" >> $env:GITHUB_ENV
 
       - name: Create MSI, setup bundle, and portable ZIP
         if: github.ref_type != 'tag'
@@ -243,6 +254,14 @@ jobs:
           if (-not (Test-Path $setupPath)) {
             throw "Bundle build did not produce $setupPath."
           }
+
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: resesh-symbols-${{ matrix.asset_architecture }}
+          path: ${{ env.SYMBOLS_OUTPUT_DIR }}/*.pdb
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload build assets
         if: github.ref_type != 'tag'
