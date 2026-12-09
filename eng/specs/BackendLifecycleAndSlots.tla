@@ -98,13 +98,14 @@ LocalStop(t) ==
   /\ UNCHANGED closedCount
 
 Next ==
-  \E t \in Tabs :
-    \/ (\E s \in Slots : ReserveSlot(t, s))
-    \/ BeginConnect(t)
-    \/ PublishOpen(t)
-    \/ ConnectFailed(t)
-    \/ RemoteDisconnect(t)
-    \/ LocalStop(t)
+  \/ (\E t \in Tabs :
+       \/ (\E s \in Slots : ReserveSlot(t, s))
+       \/ BeginConnect(t)
+       \/ PublishOpen(t)
+       \/ ConnectFailed(t)
+       \/ RemoteDisconnect(t)
+       \/ LocalStop(t))
+  \/ ((\A t \in Tabs : state[t] = "Stopped") /\ UNCHANGED vars)
 
 Spec == Init /\ [][Next]_vars
 

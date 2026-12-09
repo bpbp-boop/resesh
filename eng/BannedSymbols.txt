@@ -4,3 +4,5 @@ E:Microsoft.UI.Dispatching.DispatcherQueueTimer.Tick;Use OnTick: WinUI fails fas
 T:Microsoft.UI.Xaml.DispatcherTimer;Use DispatcherQueue.CreateTimer() + OnTick: DispatcherTimer bypasses DispatcherQueueReporting
 M:Microsoft.UI.Xaml.Controls.ContentDialog.ShowAsync;Use ModalDialogPresenter.ShowModalAsync so dialogs serialize and cancel cleanly
 M:Microsoft.UI.Xaml.Controls.ContentDialog.ShowAsync(Microsoft.UI.Xaml.Controls.ContentDialogPlacement);Use ModalDialogPresenter.ShowModalAsync so dialogs serialize and cancel cleanly
+M:Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement;Use XamlFocus.GetFocusedElement(XamlRoot): the parameterless overload is desktop-unsupported and GetFocusedElement(null) throws ArgumentException
+M:Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(Microsoft.UI.Xaml.XamlRoot);Use XamlFocus.GetFocusedElement(XamlRoot): UIElement.XamlRoot is null before load and after unload, where WinUI throws ArgumentException

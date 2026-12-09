@@ -3191,3 +3191,10 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   `Session.PrivateKeyPath` as a runtime DTO. Removed vestigial `SupportsRewindCapture` and
   duplicate `TerminalSurfaceFactory.CreateLive`/`CreatePlayback` methods and cleaned stale
   WebView2/xterm/pre-rename comments.
+- **Ban direct `FocusManager.GetFocusedElement` (`eng/BannedSymbols.txt` + `XamlFocus`):**
+  C#/WinRT projects `UIElement.XamlRoot` as non-nullable even though WinUI returns `null` before
+  a window's content loads (e.g., tearing off a tab into a freshly created window) and after
+  unload, where `FocusManager.GetFocusedElement(null)` throws `ArgumentException`. Both overloads
+  of `FocusManager.GetFocusedElement` are now banned (`RS0030`) in favor of
+  `XamlFocus.GetFocusedElement(XamlRoot?)`, and `ModalDialogPresenter.WaitForQueuedDialogsAsync`
+  guards against a null `XamlRoot`.

@@ -275,7 +275,7 @@ public sealed partial class MainWindow
     private void TreeNode_GotFocus(object sender, RoutedEventArgs e)
     {
         if (sender is not TreeViewItem { FocusState: FocusState.Keyboard } item
-            || !ReferenceEquals(item, FocusManager.GetFocusedElement(Root.XamlRoot))
+            || !ReferenceEquals(item, XamlFocus.GetFocusedElement(Root.XamlRoot))
             || NodeOf(item) is not { } node)
         {
             return;

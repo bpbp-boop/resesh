@@ -114,9 +114,41 @@ jobs:
           chmod +x agent-tests/resesh-agent-tests
           ./agent-tests/resesh-agent-tests
 
+  tla-specs:
+    name: TLA+ model checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Cache TLC (tla2tools.jar)
+        id: tla-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/tla
+          key: tla2tools-v1.8.0
+
+      - name: Download tla2tools.jar
+        if: steps.tla-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tla"
+          curl -fsSL "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" \
+            -o "$RUNNER_TEMP/tla/tla2tools.jar"
+
+      - name: Model-check specifications
+        run: |
+          set -euo pipefail
+          for spec in eng/specs/*.tla; do
+            cfg="${spec%.tla}.cfg"
+            echo "=== TLC: $spec ==="
+            java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla/tla2tools.jar" \
+              tlc2.TLC -cleanup -workers auto -config "$cfg" "$spec"
+          done
+
   build:
     name: Build ${{ matrix.asset_architecture }}
-    needs: [test, agent-tests]
+    needs: [test, agent-tests, tla-specs]
     runs-on: windows-2022
     strategy:
       fail-fast: false

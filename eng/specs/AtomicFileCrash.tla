@@ -13,7 +13,7 @@
       at least one copy of a valid generation (in primary, backup, or quarantine)
       remains recoverable across any crash/lock/corrupt/reload sequence.
 *)
-EXTENDS Naturals
+EXTENDS Integers
 
 CONSTANTS MaxGen
 

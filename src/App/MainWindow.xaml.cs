@@ -403,7 +403,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     /// <summary>The focus an overlay opening now should return to: the running invocation's,
     /// else the element focused at this moment.</summary>
     private OverlayFocusSession CaptureOverlayFocus() =>
-        _invocationFocus ?? new(FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject, false);
+        _invocationFocus ?? new(XamlFocus.GetFocusedElement(Root.XamlRoot) as DependencyObject, false);
 
     private void RestoreOverlayFocus(OverlayFocusSession? session)
     {
@@ -940,7 +940,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     /// <summary>Focus sits on the box's inner TextBox; the AutoSuggestBox's own FocusState stays Unfocused.</summary>
     private bool QuickConnectHasFocus()
     {
-        for (var element = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject; element is not null;
+        for (var element = XamlFocus.GetFocusedElement(Root.XamlRoot) as DependencyObject; element is not null;
              element = VisualTreeHelper.GetParent(element))
         {
             if (ReferenceEquals(element, QuickConnectBox))
