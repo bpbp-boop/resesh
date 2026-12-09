@@ -273,65 +273,110 @@ public sealed class NativeShimTests
     {
         Assert.Null(GhosttyNative.TryLoad());
         var term = GhosttyNative.rvt_new(40, 12, 500, null, IntPtr.Zero);
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        var stop = false;
+        Exception? failure = null;
+        var allStopped = false;
+
+        Thread StartWorker(Action body)
+        {
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    body();
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.CompareExchange(ref failure, ex, null);
+                }
+            })
+            {
+                IsBackground = true,
+            };
+            thread.Start();
+            return thread;
+        }
+
+        // Dedicated OS threads plus a volatile stop flag keep this stress test from starving
+        // the .NET ThreadPool (which would delay CancellationTokenSource timers and sibling
+        // parallel tests like AnnotationWorkerTests on small CI runners).
         try
         {
             var payload = Encoding.UTF8.GetBytes("\x1b[?2026hhello \x1b[31mstress\x1b[0m line\r\n\x1b[?2026l");
-            var writer = Task.Run(() =>
+            var workers = new[]
             {
-                while (!cts.IsCancellationRequested)
+                StartWorker(() =>
                 {
-                    fixed (byte* p = payload)
-                        GhosttyNative.rvt_write(term, p, (nuint)payload.Length);
-                }
-            });
-
-            var reader = Task.Run(() =>
-            {
-                var cells = new TerminalCell[80 * 24];
-                var dirty = new byte[24];
-                GhosttyFrameInfo info;
-                while (!cts.IsCancellationRequested)
-                {
-                    fixed (TerminalCell* c = cells)
-                    fixed (byte* d = dirty)
-                        GhosttyNative.rvt_read_frame(term, c, 40, 12, d, 0, &info);
-                }
-            });
-
-            var resizer = Task.Run(() =>
-            {
-                var toggle = false;
-                while (!cts.IsCancellationRequested)
-                {
-                    toggle = !toggle;
-                    GhosttyNative.rvt_resize(term, (ushort)(toggle ? 50 : 40), (ushort)(toggle ? 16 : 12), 8, 16);
-                    GhosttyNative.rvt_compress(term);
-                    Thread.Sleep(5);
-                }
-            });
-
-            var markerWorker = Task.Run(() =>
-            {
-                while (!cts.IsCancellationRequested)
-                {
-                    GhosttyBufferInfo bufInfo;
-                    GhosttyNative.rvt_buffer_info(term, &bufInfo);
-                    var id = GhosttyNative.rvt_marker_new(term, bufInfo.CursorLine);
-                    if (id != 0)
+                    while (!Volatile.Read(ref stop))
                     {
-                        _ = GhosttyNative.rvt_marker_line(term, id);
-                        GhosttyNative.rvt_marker_free(term, id);
+                        fixed (byte* p = payload)
+                            GhosttyNative.rvt_write(term, p, (nuint)payload.Length);
+                        Thread.Yield();
                     }
-                }
-            });
+                }),
+                StartWorker(() =>
+                {
+                    var cells = new TerminalCell[80 * 24];
+                    var dirty = new byte[24];
+                    GhosttyFrameInfo info;
+                    while (!Volatile.Read(ref stop))
+                    {
+                        fixed (TerminalCell* c = cells)
+                        fixed (byte* d = dirty)
+                            GhosttyNative.rvt_read_frame(term, c, 40, 12, d, 0, &info);
+                        Thread.Yield();
+                    }
+                }),
+                StartWorker(() =>
+                {
+                    var toggle = false;
+                    while (!Volatile.Read(ref stop))
+                    {
+                        toggle = !toggle;
+                        GhosttyNative.rvt_resize(term, (ushort)(toggle ? 50 : 40), (ushort)(toggle ? 16 : 12), 8, 16);
+                        GhosttyNative.rvt_compress(term);
+                        Thread.Sleep(5);
+                    }
+                }),
+                StartWorker(() =>
+                {
+                    while (!Volatile.Read(ref stop))
+                    {
+                        GhosttyBufferInfo bufInfo;
+                        GhosttyNative.rvt_buffer_info(term, &bufInfo);
+                        var id = GhosttyNative.rvt_marker_new(term, bufInfo.CursorLine);
+                        if (id != 0)
+                        {
+                            _ = GhosttyNative.rvt_marker_line(term, id);
+                            GhosttyNative.rvt_marker_free(term, id);
+                        }
+                        Thread.Yield();
+                    }
+                }),
+            };
 
-            Assert.True(Task.WhenAll(writer, reader, resizer, markerWorker).Wait(TimeSpan.FromSeconds(10)),
-                "Concurrent native shim stress test deadlocked.");
+            Thread.Sleep(350);
+            Volatile.Write(ref stop, true);
+
+            var deadline = Environment.TickCount64 + 10_000;
+            allStopped = true;
+            foreach (var worker in workers)
+            {
+                var remaining = (int)Math.Max(0, deadline - Environment.TickCount64);
+                if (!worker.Join(remaining))
+                    allStopped = false;
+            }
+
+            Assert.True(allStopped, "Concurrent native shim stress test deadlocked.");
+            Assert.Null(failure);
         }
         finally
         {
-            GhosttyNative.rvt_free(term);
+            Volatile.Write(ref stop, true);
+            // Only free native memory once no worker thread can still be inside the shim;
+            // freeing after a timeout would turn a test failure into an access violation.
+            if (allStopped)
+                GhosttyNative.rvt_free(term);
         }
     }
 
