@@ -517,4 +517,70 @@ public class LocalTerminalSessionTests
         var ex = Assert.Throws<LocalSessionException>(() => local.Start(session, 80, 24));
         Assert.Contains("Starting directory", ex.Message);
     }
+
+    [Fact]
+    public void MergeEnvironment_DefaultsOsc7501OverridesWithoutClobberingUserOrProfileChoices()
+    {
+        var defaults = LocalTerminalSession.MergeEnvironment(
+            overrides: null,
+            inherited: new Dictionary<string, string> { ["PATH"] = @"C:\Windows" });
+        Assert.Equal("on", defaults["AGY_CLI_OSC7501"]);
+        Assert.Equal("1", defaults["PI_PROGRAM_STATUS"]);
+        Assert.Equal("1", defaults["QODER_PROGRAM_STATUS"]);
+
+        // An inherited opt-out from the user's Windows environment survives untouched.
+        var inheritedOptOut = LocalTerminalSession.MergeEnvironment(
+            overrides: null,
+            inherited: new Dictionary<string, string>
+            {
+                ["AGY_CLI_OSC7501"] = "off",
+                ["PI_PROGRAM_STATUS"] = "0",
+            });
+        Assert.Equal("off", inheritedOptOut["AGY_CLI_OSC7501"]);
+        Assert.Equal("0", inheritedOptOut["PI_PROGRAM_STATUS"]);
+        Assert.Equal("1", inheritedOptOut["QODER_PROGRAM_STATUS"]);
+
+        // Profile overrides can replace or clear any default.
+        var profileOverride = LocalTerminalSession.MergeEnvironment(
+            overrides: new Dictionary<string, string>
+            {
+                ["AGY_CLI_OSC7501"] = "off",
+                ["PI_PROGRAM_STATUS"] = "",
+            },
+            inherited: new Dictionary<string, string>());
+        Assert.Equal("off", profileOverride["AGY_CLI_OSC7501"]);
+        Assert.False(profileOverride.ContainsKey("PI_PROGRAM_STATUS"));
+        Assert.Equal("1", profileOverride["QODER_PROGRAM_STATUS"]);
+    }
+
+    [Fact]
+    public async Task Start_DefaultCmdProfileReceivesConPtyOsc7501Defaults()
+    {
+        var session = new Session
+        {
+            Kind = SessionKind.Local,
+            Name = "osc7501-env-test",
+            ShellIntegration = ShellIntegrationMode.Disabled,
+            Local = new LocalTarget
+            {
+                Executable = @"%SystemRoot%\System32\cmd.exe",
+                Arguments = ["/c", "echo %AGY_CLI_OSC7501%:%PI_PROGRAM_STATUS%:%QODER_PROGRAM_STATUS%"],
+            },
+        };
+
+        using var local = new LocalTerminalSession();
+        var output = new StringBuilder();
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        local.OutputReceived += data => { lock (output) output.Append(Encoding.UTF8.GetString(data)); };
+        local.Exited += code => exited.TrySetResult(code);
+
+        local.Start(session, 80, 24);
+        Assert.Equal(0, await exited.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+        var expected = string.Join(':',
+            Environment.GetEnvironmentVariable("AGY_CLI_OSC7501") ?? "on",
+            Environment.GetEnvironmentVariable("PI_PROGRAM_STATUS") ?? "1",
+            Environment.GetEnvironmentVariable("QODER_PROGRAM_STATUS") ?? "1");
+        lock (output)
+            Assert.Contains(expected, output.ToString());
+    }
 }

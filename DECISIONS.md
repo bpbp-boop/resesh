@@ -3198,3 +3198,21 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   of `FocusManager.GetFocusedElement` are now banned (`RS0030`) in favor of
   `XamlFocus.GetFocusedElement(XamlRoot?)`, and `ModalDialogPresenter.WaitForQueuedDialogsAsync`
   guards against a null `XamlRoot`.
+
+## 2026-12-09 - Canonical agent keys in OSC 7501 `app=` and Windows ConPTY OSC input stripping
+- `AgentTracker.ObserveProgramStatus` previously resolved OSC 7501 `app=` only through
+  `AgentDetection.FromProcessName` (`CommandNames`), which intentionally excludes canonical
+  keys whose bare names launch IDEs (`antigravity`, `kiro`, `cursor`, `qoder`). When a CLI
+  such as `agy` reported `app=antigravity`, `key` came back `null` while the tab was already
+  showing `"antigravity"` from process or command detection, causing `ObserveProgramStatus`
+  to drop every working/blocked/done update. `AgentDetection.FromAppName` now falls back to
+  `AgentIdentities.Find` (`IsAgent == true`) while keeping `FromCommand`/`FromProcessName`
+  strict so IDE launchers stay ignored.
+- Inbox Windows ConPTY (`CreatePseudoConsole` / `conhost.exe`) passes outbound OSC 7501
+  sequences through to `resesh`, but strips OSC sequences written to its VT input pipe
+  (unlike CSI replies such as DA1). CLIs that probe `OSC 7501 ; ?` before enabling status
+  reporting therefore never receive `libghostty-vt`'s probe reply in local Windows shells.
+  `LocalTerminalSession.MergeEnvironment` now defaults documented probe-bypass environment
+  variables (`AGY_CLI_OSC7501=on`, `PI_PROGRAM_STATUS=1`, `QODER_PROGRAM_STATUS=1`) when
+  unset so those CLIs work out of the box in local Windows shells while respecting any
+  inherited or profile-level override.

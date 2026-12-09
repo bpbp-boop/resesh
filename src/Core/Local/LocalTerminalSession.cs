@@ -146,9 +146,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
                 target.Arguments.Select(Environment.ExpandEnvironmentVariables).ToArray(),
                 session.ShellIntegration, MergeEnvironment(target.Environment));
             ShellIntegrationMessage = plan.Message;
-            environment = session.ShellIntegration == ShellIntegrationMode.Disabled && target.Environment is not { Count: > 0 }
-                ? IntPtr.Zero // preserve native inheritance, including hidden per-drive Windows variables
-                : SerializeEnvironment(plan.Environment);
+            environment = SerializeEnvironment(plan.Environment);
 
             // STARTF_USESTDHANDLES with null handles is load-bearing (same trick Windows
             // Terminal uses): without it, CreateProcess duplicates any redirected std
@@ -700,16 +698,43 @@ public sealed class LocalTerminalSession : ITerminalBackend
         return sb.Append('\\', backslashes * 2).Append('"').ToString();
     }
 
-    /// <summary>Inherited environment plus the profile's overrides (empty value = remove).
-    /// Integration changes are applied afterwards so generated empty values survive.</summary>
-    internal static IReadOnlyDictionary<string, string> MergeEnvironment(IReadOnlyDictionary<string, string>? overrides)
+    // Inbox Windows ConPTY strips OSC sequences on its VT input pipe, so local CLIs
+    // that probe `OSC 7501 ; ?` never receive libghostty-vt's reply. Defaulting these
+    // documented opt-in overrides lets those CLIs emit OSC 7501 on Windows out of the
+    // box; any explicit user or profile value still wins.
+    internal static readonly IReadOnlyList<(string Name, string Value)> ConPtyProgramStatusDefaults =
+    [
+        ("AGY_CLI_OSC7501", "on"),
+        ("PI_PROGRAM_STATUS", "1"),
+        ("QODER_PROGRAM_STATUS", "1"),
+    ];
+
+    /// <summary>Inherited environment plus ConPTY OSC 7501 defaults and the profile's
+    /// overrides (empty value = remove). Integration changes are applied afterwards so
+    /// generated empty values survive.</summary>
+    internal static IReadOnlyDictionary<string, string> MergeEnvironment(
+        IReadOnlyDictionary<string, string>? overrides,
+        IReadOnlyDictionary<string, string>? inherited = null)
     {
         var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        if (inherited is not null)
         {
-            if (entry.Key is string key && key.Length > 0)
-                merged[key] = entry.Value as string ?? "";
+            foreach (var (key, value) in inherited)
+            {
+                if (key.Length > 0)
+                    merged[key] = value ?? "";
+            }
         }
+        else
+        {
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                if (entry.Key is string key && key.Length > 0)
+                    merged[key] = entry.Value as string ?? "";
+            }
+        }
+        foreach (var (name, value) in ConPtyProgramStatusDefaults)
+            merged.TryAdd(name, value);
         foreach (var (key, value) in overrides ?? new Dictionary<string, string>())
         {
             if (string.IsNullOrWhiteSpace(key))
