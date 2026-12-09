@@ -173,9 +173,7 @@ public sealed partial class MainWindow
 
     private bool IsFocusInsideAny(params DependencyObject[] ancestors)
     {
-        if (Root.XamlRoot is not { } xamlRoot)
-            return false;
-        for (var element = FocusManager.GetFocusedElement(xamlRoot) as DependencyObject;
+        for (var element = XamlFocus.GetFocusedElement(Root.XamlRoot) as DependencyObject;
             element is not null;
             element = VisualTreeHelper.GetParent(element))
         {

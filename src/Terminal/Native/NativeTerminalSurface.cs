@@ -1059,9 +1059,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     private bool IsFocusInside(DependencyObject ancestor)
     {
-        if (XamlRoot is not { } root)
-            return false;
-        for (var element = FocusManager.GetFocusedElement(root) as DependencyObject;
+        for (var element = XamlFocus.GetFocusedElement(XamlRoot) as DependencyObject;
             element is not null;
             element = VisualTreeHelper.GetParent(element))
         {

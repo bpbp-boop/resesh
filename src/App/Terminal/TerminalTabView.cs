@@ -933,9 +933,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     private bool IsFocusInside(DependencyObject ancestor)
     {
-        if (XamlRoot is not { } root)
-            return false;
-        for (var element = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject;
+        for (var element = XamlFocus.GetFocusedElement(XamlRoot) as DependencyObject;
             element is not null;
             element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
         {

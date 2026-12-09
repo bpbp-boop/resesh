@@ -71,8 +71,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- TryPost and OnTick, which every DispatcherQueue callback goes through. -->
+    <!-- TryPost and OnTick, which every DispatcherQueue callback goes through, and null-safe focus queries. -->
     <Using Include="Resesh.Terminal.DispatcherQueueReporting" Static="true" />
+    <Using Include="Resesh.Terminal.XamlFocus" Alias="XamlFocus" />
   </ItemGroup>
 
   <Import Project="..\..\eng\WinRTUnboxCheck.targets" />
