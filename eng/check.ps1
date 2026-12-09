@@ -8,6 +8,7 @@ param(
     [string]$Platform = $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "ARM64" } else { "x64" }),
     [switch]$SkipGhosttyVtBuild,
     [switch]$NoRestore,
+    [switch]$SanitizeShim,
     [switch]$AotPublish,
     [switch]$SingleProc
 )
@@ -53,6 +54,21 @@ try {
 
     Invoke-Step "Test Terminal ($Configuration|$Platform)" {
         dotnet test tests/Terminal.Tests/Resesh.Terminal.Tests.csproj --configuration $Configuration -p:Platform=$Platform @msbuildArgs
+    }
+
+    if ($SanitizeShim) {
+        $arch = $Platform.ToLowerInvariant()
+        $ubsanDir = Join-Path $repo ".artifacts\ghostty-vt-ubsan\$arch"
+        Invoke-Step "Verify native shim under UBSan ($Configuration|$Platform)" {
+            & (Join-Path $PSScriptRoot "build-ghostty-vt.ps1") -Architecture $arch -OutputDir $ubsanDir -Sanitize
+            if ($LASTEXITCODE -ne 0) { return }
+            $testGhostty = Join-Path $repo "tests\Terminal.Tests\bin\$Platform\$Configuration\net10.0\GhosttyVt"
+            if (-not (Test-Path $testGhostty)) {
+                $testGhostty = Join-Path $repo "tests\Terminal.Tests\bin\$Configuration\net10.0\GhosttyVt"
+            }
+            Copy-Item (Join-Path $ubsanDir "reseshvt.dll") (Join-Path $testGhostty "reseshvt.dll") -Force
+            dotnet test tests/Terminal.Tests/Resesh.Terminal.Tests.csproj --configuration $Configuration -p:Platform=$Platform --no-build
+        }
     }
 
     Invoke-Step "Run Node guardrail checks" {

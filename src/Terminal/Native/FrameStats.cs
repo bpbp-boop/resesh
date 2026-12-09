@@ -11,7 +11,7 @@ namespace Resesh.Terminal.Native;
 /// queries, read back a few frames later) there. <c>tools/terminal-bench/framestats.py</c>
 /// summarizes them. When off, every hook is a single static bool check.
 /// </summary>
-internal static class FrameStats
+internal static partial class FrameStats
 {
     public static readonly bool Enabled;
 
@@ -25,7 +25,6 @@ internal static class FrameStats
     private static readonly StringBuilder Gpu = new();
     private static readonly StringBuilder Ui = new();
     private static string? s_uiPath;
-    private static int s_uiProbeStarted;
     private static readonly long Start = Stopwatch.GetTimestamp();
     private static string? s_framesPath;
     private static string? s_gpuPath;
@@ -74,34 +73,6 @@ internal static class FrameStats
         catch (IOException)
         {
         }
-    }
-
-    /// <summary>
-    /// Measures how long the UI thread takes to get to new work, which is what typing and
-    /// clicking feel like: every 10 ms a background thread posts a timestamped callback and
-    /// logs how late it ran to <c>ui-&lt;pid&gt;.csv</c>. One probe per process.
-    /// </summary>
-    public static void StartUiProbe(Microsoft.UI.Dispatching.DispatcherQueue queue)
-    {
-        if (!Enabled || Interlocked.Exchange(ref s_uiProbeStarted, 1) == 1)
-            return;
-        var thread = new Thread(() =>
-        {
-            while (true)
-            {
-                var posted = Now();
-                queue.TryPost(() =>
-                {
-                    var ran = Now();
-                    var line = string.Create(CultureInfo.InvariantCulture,
-                        $"{Microseconds(Start, posted) / 1000:F3},{Microseconds(posted, ran):F1}\n");
-                    lock (Gate)
-                        Ui.Append(line);
-                });
-                Thread.Sleep(10);
-            }
-        }) { IsBackground = true, Name = "UI lag probe" };
-        thread.Start();
     }
 
     public static int NextSurfaceId() => Interlocked.Increment(ref s_nextSurface);
@@ -177,25 +148,25 @@ internal static class FrameStats
 /// otherwise; parse figures cover the output parsed since the surface's previous frame.</summary>
 internal struct FrameRecord
 {
-    public int Surface;
-    public long Frame;
-    public long Started;
-    public double IntervalMs;
-    public int Columns;
-    public int Rows;
-    public int RowsDrawn;
-    public bool Full;
-    public int BufferWidth;
-    public int BufferHeight;
-    public double ReadUs;
-    public double PrepUs;
-    public double RecordUs;
-    public double EndDrawUs;
-    public double CopyUs;
-    public double PresentUs;
-    public double TotalUs;
-    public long ParsedBytes;
-    public double ParseUs;
-    public double AnnotationsUs;
-    public double KeyframeUs;
+    public int Surface { get; set; }
+    public long Frame { get; set; }
+    public long Started { get; set; }
+    public double IntervalMs { get; set; }
+    public int Columns { get; set; }
+    public int Rows { get; set; }
+    public int RowsDrawn { get; set; }
+    public bool Full { get; set; }
+    public int BufferWidth { get; set; }
+    public int BufferHeight { get; set; }
+    public double ReadUs { get; set; }
+    public double PrepUs { get; set; }
+    public double RecordUs { get; set; }
+    public double EndDrawUs { get; set; }
+    public double CopyUs { get; set; }
+    public double PresentUs { get; set; }
+    public double TotalUs { get; set; }
+    public long ParsedBytes { get; set; }
+    public double ParseUs { get; set; }
+    public double AnnotationsUs { get; set; }
+    public double KeyframeUs { get; set; }
 }

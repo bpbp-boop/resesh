@@ -61,6 +61,35 @@ jobs:
       - name: Run terminal surface tests
         run: dotnet test tests/Terminal.Tests/Resesh.Terminal.Tests.csproj --configuration Release
 
+      - name: Verify native shim under UBSan
+        shell: pwsh
+        run: |
+          $ubsanDir = Join-Path $env:RUNNER_TEMP "ghostty-ubsan"
+          ./eng/build-ghostty-vt.ps1 -Architecture x64 -BuildRoot "$env:RUNNER_TEMP/ghostty-build" -OutputDir $ubsanDir -Sanitize
+          $testBin = "tests/Terminal.Tests/bin/Release/net10.0/GhosttyVt"
+          Copy-Item (Join-Path $ubsanDir "reseshvt.dll") (Join-Path $testBin "reseshvt.dll") -Force
+          dotnet test tests/Terminal.Tests/Resesh.Terminal.Tests.csproj --configuration Release --no-build
+
+      - name: Cache session agent test binary
+        id: agent-test-cache
+        uses: actions/cache@v5
+        with:
+          path: .artifacts/agent/x86_64/resesh-agent-tests
+          key: agent-tests-${{ hashFiles('eng/agent/**', 'eng/ghostty-vt.json', 'eng/build-agent.ps1') }}
+
+      - name: Build session agent tests
+        if: steps.agent-test-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./eng/build-agent.ps1 -Architecture x86_64 -Tests -BuildRoot "$env:RUNNER_TEMP/agent-build" -ZigRoot "$env:RUNNER_TEMP/ghostty-build"
+
+      - name: Upload session agent test binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: resesh-agent-tests
+          path: .artifacts/agent/x86_64/resesh-agent-tests
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Run source guardrail checks
         shell: pwsh
         run: |
@@ -68,9 +97,26 @@ jobs:
             ForEach-Object FullName
           node --test $terminalTests
 
+  agent-tests:
+    name: Session agent tests (Linux)
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download session agent test binary
+        uses: actions/download-artifact@v8
+        with:
+          name: resesh-agent-tests
+          path: agent-tests
+
+      - name: Run session agent unit tests
+        run: |
+          chmod +x agent-tests/resesh-agent-tests
+          ./agent-tests/resesh-agent-tests
+
   build:
     name: Build ${{ matrix.asset_architecture }}
-    needs: test
+    needs: [test, agent-tests]
     runs-on: windows-2022
     strategy:
       fail-fast: false

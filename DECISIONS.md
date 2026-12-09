@@ -3144,3 +3144,27 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   pairing, `BuildMetadataTests` pins `RVT_ABI_VERSION` across `ghostty-vt.json`/`reseshvt.c`/`GhosttyNative.cs`,
   `eng/check.ps1` provides a single verification command (with `-AotPublish`), and `tools/screenshot-rig/rig.py`
   now stays strictly non-activating (`SW_SHOWNOACTIVATE` + `SWP_NOACTIVATE` + UIA `ExpandCollapsePattern`).
+
+## 2026-12-09 - Property-based, WARP Direct2D, UBSan shim, and Linux agent tests
+- **Property-based & differential testing (`CsCheck`):** Added `CsCheck` to `Core.Tests`,
+  `AppLogic.Tests`, and `Terminal.Tests` (`PropertyTests.cs`, `GroupOwnershipPropertyTests.cs`,
+  `TerminalPropertyTests.cs`) covering chunk-split invariance (`TelnetProtocol`,
+  `AnsiPlainTextRenderer`, native `rvt_write`), differential fuzzing (`Osc3008ContextParser` vs
+  `CommandTracker.ParseOsc3008`, SQLite FTS5 `CommandHistoryStore` vs `CommandHistorySearch`),
+  `RemotePath`/`WindowsDownloadPath` security invariants, `SessionMerge.Rebase` 3-way algebraic
+  laws, `Highlighter` wide-char & cache invariants, and stateful model tests of `SplitLayout`,
+  `TabZoom`, `AgentTracker`, and `MainViewModel` group/tab/focus ownership.
+- **Headless WARP Direct2D rendering tests (`TerminalRendererWarpTests`):** Moved
+  `FrameStats.StartUiProbe` into `FrameStats.UiProbe.cs` so `TerminalRenderer*.cs` compiles
+  WinUI-free in `Terminal.Tests`, added `TerminalRenderer.UseWarpDevice` (`DriverType.Warp`) and
+  `ReadCanvasBgra()`, and verified pixel-for-pixel equivalence between incremental dirty-row
+  draws and full redraws, `Trim()` recovery, alternate-screen margin extension, DPI scaling, and
+  selection/search highlights without requiring a GPU.
+- **Native shim coverage, UBSan, and Linux session agent CI:** Added `NativeShimTests.cs`
+  covering `rvt_search_*`, `rvt_gesture` double/triple-click/drag, `rvt_format_vt`,
+  `rvt_set_colors`, `rvt_scroll`, `rvt_encode_key`/`rvt_encode_mouse`/`rvt_focus`, and
+  multi-threaded stress. `eng/build-ghostty-vt.ps1 -Sanitize` builds `reseshvt.dll` with
+  `-Wall -Wextra -Werror -fsanitize=undefined -fsanitize-trap=undefined` (no external sanitizer
+  runtime DLL needed on Windows MSVC) and runs in CI (`test` job) and via
+  `eng/check.ps1 -SanitizeShim`. CI also cross-builds `resesh-agent-tests` and runs it on
+  `ubuntu-latest` (`agent-tests` job) before `build`.

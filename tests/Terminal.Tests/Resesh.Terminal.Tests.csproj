@@ -10,11 +10,14 @@
     <GhosttyVtDir>$(MSBuildThisFileDirectory)..\..\.artifacts\ghostty-vt\$(GhosttyVtArchitecture)\</GhosttyVtDir>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="CsCheck" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
-    <!-- DirectWrite only, for the system font fallback lookup; no device is created. -->
+    <!-- Direct2D/DirectWrite + WARP D3D11 for headless font fallback and TerminalRenderer pixel tests. -->
     <PackageReference Include="Vortice.Direct2D1" />
+    <PackageReference Include="Vortice.Direct3D11" />
+    <PackageReference Include="Vortice.DXGI" />
     <Using Include="Xunit" />
     <!-- The command tracker is plain C# over ICommandBuffer: test it without WinUI or the
          native terminal. -->
@@ -35,6 +38,10 @@
     <Compile Include="../../src/Terminal/Native/KeyCharacterSuppression.cs" Link="Native/KeyCharacterSuppression.cs" />
     <Compile Include="../../src/Terminal/Native/BuiltinGlyphs.cs" Link="Native/BuiltinGlyphs.cs" />
     <Compile Include="../../src/Terminal/Native/SystemFontFallback.cs" Link="Native/SystemFontFallback.cs" />
+    <Compile Include="../../src/Terminal/Native/TerminalDefaults.cs" Link="Native/TerminalDefaults.cs" />
+    <Compile Include="../../src/Terminal/Native/GraphemeText.cs" Link="Native/GraphemeText.cs" />
+    <Compile Include="../../src/Terminal/Native/FrameStats.cs" Link="Native/FrameStats.cs" />
+    <Compile Include="../../src/Terminal/Native/TerminalRenderer*.cs" Link="Native/%(Filename)%(Extension)" />
     <Compile Include="../../src/Terminal/InstalledFonts.cs" Link="InstalledFonts.cs" />
     <Compile Include="../../src/Terminal/DispatcherCallbackRunner.cs" Link="DispatcherCallbackRunner.cs" />
     <Compile Include="../../src/Terminal/TerminalCommandExecution.cs" Link="TerminalCommandExecution.cs" />
@@ -43,6 +50,9 @@
     <Compile Include="../../src/Terminal/HexColor.cs" Link="HexColor.cs" />
     <!-- Payloads both OSC 3008 parsers must read alike; Core.Tests compiles it too. -->
     <Compile Include="../Shared/Osc3008Vectors.cs" Link="Shared/Osc3008Vectors.cs" />
+    <!-- Core's OSC 3008 parser, linked for differential fuzzing against CommandTracker.ParseOsc3008. -->
+    <Compile Include="../../src/Core/Sftp/Osc3008Context.cs" Link="Linked/Osc3008Context.cs" />
+    <Compile Include="../../src/Core/Sftp/RemotePath.cs" Link="Linked/RemotePath.cs" />
   </ItemGroup>
   <PropertyGroup>
     <GhosttyVtPowerShell Condition="Exists('$(ProgramFiles)\PowerShell\7\pwsh.exe')">&quot;$(ProgramFiles)\PowerShell\7\pwsh.exe&quot;</GhosttyVtPowerShell>

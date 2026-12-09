@@ -195,6 +195,9 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         _generation = s_generation;
     }
 
+    /// <summary>When true, creates a software WARP D3D11 device for headless rendering tests.</summary>
+    internal static bool UseWarpDevice { get; set; }
+
     private static void EnsureShared()
     {
         System.Diagnostics.Debug.Assert(Monitor.IsEntered(DeviceGate));
@@ -202,7 +205,8 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
             return;
         try
         {
-            D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
+            var driver = UseWarpDevice ? DriverType.Warp : DriverType.Hardware;
+            D3D11.D3D11CreateDevice(null, driver, DeviceCreationFlags.BgraSupport,
                 [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1],
                 out ID3D11Device device, out ID3D11DeviceContext context).CheckError();
             s_device = device;
@@ -509,6 +513,47 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         _dc.Target = _canvasBitmap;
         _regions.InvalidateAll(); // new buffers hold nothing yet
         return true;
+    }
+
+    /// <summary>Reads back the visible <c>PixelWidth × PixelHeight</c> region of the retained
+    /// BGRA canvas texture for headless pixel-equivalence and golden rendering tests.</summary>
+    internal byte[] ReadCanvasBgra()
+    {
+        lock (DeviceGate)
+        {
+            if (_canvas is null || s_device is null || s_context is null || PixelWidth <= 0 || PixelHeight <= 0)
+                return [];
+            using var staging = s_device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)PixelWidth,
+                Height = (uint)PixelHeight,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Staging,
+                BindFlags = BindFlags.None,
+                CPUAccessFlags = CpuAccessFlags.Read,
+            });
+            s_context.CopySubresourceRegion(staging, 0, 0, 0, 0, _canvas, 0,
+                new Box(0, 0, 0, PixelWidth, PixelHeight, 1));
+            var mapped = s_context.Map(staging, 0, MapMode.Read);
+            try
+            {
+                var rowBytes = PixelWidth * 4;
+                var result = new byte[rowBytes * PixelHeight];
+                for (var y = 0; y < PixelHeight; y++)
+                {
+                    var src = new ReadOnlySpan<byte>((byte*)mapped.DataPointer + y * mapped.RowPitch, rowBytes);
+                    src.CopyTo(result.AsSpan(y * rowBytes, rowBytes));
+                }
+                return result;
+            }
+            finally
+            {
+                s_context.Unmap(staging, 0);
+            }
+        }
     }
 
     /// <summary>Releases offscreen render targets while the surface is hidden, keeping the
