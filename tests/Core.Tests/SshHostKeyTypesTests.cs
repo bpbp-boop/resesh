@@ -3,6 +3,7 @@ using Resesh.Core.Ssh;
 
 namespace Resesh.Core.Tests;
 
+[Collection("ProcessState")]
 public sealed class SshHostKeyTypesTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("resesh-hostkey-tests-").FullName;

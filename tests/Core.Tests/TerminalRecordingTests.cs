@@ -3,6 +3,7 @@ using Resesh.Core.Recording;
 
 namespace Resesh.Core.Tests;
 
+[Collection("ProcessState")]
 public sealed class TerminalRecordingTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"resesh-recording-{Guid.NewGuid():N}");

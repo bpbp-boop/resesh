@@ -22,14 +22,22 @@ const propertyLiteral = new RegExp(
   String.raw`\b(?:Background|Foreground|Fill|Stroke|BorderBrush)="` + literalColor.source);
 const unkeyedBrushLiteral = new RegExp(
   String.raw`<SolidColorBrush(?![^>]*x:Key)[^>]*\bColor="` + literalColor.source);
+const setterColorLiteral = new RegExp(
+  String.raw`<Setter\b[^>]*\bProperty="(?:[^"]*(?:Brush|Foreground|Background|Fill|Stroke|Color))"[^>]*\bValue="` + literalColor.source);
+const gradientStopLiteral = new RegExp(
+  String.raw`<GradientStop\b[^>]*\bColor="` + literalColor.source);
 
 test("XAML controls use named brushes instead of literal colors", () => {
   const offenders = [];
   for (const file of xamlFiles(appDirectory)) {
     const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
     lines.forEach((line, index) => {
-      if (propertyLiteral.test(line) || unkeyedBrushLiteral.test(line))
+      if (propertyLiteral.test(line)
+          || unkeyedBrushLiteral.test(line)
+          || setterColorLiteral.test(line)
+          || gradientStopLiteral.test(line)) {
         offenders.push(`${path.relative(appDirectory, file)}:${index + 1}: ${line.trim()}`);
+      }
     });
   }
   assert.deepEqual(offenders, []);

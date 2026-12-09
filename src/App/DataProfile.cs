@@ -13,6 +13,7 @@ internal sealed record DataProfile
     public const string DemoOption = "--demo";
     public const string DataDirectoryOption = "--data-dir";
     public const string BackgroundOption = "--background";
+    public const string TraceOption = "--trace";
 
     /// <summary>The disposable screenshot data set. Takes precedence over --data-dir.</summary>
     public bool IsDemo { get; private init; }
@@ -30,6 +31,9 @@ internal sealed record DataProfile
     /// taskbar relaunch is the user asking to see the window.</summary>
     public bool IsBackground { get; private init; }
 
+    /// <summary>Opt-in diagnostic tracing to trace.log in Release builds.</summary>
+    public bool IsTraceEnabled { get; private init; }
+
     /// <summary>The user's real data: no demo, no --data-dir.</summary>
     public bool IsDefault => !IsDemo && DataDirectory is null && Error is null;
 
@@ -40,6 +44,7 @@ internal sealed record DataProfile
     {
         var demo = false;
         var background = false;
+        var trace = false;
         string? directory = null;
         string? error = null;
         for (var i = 1; i < args.Count; i++)
@@ -51,6 +56,10 @@ internal sealed record DataProfile
             else if (args[i].Equals(BackgroundOption, StringComparison.OrdinalIgnoreCase))
             {
                 background = true;
+            }
+            else if (args[i].Equals(TraceOption, StringComparison.OrdinalIgnoreCase))
+            {
+                trace = true;
             }
             else if (args[i].Equals(DataDirectoryOption, StringComparison.OrdinalIgnoreCase))
             {
@@ -78,8 +87,8 @@ internal sealed record DataProfile
             }
         }
         return demo
-            ? new DataProfile { IsDemo = true, IsBackground = background }
-            : new DataProfile { DataDirectory = directory, Error = error, IsBackground = background };
+            ? new DataProfile { IsDemo = true, IsBackground = background, IsTraceEnabled = trace }
+            : new DataProfile { DataDirectory = directory, Error = error, IsBackground = background, IsTraceEnabled = trace };
     }
 
     /// <summary>The command line that reopens this profile, for the taskbar's relaunch entry.</summary>

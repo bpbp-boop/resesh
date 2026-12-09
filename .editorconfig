@@ -1,0 +1,34 @@
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[*.{xaml,csproj,props,targets,wixproj,wxs,wxl,xml,json,yml,yaml,js,mjs}]
+indent_size = 2
+
+[*.c]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+# Dead-code and unused-member rules enforced during build (warnings become errors).
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+dotnet_diagnostic.IDE0059.severity = warning
+dotnet_diagnostic.CA1812.severity = warning
+# Suppress noisy style diagnostics that don't catch bugs.
+dotnet_diagnostic.IDE0005.severity = none
+
+# Test fixtures, xUnit theories, and linked headless stubs commonly have private/internal members
+# invoked by reflection or only in one test project.
+[tests/**/*.cs]
+dotnet_diagnostic.IDE0051.severity = none
+dotnet_diagnostic.IDE0052.severity = none
+dotnet_diagnostic.IDE0059.severity = none
+dotnet_diagnostic.CA1812.severity = none

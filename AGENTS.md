@@ -29,6 +29,13 @@ when the native libraries are missing or `eng/ghostty-vt.json`, the script or
 It is skipped on CI, which caches the DLLs, and with `-p:SkipGhosttyVtBuild=true`.
 
 ```powershell
+.\eng\check.ps1                  # full local check (app build + all 4 test suites)
+.\eng\check.ps1 -AotPublish      # also run a local Native AOT publish smoke check
+```
+
+Or run individual targets directly:
+
+```powershell
 dotnet build src/App/Resesh.App.csproj -p:Platform=x64
 
 dotnet test tests/Core.Tests
@@ -52,8 +59,8 @@ can only be done with real input (drag-and-drop, hover, true focus behaviour), s
 the user to do it, rather than taking the screen.
 
 To launch the app for manual checks without touching the user's real sessions, settings,
-credentials or logs, use `.\demo.ps1` or pass `--data-dir <scratch folder>` to the built exe
-(its passwords are kept DPAPI-encrypted in that folder, not in Credential Manager).
+credentials or logs, use `.\demo.ps1 -Background` or pass `--background --data-dir <scratch folder>`
+to the built exe (its passwords are kept DPAPI-encrypted in that folder, not in Credential Manager).
 
 ## Conventions
 
@@ -78,8 +85,11 @@ credentials or logs, use `.\demo.ps1` or pass `--data-dir <scratch folder>` to t
   `App.xaml`'s theme dictionaries, or a local resource that code-behind recolors) and refer to
   it by name; `Transparent` is fine. Check Light, Dark and High Contrast.
   `tests/XamlColorLiteralTests.js` enforces this.
-- **View models** hold logic that can be tested without a window (`AppLogic.Tests` runs them
-  headless). Keep WinUI types out of `src/Core`.
+- **Packages & dead code.** NuGet package versions are centralized in `Directory.Packages.props`
+  (no `Version=` attributes on `<PackageReference>`). `.editorconfig` enforces dead-code rules
+  (`IDE0051`, `IDE0052`, `IDE0059`, `CA1812`) as build errors across `src/`.
+- **View models** hold logic that can be tested without a window (`AppLogic.Tests` globs all of
+  `src/App/ViewModels/**/*.cs` headless). Keep WinUI types out of `src/Core` and `src/App/ViewModels/`.
 - Match the surrounding code's comment density and naming. XML doc comments explain *why*.
 - Cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout.
 

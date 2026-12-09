@@ -44,7 +44,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private bool _connectingPersistent;
     /// <summary>What keeps this tab's persistent shell alive, chosen at each connect.</summary>
     private PersistenceBackend _persistence = PersistenceBackend.Tmux;
-    private readonly TerminalSurface _terminal = TerminalSurfaceFactory.CreateLive();
+    private readonly TerminalSurface _terminal = TerminalSurfaceFactory.Create();
     private readonly ProgressRing _spinner = new() { IsActive = false, Width = 48, Height = 48 };
 
     private TerminalConnectionLifetime _connection = new();
@@ -326,7 +326,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             rows,
             maximumAge: RewindLimits.Age(settings.RewindMinutes),
             maximumBytes: RewindLimits.Bytes(settings.RewindMegabytes),
-            retainForRewind: _terminal.SupportsRewindCapture);
+            retainForRewind: true);
         _captureColumns = columns;
         _captureRows = rows;
         _capture.Changed += OnCaptureChanged;
@@ -1412,7 +1412,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                         authenticatingWith = resolved.IdentitySecret;
                         _terminal.WriteNotice(
                             $"Connecting to {resolved.Session.Username}@{target.Host}:{SessionEndpoint.EffectivePort(target)}{RouteDescription(target)} …");
-                        return new SshHop(resolved.Session, resolved.Secret, proxyPassword);
+                        return new SshHop(resolved.Session, resolved.Secret, proxyPassword, resolved.PrivateKeyPath);
                     }, connection.Token);
                 credentialDeclined = login is null;
                 return login;
@@ -1472,7 +1472,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             // Published with the Connected state below, all at once: the side connections
             // that reuse it never see a new login with the old route.
             var live = _liveLogin = new LiveLogin(
-                targetLogin?.Session ?? target, targetLogin?.Secret ?? "", new ResolvedRoute(jumps, proxyPassword));
+                targetLogin?.Session ?? target, targetLogin?.Secret ?? "", new ResolvedRoute(jumps, proxyPassword), targetLogin?.PrivateKeyPath);
 
             _backend = session;
             _ssh = session;
@@ -1750,7 +1750,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     /// <summary>The session to connect as (login applied), its secret, and the identity
     /// whose stored or remembered password supplied it (so a rejection can offer an update).</summary>
-    private sealed record ResolvedSshCredential(Session Session, string Secret, Identity? IdentitySecret = null);
+    private sealed record ResolvedSshCredential(
+        Session Session, string Secret, Identity? IdentitySecret = null, string? PrivateKeyPath = null);
 
     // ---- tunnels ----
 
@@ -1826,7 +1827,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     /// <summary>The login (applied to the session, as <see cref="TabViewModel.ConnectedSession"/>
     /// holds it), secret and route the live SSH connection was made with.</summary>
-    private sealed record LiveLogin(Session Session, string Secret, ResolvedRoute Route);
+    private sealed record LiveLogin(Session Session, string Secret, ResolvedRoute Route, string? PrivateKeyPath = null);
 
     /// <summary>What the file pane, Manage Remote Sessions and the Explorer mount connect
     /// with: the live connection's login and route, and only while the tab is Connected.
@@ -1861,7 +1862,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             token.ThrowIfCancellationRequested();
             if (resolved is null)
                 return null;
-            jumps.Add(new SshHop(resolved.Session, resolved.Secret, ProxyPassword(jump)));
+            jumps.Add(new SshHop(resolved.Session, resolved.Secret, ProxyPassword(jump), resolved.PrivateKeyPath));
         }
         return new ResolvedRoute(jumps, ProxyPassword(Session));
     }
@@ -2082,9 +2083,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             }
         }
 
-        return new ResolvedSshCredential(
-            session with { PrivateKeyPath = validated.Path, PassphraseRequired = validated.IsEncrypted == true },
-            secret ?? "");
+        return new ResolvedSshCredential(session, secret ?? "", PrivateKeyPath: validated.Path);
     }
 
     private async Task<(SshKeyReference Key, string Secret)?> PromptAndValidateKeyAsync(
@@ -2186,7 +2185,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             token.ThrowIfCancellationRequested();
             if (resolved is null)
                 return null;
-            var login = new SshHop(resolved.Session, resolved.Secret, ProxyPassword(jump));
+            var login = new SshHop(resolved.Session, resolved.Secret, ProxyPassword(jump), resolved.PrivateKeyPath);
             resolvedJumps.Add(login);
             _terminal.WriteNotice(
                 $"Connecting to jump host {jump.Name} ({resolved.Session.Username}@{jump.Host}:{SessionEndpoint.EffectivePort(jump)}){RouteDescription(jump)} …");
@@ -2350,7 +2349,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             ResolvedRoute? route;
             ResolvedSshCredential? resolved;
             if (CurrentLogin is { } live)
-                (route, resolved) = (live.Route, new ResolvedSshCredential(live.Session, live.Secret));
+                (route, resolved) = (live.Route, new ResolvedSshCredential(live.Session, live.Secret, PrivateKeyPath: live.PrivateKeyPath));
             else
             {
                 if (MissingUsername(Session, App.Logins.Resolve(Session)) is { } noUsername)
@@ -2359,7 +2358,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                 resolved = route is null ? null : await ResolveSshCredentialAsync(Session, route.Sessions, token);
             }
             if (route is null || resolved is null || token.IsCancellationRequested) return null;
-            var (profile, secret, _) = resolved;
+            var (profile, secret, _, privateKeyPath) = resolved;
             var dialling = new Dialling(route.Sessions);
             var session = connection = new SshTerminalSession(_knownHosts)
             {
@@ -2375,7 +2374,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                     cancellationToken: token,
                     openShell: false,
                     jumps: route.Jumps,
-                    proxyPassword: route.ProxyPassword));
+                    proxyPassword: route.ProxyPassword,
+                    privateKeyPath: privateKeyPath));
             }
             token.ThrowIfCancellationRequested();
             return connection;
@@ -2777,13 +2777,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_connection.Token, paneToken);
         var token = linked.Token;
         token.ThrowIfCancellationRequested();
-        var (session, secret, route) = live;
+        var (session, secret, route, privateKeyPath) = live;
         var dialling = new Dialling(route.Sessions);
         var sftp = new SftpSession(_knownHosts);
         try
         {
             await Task.Run(() => sftp.Connect(session, secret, prompts => PromptKeyboardInteractiveBlocking(prompts, dialling, token),
-                route.Jumps, route.ProxyPassword, token, host => dialling.Host = host));
+                route.Jumps, route.ProxyPassword, token, host => dialling.Host = host, privateKeyPath));
             token.ThrowIfCancellationRequested();
         }
         catch

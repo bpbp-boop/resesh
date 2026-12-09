@@ -130,7 +130,8 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
         string? proxyPassword = null,
         Func<SshHop, SshHop?>? resolveLogin = null,
         int pixelWidth = 0,
-        int pixelHeight = 0)
+        int pixelHeight = 0,
+        string? privateKeyPath = null)
     {
         if (bootstrapCommand is not null && bootstrapCommandFactory is not null)
             throw new ArgumentException("Specify either a bootstrap command or a bootstrap factory, not both.");
@@ -156,12 +157,12 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
             // The session's own login is asked for last, once the jump hosts are through.
             if (resolveLogin is not null)
             {
-                var login = resolveLogin(new SshHop(session, secret, proxyPassword))
+                var login = resolveLogin(new SshHop(session, secret, proxyPassword, privateKeyPath))
                     ?? throw new OperationCanceledException("No credential provided.");
-                (session, secret, proxyPassword) = (login.Session, login.Secret, login.ProxyPassword);
+                (session, secret, proxyPassword, privateKeyPath) = (login.Session, login.Secret, login.ProxyPassword, login.PrivateKeyPath);
                 ThrowIfAbandoned(cancellationToken);
             }
-            var auth = SshConnectionFactory.BuildAuthMethods(session, secret, interactiveResponder);
+            var auth = SshConnectionFactory.BuildAuthMethods(session, secret, interactiveResponder, privateKeyPath);
             var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
                 session, auth, TimeSpan.FromMinutes(2), via, proxyPassword, _knownHosts);
 
@@ -413,8 +414,10 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
         });
 
     // Raw-stream trace (DEBUG diagnostics; capped per connection so trace.log stays sane).
+#if DEBUG
     private int _tracedBytes;
     private const int TraceCap = 128 * 1024;
+#endif
 
     private void ReadLoop(ShellStream shell, CancellationToken token)
     {
@@ -427,11 +430,13 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
                 var read = shell.Read(buffer, 0, buffer.Length);
                 if (read == 0)
                     break; // end of the shell channel; the SSH transport can remain connected
+#if DEBUG
                 if (TraceHook is not null && _tracedBytes < TraceCap)
                 {
                     _tracedBytes += read;
                     TraceHook.Invoke("raw: " + EscapeControls(buffer.AsSpan(0, Math.Min(read, 4096))));
                 }
+#endif
                 OutputReceived?.Invoke(buffer.AsSpan(0, read));
             }
         }
@@ -447,6 +452,7 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
         }
     }
 
+#if DEBUG
     private static string EscapeControls(ReadOnlySpan<byte> data)
     {
         var sb = new System.Text.StringBuilder(data.Length + 64);
@@ -465,6 +471,7 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
         }
         return sb.ToString();
     }
+#endif
 
     private readonly object _writeGate = new();
 

@@ -88,6 +88,23 @@ internal static class AppBuildInfo
         return string.Join(Environment.NewLine, lines);
     }
 
+    /// <summary>One-line build summary for crash.log headers.</summary>
+    public static string SummaryLine()
+    {
+        var parts = new List<string>
+        {
+            $"resesh {Version ?? "development build"}" + (Commit is { } commit ? $" ({commit})" : ""),
+            Architecture,
+            WindowsText,
+            DotNetText,
+        };
+        if (WindowsAppSdkVersion is { } sdk)
+            parts.Add($"WASDK {sdk}");
+        if (GhosttyVersion is { } ghostty)
+            parts.Add($"libghostty-vt {ghostty}");
+        return string.Join(" | ", parts);
+    }
+
     private static string? Metadata(string key) =>
         AppAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(attribute => attribute.Key == key)?.Value is { Length: > 0 } value ? value : null;

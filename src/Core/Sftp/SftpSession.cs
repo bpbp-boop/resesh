@@ -56,7 +56,8 @@ public sealed class SftpSession : IDisposable
         IReadOnlyList<SshHop>? jumps = null,
         string? proxyPassword = null,
         CancellationToken cancellationToken = default,
-        Action<Session>? connecting = null)
+        Action<Session>? connecting = null,
+        string? privateKeyPath = null)
     {
         if (!_lifecycle.TryBeginConnect())
             throw _lifecycle.CannotConnect();
@@ -73,7 +74,7 @@ public sealed class SftpSession : IDisposable
             Interlocked.Exchange(ref _jumpChain, via);
             ThrowIfAbandoned(cancellationToken);
             connecting?.Invoke(session);
-            var client = ConnectClient(session, secret, interactiveResponder, via, proxyPassword, cancellationToken);
+            var client = ConnectClient(session, secret, interactiveResponder, via, proxyPassword, privateKeyPath, cancellationToken);
             Interlocked.Exchange(ref _client, client);
             ThrowIfAbandoned(cancellationToken);
             HomeDirectory = RemotePath.Normalize(client.WorkingDirectory);
@@ -98,9 +99,9 @@ public sealed class SftpSession : IDisposable
 
     private SftpClient ConnectClient(Session session, string? secret,
         Func<IReadOnlyList<KeyboardInteractivePrompt>, IReadOnlyList<string>?>? interactiveResponder,
-        SshJumpChain? via, string? proxyPassword, CancellationToken cancellationToken)
+        SshJumpChain? via, string? proxyPassword, string? privateKeyPath, CancellationToken cancellationToken)
     {
-        var auth = SshConnectionFactory.BuildAuthMethods(session, secret, interactiveResponder);
+        var auth = SshConnectionFactory.BuildAuthMethods(session, secret, interactiveResponder, privateKeyPath);
         var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
             session, auth, TimeSpan.FromSeconds(30), via, proxyPassword, _knownHosts);
 

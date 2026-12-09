@@ -148,9 +148,9 @@ public sealed partial class TabViewModel : ObservableObject
     public bool IsOnboarding => Page == AppPage.Welcome;
 
     /// <summary>What this tab's target kind supports; drives menu naming and visibility.</summary>
-    public SessionCapabilities Capabilities => SessionCapabilities.For(Session);
+    public SessionCapabilities Capabilities => IsInert ? SessionCapabilities.None : SessionCapabilities.For(Session);
 
-    public bool IsLocal => Session.IsLocal;
+    public bool IsLocal => !IsAppPage && Session.IsLocal;
 
     private string? _playbackPath;
 

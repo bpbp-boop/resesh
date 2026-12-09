@@ -285,7 +285,7 @@ public sealed record Session
 
     /// <summary>
     /// Icon key: a built-in key from <see cref="SessionIcons.BuiltIn"/> ("ubuntu"), or the
-    /// filename of a user icon in %APPDATA%\Sessions\icons\ ("router-lab.png").
+    /// filename of a user icon in %APPDATA%\Resesh\icons\ ("router-lab.png").
     /// Null = unset (an icon may be auto-suggested on first connect);
     /// <see cref="SessionIcons.None"/> = explicitly no icon, never suggest.
     /// </summary>

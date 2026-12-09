@@ -755,15 +755,6 @@ public sealed unsafe class NativeFrameTests
         Assert.Equal("reconnected$", replayBuffer.LineText(replayBuffer.CursorLine));
     }
 
-    private sealed class WindowsNativeFactAttribute : FactAttribute
-    {
-        public WindowsNativeFactAttribute()
-        {
-            if (!OperatingSystem.IsWindows())
-                Skip = "The real terminal shim uses Windows SRW locks.";
-        }
-    }
-
     private sealed class NativeTerminal : IDisposable
     {
         public const ushort Columns = 16, Rows = 4;

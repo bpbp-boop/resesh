@@ -10,11 +10,14 @@
     <GhosttyVtDir>$(MSBuildThisFileDirectory)..\..\.artifacts\ghostty-vt\$(GhosttyVtArchitecture)\</GhosttyVtDir>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
-    <!-- DirectWrite only, for the system font fallback lookup; no device is created. -->
-    <PackageReference Include="Vortice.Direct2D1" Version="3.8.3" />
+    <PackageReference Include="CsCheck" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <!-- Direct2D/DirectWrite + WARP D3D11 for headless font fallback and TerminalRenderer pixel tests. -->
+    <PackageReference Include="Vortice.Direct2D1" />
+    <PackageReference Include="Vortice.Direct3D11" />
+    <PackageReference Include="Vortice.DXGI" />
     <Using Include="Xunit" />
     <!-- The command tracker is plain C# over ICommandBuffer: test it without WinUI or the
          native terminal. -->
@@ -35,16 +38,35 @@
     <Compile Include="../../src/Terminal/Native/KeyCharacterSuppression.cs" Link="Native/KeyCharacterSuppression.cs" />
     <Compile Include="../../src/Terminal/Native/BuiltinGlyphs.cs" Link="Native/BuiltinGlyphs.cs" />
     <Compile Include="../../src/Terminal/Native/SystemFontFallback.cs" Link="Native/SystemFontFallback.cs" />
+    <Compile Include="../../src/Terminal/Native/TerminalDefaults.cs" Link="Native/TerminalDefaults.cs" />
+    <Compile Include="../../src/Terminal/Native/GraphemeText.cs" Link="Native/GraphemeText.cs" />
+    <Compile Include="../../src/Terminal/Native/FrameStats.cs" Link="Native/FrameStats.cs" />
+    <Compile Include="../../src/Terminal/Native/TerminalRenderer*.cs" Link="Native/%(Filename)%(Extension)" />
     <Compile Include="../../src/Terminal/InstalledFonts.cs" Link="InstalledFonts.cs" />
+    <Compile Include="../../src/Terminal/DispatcherCallbackRunner.cs" Link="DispatcherCallbackRunner.cs" />
     <Compile Include="../../src/Terminal/TerminalCommandExecution.cs" Link="TerminalCommandExecution.cs" />
     <Compile Include="../../src/Terminal/TerminalCommandRecord.cs" Link="TerminalCommandRecord.cs" />
     <Compile Include="../../src/Terminal/TerminalHighlight.cs" Link="TerminalHighlight.cs" />
     <Compile Include="../../src/Terminal/HexColor.cs" Link="HexColor.cs" />
     <!-- Payloads both OSC 3008 parsers must read alike; Core.Tests compiles it too. -->
     <Compile Include="../Shared/Osc3008Vectors.cs" Link="Shared/Osc3008Vectors.cs" />
+    <!-- Core's OSC 3008 parser, linked for differential fuzzing against CommandTracker.ParseOsc3008. -->
+    <Compile Include="../../src/Core/Sftp/Osc3008Context.cs" Link="Linked/Osc3008Context.cs" />
+    <Compile Include="../../src/Core/Sftp/RemotePath.cs" Link="Linked/RemotePath.cs" />
   </ItemGroup>
-  <ItemGroup Condition="Exists('$(GhosttyVtDir)ghostty-vt.dll') and Exists('$(GhosttyVtDir)reseshvt.dll')">
-    <None Include="$(GhosttyVtDir)ghostty-vt.dll;$(GhosttyVtDir)reseshvt.dll"
-          Link="GhosttyVt\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
+  <PropertyGroup>
+    <GhosttyVtPowerShell Condition="Exists('$(ProgramFiles)\PowerShell\7\pwsh.exe')">&quot;$(ProgramFiles)\PowerShell\7\pwsh.exe&quot;</GhosttyVtPowerShell>
+    <GhosttyVtPowerShell Condition="'$(GhosttyVtPowerShell)'==''">powershell.exe</GhosttyVtPowerShell>
+  </PropertyGroup>
+  <!-- Ensure native libraries exist on a cold checkout where Resesh.App has not been built yet. -->
+  <Target Name="EnsureGhosttyVt" BeforeTargets="BeforeBuild"
+          Condition="'$(SkipGhosttyVtBuild)'!='true' and '$(CI)'!='true' and (!Exists('$(GhosttyVtDir)ghostty-vt.dll') or !Exists('$(GhosttyVtDir)reseshvt.dll'))">
+    <Exec Command="$(GhosttyVtPowerShell) -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\eng\build-ghostty-vt.ps1&quot; -Architecture $(GhosttyVtArchitecture)" />
+  </Target>
+  <Target Name="CopyGhosttyVtForTests" AfterTargets="Build"
+          Condition="Exists('$(GhosttyVtDir)ghostty-vt.dll') and Exists('$(GhosttyVtDir)reseshvt.dll')">
+    <Copy SourceFiles="$(GhosttyVtDir)ghostty-vt.dll;$(GhosttyVtDir)reseshvt.dll"
+          DestinationFolder="$(OutputPath)GhosttyVt"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

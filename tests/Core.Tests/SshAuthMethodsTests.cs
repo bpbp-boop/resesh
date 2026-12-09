@@ -41,5 +41,36 @@ public sealed class SshAuthMethodsTests : IDisposable
         Assert.IsType<PrivateKeyAuthenticationMethod>(method);
     }
 
+    [Fact]
+    public void KeyLogin_ExplicitPrivateKeyPathWorksWithoutMutatingSession()
+    {
+        var session = new Session
+        {
+            Host = "h",
+            Username = "root",
+            AuthMethod = AuthMethod.PrivateKey,
+            PrivateKeyPath = null,
+        };
+
+        var method = Assert.Single(SshConnectionFactory.BuildAuthMethods(session, null, privateKeyPath: _keyPath));
+        Assert.IsType<PrivateKeyAuthenticationMethod>(method);
+        Assert.Null(session.PrivateKeyPath);
+    }
+
+    [Fact]
+    public void KeyLogin_ExplicitPrivateKeyPathOverridesLegacySessionField()
+    {
+        var session = new Session
+        {
+            Host = "h",
+            Username = "root",
+            AuthMethod = AuthMethod.PrivateKey,
+            PrivateKeyPath = Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.pem"),
+        };
+
+        var method = Assert.Single(SshConnectionFactory.BuildAuthMethods(session, null, privateKeyPath: _keyPath));
+        Assert.IsType<PrivateKeyAuthenticationMethod>(method);
+    }
+
     public void Dispose() => File.Delete(_keyPath);
 }

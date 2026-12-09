@@ -116,59 +116,61 @@ public sealed class HighlightsStoreTests : IDisposable
         draft.ResetBuiltin(builtin.Id);
         draft.SaveCustom(new HighlightRule { Id = "draft-only", Name = "Draft", Pattern = "draft" });
         var draftBefore = draft.ExportBackup();
-        Directory.CreateDirectory(StorePath + ".tmp");
-
-        var error = Record.Exception(() =>
+        Exception? error;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            switch (mutation)
+            error = Record.Exception(() =>
             {
-                case "enable-builtin":
-                    store.SetEnabled("state-negative", false);
-                    break;
-                case "reset-enabled-builtin":
-                    store.SetEnabled("number", false);
-                    break;
-                case "enable-custom":
-                    store.SetEnabled(custom.Id, false);
-                    break;
-                case "add-custom":
-                    store.SaveCustom(new HighlightRule { Id = "failed", Name = "Failed", Pattern = "failed" });
-                    break;
-                case "replace-custom":
-                    store.SaveCustom(custom with { Name = "Failed replacement", Pattern = "failed" });
-                    break;
-                case "remove-custom":
-                    store.RemoveCustom(custom.Id);
-                    break;
-                case "add-override":
-                    store.SaveBuiltinOverride(BuiltinHighlights.Rules.Single(r => r.Id == "mac") with { Color = "#abcdef" });
-                    break;
-                case "replace-override":
-                    store.SaveBuiltinOverride(builtin with { Color = "#abcdef" });
-                    break;
-                case "normalize-override":
-                    store.SaveBuiltinOverride(builtin);
-                    break;
-                case "reset-builtin":
-                    store.ResetBuiltin(builtin.Id);
-                    break;
-                case "merge-backup":
-                    store.MergeBackup(new HighlightBackupData
-                    {
-                        EnabledRules = ["ipv4"],
-                        DisabledRules = ["number"],
-                        CustomRules = [custom with { Name = "Failed import" },
-                            new HighlightRule { Id = "failed", Name = "Failed", Pattern = "failed" }],
-                        BuiltinOverrides = [builtin, BuiltinHighlights.Rules.Single(r => r.Id == "mac") with { Color = "#abcdef" }],
-                    });
-                    break;
-                case "commit-draft":
-                    store.CommitDraft(draft);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(mutation));
-            }
-        });
+                switch (mutation)
+                {
+                    case "enable-builtin":
+                        store.SetEnabled("state-negative", false);
+                        break;
+                    case "reset-enabled-builtin":
+                        store.SetEnabled("number", false);
+                        break;
+                    case "enable-custom":
+                        store.SetEnabled(custom.Id, false);
+                        break;
+                    case "add-custom":
+                        store.SaveCustom(new HighlightRule { Id = "failed", Name = "Failed", Pattern = "failed" });
+                        break;
+                    case "replace-custom":
+                        store.SaveCustom(custom with { Name = "Failed replacement", Pattern = "failed" });
+                        break;
+                    case "remove-custom":
+                        store.RemoveCustom(custom.Id);
+                        break;
+                    case "add-override":
+                        store.SaveBuiltinOverride(BuiltinHighlights.Rules.Single(r => r.Id == "mac") with { Color = "#abcdef" });
+                        break;
+                    case "replace-override":
+                        store.SaveBuiltinOverride(builtin with { Color = "#abcdef" });
+                        break;
+                    case "normalize-override":
+                        store.SaveBuiltinOverride(builtin);
+                        break;
+                    case "reset-builtin":
+                        store.ResetBuiltin(builtin.Id);
+                        break;
+                    case "merge-backup":
+                        store.MergeBackup(new HighlightBackupData
+                        {
+                            EnabledRules = ["ipv4"],
+                            DisabledRules = ["number"],
+                            CustomRules = [custom with { Name = "Failed import" },
+                                new HighlightRule { Id = "failed", Name = "Failed", Pattern = "failed" }],
+                            BuiltinOverrides = [builtin, BuiltinHighlights.Rules.Single(r => r.Id == "mac") with { Color = "#abcdef" }],
+                        });
+                        break;
+                    case "commit-draft":
+                        store.CommitDraft(draft);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(mutation));
+                }
+            });
+        }
 
         Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString());
         AssertStateEqual(before, store.ExportBackup());
@@ -177,7 +179,6 @@ public sealed class HighlightsStoreTests : IDisposable
         Assert.Equal(primaryBefore, File.ReadAllText(StorePath));
         Assert.Equal(backupBefore, File.ReadAllText(StorePath + ".bak"));
 
-        Directory.Delete(StorePath + ".tmp");
         var intended = new HighlightRule { Id = "intended", Name = "Intended", Pattern = "intended" };
         store.SaveCustom(intended);
         var expected = before with { CustomRules = [.. before.CustomRules, intended with { Pack = "custom" }] };
@@ -194,13 +195,12 @@ public sealed class HighlightsStoreTests : IDisposable
         draft.SetEnabled("state-negative", false);
         draft.SaveCustom(new HighlightRule { Id = "draft-only", Name = "Draft", Pattern = "draft" });
         var before = store.ExportBackup();
-        Directory.CreateDirectory(StorePath + ".tmp");
-
-        var error = Record.Exception(() => store.CommitDraft(draft));
+        Exception? error;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            error = Record.Exception(() => store.CommitDraft(draft));
 
         Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString());
         AssertStateEqual(before, store.ExportBackup());
-        Directory.Delete(StorePath + ".tmp");
         store.SaveCustom(new HighlightRule { Id = "other-window", Name = "Other", Pattern = "other" });
         store.CommitDraft(draft);
 
@@ -227,15 +227,14 @@ public sealed class HighlightsStoreTests : IDisposable
         store = NewStore();
         Assert.NotNull(store.LoadWarning);
         var before = store.ExportBackup();
-        Directory.CreateDirectory(StorePath + ".tmp");
-
-        var error = Record.Exception(() => store.SetEnabled("state-negative", false));
+        Exception? error;
+        using (new FileStream(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            error = Record.Exception(() => store.SetEnabled("state-negative", false));
 
         Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString());
         AssertStateEqual(before, store.ExportBackup());
         Assert.Equal("{ not json", File.ReadAllText(StorePath));
         Assert.Equal(backupBefore, File.ReadAllText(StorePath + ".bak"));
-        Directory.Delete(StorePath + ".tmp");
         store.SetEnabled("number", true);
         Assert.Equal(backupBefore, File.ReadAllText(StorePath + ".bak"));
         Assert.True(NewStore().AllRules.Single(r => r.Id == "state-negative").Enabled);

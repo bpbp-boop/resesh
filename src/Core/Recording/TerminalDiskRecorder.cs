@@ -30,8 +30,9 @@ internal sealed class TerminalDiskRecorder : IDisposable
     private readonly DateTimeOffset _startedAt;
     private readonly double _captureOffset;
     private readonly object _gate = new();
-    private readonly Timer _flushTimer;
-    private long _lastFlushMs;
+    private readonly TimeProvider _time;
+    private readonly ITimer _flushTimer;
+    private long _lastFlushTimestamp;
     private bool _flushScheduled;
     private bool _disposed;
     private Exception? _failure;
@@ -49,13 +50,15 @@ internal sealed class TerminalDiskRecorder : IDisposable
         DateTimeOffset startedAt,
         double captureOffset,
         Action<TerminalDiskRecorder, Exception>? failed = null,
-        Func<string, Stream>? open = null)
+        Func<string, Stream>? open = null,
+        TimeProvider? timeProvider = null)
     {
         Path = paths.CastPath;
         PlainPath = paths.LogPath;
         _startedAt = startedAt;
         _captureOffset = captureOffset;
         _failed = failed;
+        _time = timeProvider ?? TimeProvider.System;
 
         Stream? cast = null;
         Stream? plain = null;
@@ -84,8 +87,8 @@ internal sealed class TerminalDiskRecorder : IDisposable
             _cast.Write(NewLine);
             _cast.Flush();
             _castJson = new Utf8JsonWriter(_castLine, new JsonWriterOptions { Encoder = JsonOptions.Encoder });
-            _lastFlushMs = Environment.TickCount64;
-            _flushTimer = new Timer(_ => FlushScheduled());
+            _lastFlushTimestamp = _time.GetTimestamp();
+            _flushTimer = _time.CreateTimer(_ => FlushScheduled(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
         catch
         {
@@ -152,15 +155,16 @@ internal sealed class TerminalDiskRecorder : IDisposable
                 WritePlainLine(line);
         }
 
-        var sinceFlush = Environment.TickCount64 - _lastFlushMs;
-        if (sinceFlush >= FlushIntervalMs)
+        var sinceFlushMs = _time.GetElapsedTime(_lastFlushTimestamp).TotalMilliseconds;
+        if (sinceFlushMs >= FlushIntervalMs)
         {
             FlushLocked();
         }
         else if (!_flushScheduled)
         {
             _flushScheduled = true;
-            _flushTimer.Change(FlushIntervalMs - sinceFlush, Timeout.Infinite);
+            var remaining = Math.Max(1, (long)Math.Ceiling(FlushIntervalMs - sinceFlushMs));
+            _flushTimer.Change(TimeSpan.FromMilliseconds(remaining), Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -188,7 +192,7 @@ internal sealed class TerminalDiskRecorder : IDisposable
     private void FlushLocked()
     {
         _flushScheduled = false;
-        _lastFlushMs = Environment.TickCount64;
+        _lastFlushTimestamp = _time.GetTimestamp();
         _cast.Flush();
         _plainWriter.Flush();
     }

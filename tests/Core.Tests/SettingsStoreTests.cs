@@ -152,22 +152,23 @@ public sealed class SettingsStoreTests
             store.Save(new AppSettings { RecentSessionIds = new[] { originalSession } });
             var original = store.Current;
             var originalContents = File.ReadAllText(path);
-            Directory.CreateDirectory(path + ".tmp");
-
-            var error = Record.Exception(() =>
+            Exception? error;
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                if (recordRecent)
-                    store.RecordRecentSession(rejectedSession);
-                else
-                    store.Save(original with { DarkTheme = "rejected", RecentSessionIds = new[] { rejectedSession } });
-            });
+                error = Record.Exception(() =>
+                {
+                    if (recordRecent)
+                        store.RecordRecentSession(rejectedSession);
+                    else
+                        store.Save(original with { DarkTheme = "rejected", RecentSessionIds = new[] { rejectedSession } });
+                });
+            }
 
             Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected failure: {error}");
             Assert.Same(original, store.Current);
             Assert.Equal(new[] { originalSession }, store.Current.RecentSessionIds);
             Assert.Equal(originalContents, File.ReadAllText(path));
 
-            Directory.Delete(path + ".tmp");
             store.RecordRecentSession(acceptedSession);
 
             var loaded = new SettingsStore(path);
@@ -200,16 +201,15 @@ public sealed class SettingsStoreTests
             var warning = store.LoadWarning;
             Assert.Equal("recovered", recovered.DarkTheme);
             Assert.NotNull(warning);
-            Directory.CreateDirectory(path + ".tmp");
-
-            var error = Record.Exception(() => store.Save(recovered with { DarkTheme = "rejected" }));
+            Exception? error;
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                error = Record.Exception(() => store.Save(recovered with { DarkTheme = "rejected" }));
 
             Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected failure: {error}");
             Assert.Same(recovered, store.Current);
             Assert.Equal(warning, store.LoadWarning);
             Assert.Equal(backupContents, File.ReadAllText(path + ".bak"));
 
-            Directory.Delete(path + ".tmp");
             store.Save(recovered with { FontSize = 18 });
             Assert.Equal(backupContents, File.ReadAllText(path + ".bak"));
             var loaded = new SettingsStore(path);

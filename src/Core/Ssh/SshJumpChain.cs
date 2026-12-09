@@ -7,7 +7,7 @@ namespace Resesh.Core.Ssh;
 
 /// <summary>One jump host on the way to a connection's target: the session to connect as
 /// (login already applied) and its secrets.</summary>
-public sealed record SshHop(Session Session, string? Secret, string? ProxyPassword = null);
+public sealed record SshHop(Session Session, string? Secret, string? ProxyPassword = null, string? PrivateKeyPath = null);
 
 /// <summary>
 /// The live jump connections a target is reached through. Each jump forwards a loopback
@@ -231,7 +231,7 @@ public sealed class SshJumpChain : IDisposable
         // forward opened by the jump before them.
         var via = first ? null : this;
 
-        var auth = SshConnectionFactory.BuildAuthMethods(session, hop.Secret, interactiveResponder);
+        var auth = SshConnectionFactory.BuildAuthMethods(session, hop.Secret, interactiveResponder, hop.PrivateKeyPath);
         var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
             session, auth, TimeSpan.FromMinutes(2), via, hop.ProxyPassword, knownHosts);
         var client = new SshClient(connectionInfo) { KeepAliveInterval = TimeSpan.FromSeconds(30) };

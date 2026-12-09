@@ -46,7 +46,7 @@ public partial class App : Application
         new(Program.StorePath("history", Resesh.Core.History.CommandHistoryStore.DefaultDirectory));
     private static AccessibilitySettings Accessibility { get; } = new();
     private static UISettings SystemColors { get; } = new();
-    private static readonly object CrashLogGate = new();
+    private static readonly Lazy<string> CrashBuildSummary = new(AppBuildInfo.SummaryLine);
     public static bool IsHighContrast => Accessibility.HighContrast;
 
 
@@ -109,14 +109,14 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
-            LogCrash(e.Exception);
+            LogCrash(e.Exception, "FATAL");
             // Unexpected UI failures have no proven recovery path. Let WinUI terminate.
             e.Handled = false;
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash(e.ExceptionObject as Exception);
-        TaskScheduler.UnobservedTaskException += (_, e) => LogCrash(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash(e.ExceptionObject as Exception, "FATAL");
+        TaskScheduler.UnobservedTaskException += (_, e) => LogCrash(e.Exception, "UNOBSERVED");
         // WinUI raises neither event above for these; it fails fast (DispatcherQueueReporting).
-        Resesh.Terminal.DispatcherQueueReporting.UnhandledException = LogCrash;
+        Resesh.Terminal.DispatcherQueueReporting.UnhandledException = ex => LogCrash(ex, "FATAL");
     }
 
     private static Task? _settingsLoad;
@@ -210,26 +210,12 @@ public partial class App : Application
         }
     }
 
-    private static void LogCrash(Exception? ex)
+    private static void LogCrash(Exception? ex, string severity = "RECOVERABLE")
     {
         if (!Settings.Current.WriteCrashReports)
             return;
 
-        try
-        {
-            var dir = Program.LogDirectory;
-            Directory.CreateDirectory(dir);
-            var bytes = System.Text.Encoding.UTF8.GetBytes($"[{DateTime.Now:O}] {ex}\n\n");
-            lock (CrashLogGate)
-            {
-                using var stream = new FileStream(Path.Combine(dir, "crash.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                stream.Write(bytes);
-            }
-        }
-        catch
-        {
-            // logging must never take the app down
-        }
+        CrashLog.Write(Program.LogDirectory, severity, ex, CrashBuildSummary.Value);
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -269,14 +255,22 @@ public partial class App : Application
                 LogCrash(ex); // discovery must never block launch; local profiles just stay hidden
             }
         }
+        var traceToFile = Program.Profile.IsTraceEnabled
+            || string.Equals(Environment.GetEnvironmentVariable("RESESH_TRACE"), "1", StringComparison.Ordinal);
 #if DEBUG
-        Resesh.Core.Ssh.SshTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Core.Local.LocalTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Core.Telnet.TelnetTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Core.Serial.SerialTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Terminal.TerminalSurface.TraceHook = message => MainWindow.Trace(message);
-        TaskbarIntegration.TraceHook = message => MainWindow.Trace(message);
+        traceToFile = true;
 #endif
+        AppTrace.Configure(Program.LogDirectory, traceToFile);
+        if (AppTrace.FileLoggingEnabled)
+        {
+            Resesh.Core.Ssh.SshTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Core.Local.LocalTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Core.Telnet.TelnetTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Core.Serial.SerialTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Terminal.TerminalSurface.TraceHook = AppTrace.Write;
+            TaskbarIntegration.TraceHook = AppTrace.Write;
+            CommandCompletionNotifications.TraceHook = AppTrace.Write;
+        }
         Resesh.Terminal.TerminalSurface.Shortcuts = AppShortcuts.ForTerminals();
         PruneCommandHistory();
         // Windows follow the stores themselves; views outside them, the jump list and history

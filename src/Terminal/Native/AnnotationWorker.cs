@@ -15,7 +15,6 @@ internal sealed class AnnotationWorker
     private const int ContinueMilliseconds = 100;
 
     private readonly object _gate = new(); // held for a whole pass
-    private readonly ICommandBuffer _buffer;
     private readonly Action? _refresh;
     private readonly Action? _detach;
     private readonly Highlighter _highlighter;
@@ -38,7 +37,6 @@ internal sealed class AnnotationWorker
         Action? refresh = null, Action? detach = null, TimeSpan? sliceBudget = null, Action<string>? trace = null)
     {
         _trace = trace;
-        _buffer = buffer;
         _refresh = refresh;
         _detach = detach;
         _highlighter = highlighter;

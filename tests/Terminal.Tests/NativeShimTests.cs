@@ -1,0 +1,379 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Resesh.Terminal.Native;
+
+namespace Resesh.Terminal.Tests;
+
+/// <summary>
+/// Direct coverage for the reseshvt.c RVT_API surface that NativeFrameTests does not exercise:
+/// search, selection gestures, VT keyframe formatting, colors, viewport scroll, key/mouse/focus
+/// encoding, and concurrent multi-thread stress across write/read/resize/compress/markers.
+/// </summary>
+public sealed class NativeShimTests
+{
+    private static unsafe void Write(IntPtr term, string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        fixed (byte* p = bytes)
+            GhosttyNative.rvt_write(term, p, (nuint)bytes.Length);
+    }
+
+    private static unsafe string? SelectionText(IntPtr term)
+    {
+        var ptr = GhosttyNative.rvt_selection_text(term, out var len);
+        if (ptr == null)
+            return null;
+        try
+        {
+            return Encoding.UTF8.GetString(ptr, (int)len);
+        }
+        finally
+        {
+            GhosttyNative.rvt_free_buffer(ptr, len);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void Search_FindsStepsAndListsMatchesAcrossScrollback()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        var term = GhosttyNative.rvt_new(30, 4, 100, null, IntPtr.Zero);
+        try
+        {
+            Write(term, "alpha error one\r\nplain line\r\nbeta ERROR two\r\ngamma\r\ndelta error three\r\n");
+            var needle = Encoding.UTF8.GetBytes("error");
+            fixed (byte* p = needle)
+                Assert.Equal(0, GhosttyNative.rvt_search_set(term, p, (nuint)needle.Length));
+
+            GhosttyNative.rvt_search_status(term, out var total, out var current);
+            Assert.Equal((nuint)3, total);
+
+            GhosttyNative.rvt_search_step(term, 1);
+            GhosttyNative.rvt_search_status(term, out total, out current);
+            Assert.Equal((nuint)3, total);
+            Assert.InRange(current, (nuint)1, (nuint)3);
+
+            var lines = new int[16];
+            int count, currentLine;
+            fixed (int* pl = lines)
+                count = GhosttyNative.rvt_search_lines(term, pl, lines.Length, out currentLine);
+            Assert.Equal(3, count);
+            Assert.True(currentLine >= 0);
+
+            // Clearing needle resets search status to 0.
+            Assert.Equal(0, GhosttyNative.rvt_search_set(term, null, 0));
+            GhosttyNative.rvt_search_status(term, out total, out current);
+            Assert.Equal((nuint)0, total);
+            Assert.Equal((nuint)0, current);
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void Gesture_DoubleClickSelectsWord_TripleClickSelectsLine_DragSelectsRange()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        const ushort cols = 30, rows = 4;
+        const uint cw = 8, ch = 16;
+        var term = GhosttyNative.rvt_new(cols, rows, 50, null, IntPtr.Zero);
+        try
+        {
+            GhosttyNative.rvt_resize(term, cols, rows, cw, ch);
+            Write(term, "hello world-token end\r\nsecond line");
+
+            // Double-click on "world" (col 7, row 0).
+            GhosttyNative.rvt_gesture(term, 0, 7 * cw + 2, 4, 7, 0, 1_000_000_000ul, 0, 0, out _, out var clicks1, out _);
+            GhosttyNative.rvt_gesture(term, 1, 7 * cw + 2, 4, 7, 0, 1_050_000_000ul, 0, 0, out _, out _, out _);
+            var rc2 = GhosttyNative.rvt_gesture(term, 0, 7 * cw + 2, 4, 7, 0, 1_150_000_000ul, 0, 0, out _, out var clicks2, out _);
+            GhosttyNative.rvt_gesture(term, 1, 7 * cw + 2, 4, 7, 0, 1_200_000_000ul, 0, 0, out _, out _, out _);
+            Assert.Equal(1, clicks1);
+            Assert.Equal(2, clicks2);
+            Assert.Equal(1, rc2);
+            var word = SelectionText(term);
+            Assert.NotNull(word);
+            Assert.Contains("world", word);
+
+            // Triple-click within double-click interval selects the full line.
+            var rc3 = GhosttyNative.rvt_gesture(term, 0, 7 * cw + 2, 4, 7, 0, 1_300_000_000ul, 0, 0, out _, out var clicks3, out _);
+            GhosttyNative.rvt_gesture(term, 1, 7 * cw + 2, 4, 7, 0, 1_350_000_000ul, 0, 0, out _, out _, out _);
+            Assert.Equal(3, clicks3);
+            Assert.Equal(1, rc3);
+            var line = SelectionText(term);
+            Assert.NotNull(line);
+            Assert.Contains("hello world-token end", line);
+
+            // Clear selection and drag across "hello".
+            GhosttyNative.rvt_select_clear(term);
+            Assert.Null(SelectionText(term));
+
+            GhosttyNative.rvt_gesture(term, 0, 1, 4, 0, 0, 3_000_000_000ul, 0, 0, out _, out _, out _);
+            var dragRc = GhosttyNative.rvt_gesture(term, 2, 5 * cw - 1, 4, 4, 0, 3_050_000_000ul, 0, 0, out _, out _, out var dragged);
+            GhosttyNative.rvt_gesture(term, 1, 5 * cw - 1, 4, 4, 0, 3_100_000_000ul, 0, 0, out _, out _, out _);
+            Assert.Equal(1, dragRc);
+            Assert.Equal(1, dragged);
+            var draggedText = SelectionText(term);
+            Assert.NotNull(draggedText);
+            Assert.Contains("hell", draggedText);
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void FormatVt_ReplaysScreenAndStylesIntoFreshTerminal()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        const ushort cols = 30, rows = 5;
+        var source = GhosttyNative.rvt_new(cols, rows, 50, null, IntPtr.Zero);
+        var replay = GhosttyNative.rvt_new(cols, rows, 50, null, IntPtr.Zero);
+        try
+        {
+            Write(source, "\x1b[1;32mHEADER\x1b[0m\r\nrow 1\r\n\x1b[4munderlined\x1b[0m");
+            var vtPtr = GhosttyNative.rvt_format_vt(source, out var vtLen);
+            Assert.True(vtPtr != null && vtLen > 0);
+            try
+            {
+                GhosttyNative.rvt_write(replay, vtPtr, vtLen);
+            }
+            finally
+            {
+                GhosttyNative.rvt_free_buffer(vtPtr, vtLen);
+            }
+
+            var srcCells = new TerminalCell[cols * rows];
+            var repCells = new TerminalCell[cols * rows];
+            var dirty = new byte[rows];
+            GhosttyFrameInfo srcInfo, repInfo;
+            fixed (TerminalCell* a = srcCells)
+            fixed (TerminalCell* b = repCells)
+            fixed (byte* d = dirty)
+            {
+                GhosttyNative.rvt_read_frame(source, a, cols, rows, d, 1, &srcInfo);
+                GhosttyNative.rvt_read_frame(replay, b, cols, rows, d, 1, &repInfo);
+            }
+
+            Assert.Equal(srcCells, repCells);
+            Assert.Equal(srcInfo.CursorX, repInfo.CursorX);
+            Assert.Equal(srcInfo.CursorY, repInfo.CursorY);
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(source);
+            GhosttyNative.rvt_free(replay);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void SetColorsAndScroll_UpdateFrameInfoAndViewport()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        const ushort cols = 20, rows = 4;
+        var term = GhosttyNative.rvt_new(cols, rows, 100, null, IntPtr.Zero);
+        try
+        {
+            var palette = new uint[16];
+            for (var i = 0; i < 16; i++)
+                palette[i] = (uint)(0x101010 * (i + 1));
+            fixed (uint* pp = palette)
+                GhosttyNative.rvt_set_colors(term, 0xAABBCC, 0x112233, 0xDDEEFF, pp);
+
+            for (var i = 0; i < 20; i++)
+                Write(term, $"line-{i:D2}\r\n");
+
+            var cells = new TerminalCell[cols * rows];
+            var dirty = new byte[rows];
+            GhosttyFrameInfo info;
+            fixed (TerminalCell* c = cells)
+            fixed (byte* d = dirty)
+            {
+                GhosttyNative.rvt_read_frame(term, c, cols, rows, d, 1, &info);
+                Assert.Equal(0xAABBCCu, info.DefaultForeground);
+                Assert.Equal(0x112233u, info.DefaultBackground);
+                Assert.Equal(0xDDEEFFu, info.CursorColor);
+                Assert.True(info.ScrollOffset > 0);
+
+                GhosttyNative.rvt_scroll(term, GhosttyNative.ScrollTop, 0);
+                GhosttyNative.rvt_read_frame(term, c, cols, rows, d, 1, &info);
+                Assert.Equal(0ul, info.ScrollOffset);
+
+                GhosttyNative.rvt_scroll(term, GhosttyNative.ScrollDelta, 3);
+                GhosttyNative.rvt_read_frame(term, c, cols, rows, d, 1, &info);
+                Assert.Equal(3ul, info.ScrollOffset);
+
+                GhosttyNative.rvt_scroll(term, GhosttyNative.ScrollBottom, 0);
+                GhosttyNative.rvt_read_frame(term, c, cols, rows, d, 1, &info);
+                Assert.Equal(info.ScrollTotal - info.ScrollLength, info.ScrollOffset);
+            }
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void EncodeKeyMouseAndFocus_RespectTerminalModes()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        var term = GhosttyNative.rvt_new(40, 10, 50, null, IntPtr.Zero);
+        try
+        {
+            GhosttyNative.rvt_resize(term, 40, 10, 8, 16);
+            var buf = new byte[64];
+            fixed (byte* p = buf)
+            {
+                // Legacy Ctrl+C -> 0x03.
+                Assert.Equal(0, GhosttyNative.rvt_kitty_flags(term));
+                var n = GhosttyNative.rvt_encode_key(term, 'C', GhosttyNative.ModCtrl, GhosttyNative.KeyPress, null, 0, 'c', p, (nuint)buf.Length);
+                Assert.Equal(1, n);
+                Assert.Equal(0x03, buf[0]);
+
+                // Enable Kitty disambiguate mode (CSI > 1 u): Ctrl+C encodes as CSI 99;5u.
+                Write(term, "\x1b[>1u");
+                Assert.Equal(1, GhosttyNative.rvt_kitty_flags(term));
+                n = GhosttyNative.rvt_encode_key(term, 'C', GhosttyNative.ModCtrl, GhosttyNative.KeyPress, null, 0, 'c', p, (nuint)buf.Length);
+                Assert.Equal("\x1b[99;5u", Encoding.ASCII.GetString(buf, 0, n));
+
+                // Unmapped VK returns -1.
+                Assert.Equal(-1, GhosttyNative.rvt_encode_key(term, 0xFF, 0, GhosttyNative.KeyPress, null, 0, 0, p, (nuint)buf.Length));
+
+                // Focus reporting off -> 0 bytes; on (DECSET 1004) -> CSI I / CSI O.
+                Assert.Equal(0, GhosttyNative.rvt_focus(term, 1, p, (nuint)buf.Length));
+                Write(term, "\x1b[?1004h");
+                n = GhosttyNative.rvt_focus(term, 1, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[I", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_focus(term, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[O", Encoding.ASCII.GetString(buf, 0, n));
+
+                // SGR mouse tracking (DECSET 1000 + 1006); button 1 = left.
+                Assert.Equal(0, GhosttyNative.rvt_mouse_tracking(term));
+                Write(term, "\x1b[?1000h\x1b[?1006h");
+                Assert.NotEqual(0, GhosttyNative.rvt_mouse_tracking(term));
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MousePress, 1, 0, 20f, 36f, 0, p, (nuint)buf.Length);
+                Assert.True(n > 0);
+                Assert.Equal("\x1b[<0;3;3M", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseRelease, 1, 0, 20f, 36f, 0, p, (nuint)buf.Length);
+                Assert.True(n > 0);
+                Assert.Equal("\x1b[<0;3;3m", Encoding.ASCII.GetString(buf, 0, n));
+            }
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void ConcurrentStress_WriteReadResizeCompressAndMarkersStaySafe()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        var term = GhosttyNative.rvt_new(40, 12, 500, null, IntPtr.Zero);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        try
+        {
+            var payload = Encoding.UTF8.GetBytes("\x1b[?2026hhello \x1b[31mstress\x1b[0m line\r\n\x1b[?2026l");
+            var writer = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    fixed (byte* p = payload)
+                        GhosttyNative.rvt_write(term, p, (nuint)payload.Length);
+                }
+            });
+
+            var reader = Task.Run(() =>
+            {
+                var cells = new TerminalCell[80 * 24];
+                var dirty = new byte[24];
+                GhosttyFrameInfo info;
+                while (!cts.IsCancellationRequested)
+                {
+                    fixed (TerminalCell* c = cells)
+                    fixed (byte* d = dirty)
+                        GhosttyNative.rvt_read_frame(term, c, 40, 12, d, 0, &info);
+                }
+            });
+
+            var resizer = Task.Run(() =>
+            {
+                var toggle = false;
+                while (!cts.IsCancellationRequested)
+                {
+                    toggle = !toggle;
+                    GhosttyNative.rvt_resize(term, (ushort)(toggle ? 50 : 40), (ushort)(toggle ? 16 : 12), 8, 16);
+                    GhosttyNative.rvt_compress(term);
+                    Thread.Sleep(5);
+                }
+            });
+
+            var markerWorker = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    GhosttyBufferInfo bufInfo;
+                    GhosttyNative.rvt_buffer_info(term, &bufInfo);
+                    var id = GhosttyNative.rvt_marker_new(term, bufInfo.CursorLine);
+                    if (id != 0)
+                    {
+                        _ = GhosttyNative.rvt_marker_line(term, id);
+                        GhosttyNative.rvt_marker_free(term, id);
+                    }
+                }
+            });
+
+            Assert.True(Task.WhenAll(writer, reader, resizer, markerWorker).Wait(TimeSpan.FromSeconds(10)),
+                "Concurrent native shim stress test deadlocked.");
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
+
+    [WindowsNativeFact]
+    public unsafe void AbiStructSizesAndNullGuards_AreSafe()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+
+        // Must match _Static_asserts in src/Terminal/Native/Shim/reseshvt.c.
+        Assert.Equal(20, sizeof(TerminalCell));
+        Assert.Equal(56, sizeof(GhosttyFrameInfo));
+        Assert.Equal(28, sizeof(GhosttyBufferInfo));
+
+        // Null handle and zero-length/zero-dimension guards must never crash.
+        GhosttyNative.rvt_write(IntPtr.Zero, null, 0);
+        GhosttyNative.rvt_resize(IntPtr.Zero, 0, 0, 8, 16);
+        GhosttyNative.rvt_set_scrollback(IntPtr.Zero, 100);
+        GhosttyNative.rvt_set_colors(IntPtr.Zero, 0, 0, 0, null);
+        GhosttyNative.rvt_scroll(IntPtr.Zero, GhosttyNative.ScrollBottom, 0);
+        GhosttyNative.rvt_reset(IntPtr.Zero);
+        Assert.Equal(GhosttyNative.CompressDone, GhosttyNative.rvt_compress(IntPtr.Zero));
+        Assert.Equal(0ul, GhosttyNative.rvt_resident_bytes(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_kitty_flags(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_mouse_tracking(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_bracketed_paste(IntPtr.Zero));
+        Assert.Equal(-1, GhosttyNative.rvt_select(IntPtr.Zero, 0, 0, 0, 0));
+        Assert.Equal(-1, GhosttyNative.rvt_select_all(IntPtr.Zero));
+        Assert.Equal(-1, GhosttyNative.rvt_search_set(IntPtr.Zero, null, 0));
+        Assert.Equal(0u, GhosttyNative.rvt_marker_new(IntPtr.Zero, 0));
+        Assert.Equal(-1, GhosttyNative.rvt_marker_line(IntPtr.Zero, 1));
+        GhosttyNative.rvt_marker_free(IntPtr.Zero, 1);
+
+        var term = GhosttyNative.rvt_new(16, 4, 50, null, IntPtr.Zero);
+        try
+        {
+            GhosttyNative.rvt_write(term, null, 0);
+            GhosttyNative.rvt_resize(term, 0, 4, 8, 16);
+            GhosttyNative.rvt_resize(term, 16, 0, 8, 16);
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
+}

@@ -214,7 +214,7 @@ public sealed partial class CommitConfirmedWatcher(TimeProvider? timeProvider = 
             // MD-CLI ends its confirmed commit with "accept" or "cancel".
             { Confirmed: true, Action: "accept" } => new PendingCommit(PendingKind.Confirm, TimeSpan.Zero, now),
             { Confirmed: true, Action: "cancel" } => new PendingCommit(PendingKind.Cancel, TimeSpan.Zero, now),
-            { Confirmed: true } => new PendingCommit(PendingKind.Arm, commit.Timeout ?? (xr ? XrDefault : JunosDefault), now),
+            { Confirmed: true } => new PendingCommit(PendingKind.Arm, commit.Timeout ?? (xr ? XrDefault : nokia ? NokiaDefault : JunosDefault), now),
             // Any other commit (commit, commit check, commit comment …, commit and-quit)
             // confirms the pending one on Junos and IOS XR. MD-CLI confirms only with
             // "commit confirmed accept", so a plain commit there leaves the timer running.

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Resesh.Core.Backend;
 using Resesh.Core.Layout;
 using Resesh.Core.Ssh;
@@ -5,6 +6,7 @@ using Resesh.Core.Storage;
 
 namespace Resesh.Core.Tests;
 
+[Collection("ProcessState")]
 public sealed class ReliabilityTests : IDisposable
 {
     private readonly string _directory = Directory.CreateTempSubdirectory("resesh-reliability-").FullName;
@@ -192,8 +194,9 @@ public sealed class ReliabilityTests : IDisposable
         var first = store.SaveAs("first", layout);
         var second = store.SaveAs("second", layout);
         store.SaveLastLayout(layout);
-        var previous = store.Workspaces.ToArray();
-        var last = store.LastLayout;
+        var previous = JsonSerializer.Serialize(
+            new WorkspaceStoreData { Workspaces = store.Workspaces.ToList(), LastLayout = store.LastLayout },
+            CoreJsonContext.Default.WorkspaceStoreData);
         var disk = File.ReadAllText(path);
         using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         Action mutation = operation switch
@@ -206,8 +209,10 @@ public sealed class ReliabilityTests : IDisposable
             _ => () => store.SaveLastLayout(new WorkspaceLayout()),
         };
         Assert.ThrowsAny<IOException>(mutation);
-        Assert.Equal(previous, store.Workspaces);
-        Assert.Same(last, store.LastLayout);
+        var current = JsonSerializer.Serialize(
+            new WorkspaceStoreData { Workspaces = store.Workspaces.ToList(), LastLayout = store.LastLayout },
+            CoreJsonContext.Default.WorkspaceStoreData);
+        Assert.Equal(previous, current);
         Assert.Equal(disk, File.ReadAllText(path));
     }
 

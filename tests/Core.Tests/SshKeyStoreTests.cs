@@ -146,28 +146,30 @@ public sealed class SshKeyStoreTests : IDisposable
         var rejected = new SshKeyReference { Name = "New", Path = newPath, Fingerprint = "SHA256:rejected" };
         var snapshot = store.Keys.ToArray();
         var saved = File.ReadAllText(path);
-        Directory.CreateDirectory(path + ".tmp");
-
-        var failure = Record.Exception(() =>
+        Exception? failure;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            switch (mutation)
+            failure = Record.Exception(() =>
             {
-                case "register": store.RegisterExternal(newPath, "New", allowMissing: true); break;
-                case "rename": store.Rename(original.Id, "Changed"); break;
-                case "relocate": store.Relocate(original.Id, relocatedPath); break;
-                case "validate": store.Validate(original.Id, null); break;
-                case "remove": store.Remove(original.Id); break;
-                case "merge":
-                    store.MergeImport([rejected, new SshKeyReference
-                    {
-                        Name = "New",
-                        Path = Path.Combine(_dir.FullName, "another-key"),
-                        Fingerprint = "SHA256:also-rejected",
-                    }]);
-                    break;
-                default: throw new ArgumentOutOfRangeException(nameof(mutation));
-            }
-        });
+                switch (mutation)
+                {
+                    case "register": store.RegisterExternal(newPath, "New", allowMissing: true); break;
+                    case "rename": store.Rename(original.Id, "Changed"); break;
+                    case "relocate": store.Relocate(original.Id, relocatedPath); break;
+                    case "validate": store.Validate(original.Id, null); break;
+                    case "remove": store.Remove(original.Id); break;
+                    case "merge":
+                        store.MergeImport([rejected, new SshKeyReference
+                        {
+                            Name = "New",
+                            Path = Path.Combine(_dir.FullName, "another-key"),
+                            Fingerprint = "SHA256:also-rejected",
+                        }]);
+                        break;
+                    default: throw new ArgumentOutOfRangeException(nameof(mutation));
+                }
+            });
+        }
 
         Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
         Assert.Equal(snapshot, store.Keys.ToArray());
@@ -175,7 +177,6 @@ public sealed class SshKeyStoreTests : IDisposable
         Assert.Null(store.Find(rejected.Id));
         Assert.Equal(saved, File.ReadAllText(path));
 
-        Directory.Delete(path + ".tmp");
         var intended = store.RegisterExternal(newPath, "New", allowMissing: true);
         Assert.Equal("New", intended.Name);
         Assert.Null(intended.Fingerprint);
@@ -198,19 +199,33 @@ public sealed class SshKeyStoreTests : IDisposable
         var store = new SshKeyStore(path);
         store.Load();
         Assert.NotNull(store.LoadWarning);
-        Directory.CreateDirectory(path + ".tmp");
-
-        var failure = Record.Exception(() => store.Rename(original.Id, "Rejected"));
+        Exception? failure;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            failure = Record.Exception(() => store.Rename(original.Id, "Rejected"));
         Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
         Assert.Equal(original, Assert.Single(store.Keys));
         Assert.Equal(backup, File.ReadAllText(path + ".bak"));
 
-        Directory.Delete(path + ".tmp");
         store.Rename(original.Id, "Intended");
         Assert.Equal(backup, File.ReadAllText(path + ".bak"));
         var firstSuccessfulSave = File.ReadAllText(path);
         store.Rename(original.Id, "Next successful save");
         Assert.Equal(firstSuccessfulSave, File.ReadAllText(path + ".bak"));
+    }
+
+    [Fact]
+    public void ReturnedKeys_AreClonedSoCallerMutationsDoNotCorruptStore()
+    {
+        var path = Path.Combine(_dir.FullName, "clone-keys.json");
+        var store = new SshKeyStore(path);
+        store.Load();
+        var registered = store.RegisterExternal(Path.Combine(_dir.FullName, "id_ed25519"), "Prod Key", allowMissing: true);
+
+        registered.Name = "Tampered";
+        var fromList = Assert.Single(store.Keys);
+        Assert.Equal("Prod Key", fromList.Name);
+        fromList.Name = "TamperedAgain";
+        Assert.Equal("Prod Key", store.Find(registered.Id)!.Name);
     }
 
     [Theory]

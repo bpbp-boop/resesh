@@ -96,12 +96,12 @@ public sealed class WorkspaceStore
 
     public IReadOnlyList<Workspace> Workspaces
     {
-        get { lock (_gate) return _workspaces.ToList(); }
+        get { lock (_gate) return _workspaces.Select(Clone).ToList(); }
     }
 
     public WorkspaceLayout? LastLayout
     {
-        get { lock (_gate) return _lastLayout; }
+        get { lock (_gate) return _lastLayout is { } layout ? CloneLayout(layout) : null; }
     }
 
     /// <summary>The workspace the last window to close was showing, reopened with the last layout.</summary>
@@ -114,8 +114,31 @@ public sealed class WorkspaceStore
     /// differs from the saved one. Opening the workspace starts from this instead.</summary>
     public WorkspaceLayout? DraftOf(Guid id)
     {
-        lock (_gate) return _drafts.GetValueOrDefault(id);
+        lock (_gate) return _drafts.TryGetValue(id, out var draft) ? CloneLayout(draft) : null;
     }
+
+    private static Workspace Clone(Workspace workspace) => workspace with
+    {
+        Groups = workspace.Groups.Select(CloneGroup).ToList(),
+        Layout = workspace.Layout is { } node ? CloneNode(node) : null,
+    };
+
+    private static WorkspaceLayout CloneLayout(WorkspaceLayout layout) => layout with
+    {
+        Groups = layout.Groups.Select(CloneGroup).ToList(),
+        Layout = layout.Layout is { } node ? CloneNode(node) : null,
+    };
+
+    private static WorkspaceGroup CloneGroup(WorkspaceGroup group) => group with
+    {
+        Tabs = group.Tabs.Select(tab => tab with { }).ToList(),
+    };
+
+    private static WorkspaceLayoutNode CloneNode(WorkspaceLayoutNode node) => node with
+    {
+        Children = node.Children.Select(CloneNode).ToList(),
+        Sizes = [.. node.Sizes],
+    };
 
     public bool HasDraft(Guid id)
     {
@@ -239,7 +262,7 @@ public sealed class WorkspaceStore
         }
         if (notify)
             Changed?.Invoke();
-        return workspace;
+        return Clone(workspace);
     }
 
     public void Rename(Guid id, string name)

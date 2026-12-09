@@ -16,7 +16,8 @@ internal static class SshConnectionFactory
     internal static AuthenticationMethod[] BuildAuthMethods(
         Session session,
         string? secret,
-        Func<IReadOnlyList<KeyboardInteractivePrompt>, IReadOnlyList<string>?>? interactiveResponder = null)
+        Func<IReadOnlyList<KeyboardInteractivePrompt>, IReadOnlyList<string>?>? interactiveResponder = null,
+        string? privateKeyPath = null)
     {
         var user = session.Username;
         switch (session.AuthMethod)
@@ -30,9 +31,10 @@ internal static class SshConnectionFactory
             }
             case Models.AuthMethod.PrivateKey:
             {
+                var keyPath = privateKeyPath ?? session.PrivateKeyPath!;
                 var keyFile = string.IsNullOrEmpty(secret)
-                    ? new PrivateKeyFile(session.PrivateKeyPath!)
-                    : new PrivateKeyFile(session.PrivateKeyPath!, secret);
+                    ? new PrivateKeyFile(keyPath)
+                    : new PrivateKeyFile(keyPath, secret);
                 // Like SecureCRT's publickey-then-keyboard-interactive order: a host that
                 // refuses the key can still ask for a password, answered by the user.
                 return interactiveResponder is null

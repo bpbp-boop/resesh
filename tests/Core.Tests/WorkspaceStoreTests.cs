@@ -256,44 +256,48 @@ public sealed class WorkspaceStoreTests : IDisposable
         var lastLayout = store.LastLayout;
         var primary = File.ReadAllBytes(path);
         var backup = File.ReadAllBytes(path + ".bak");
-        Directory.CreateDirectory(path + ".tmp");
-
-        var exception = Record.Exception(() =>
+        Exception? exception;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            switch (mutation)
+            exception = Record.Exception(() =>
             {
-                case "SaveAs":
-                    store.SaveAs("Rejected", EmptyLayout());
-                    break;
-                case "Rename":
-                    store.Rename(first.Id, "Rejected");
-                    break;
-                case "Update":
-                    store.Update(first.Id, EmptyLayout());
-                    break;
-                case "Delete":
-                    store.Delete(first.Id);
-                    break;
-                case "Reorder":
-                    store.Reorder([second.Id, first.Id]);
-                    break;
-                case "SaveLastLayout":
-                    store.SaveLastLayout(EmptyLayout());
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(mutation));
-            }
-        });
+                switch (mutation)
+                {
+                    case "SaveAs":
+                        store.SaveAs("Rejected", EmptyLayout());
+                        break;
+                    case "Rename":
+                        store.Rename(first.Id, "Rejected");
+                        break;
+                    case "Update":
+                        store.Update(first.Id, EmptyLayout());
+                        break;
+                    case "Delete":
+                        store.Delete(first.Id);
+                        break;
+                    case "Reorder":
+                        store.Reorder([second.Id, first.Id]);
+                        break;
+                    case "SaveLastLayout":
+                        store.SaveLastLayout(EmptyLayout());
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(mutation));
+                }
+            });
+        }
 
         Assert.True(exception is IOException or UnauthorizedAccessException);
         Assert.Equal(before.Count, store.Workspaces.Count);
         for (var index = 0; index < before.Count; index++)
-            Assert.Same(before[index], store.Workspaces[index]);
-        Assert.Same(lastLayout, store.LastLayout);
+        {
+            Assert.Equal(before[index].Id, store.Workspaces[index].Id);
+            Assert.Equal(before[index].Name, store.Workspaces[index].Name);
+        }
+        Assert.Equal(lastLayout?.Groups.Count, store.LastLayout?.Groups.Count);
         Assert.Equal(primary, File.ReadAllBytes(path));
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
 
-        Directory.Delete(path + ".tmp");
         store.Rename(second.Id, "Committed");
 
         var loaded = new WorkspaceStore(path);
@@ -324,17 +328,17 @@ public sealed class WorkspaceStoreTests : IDisposable
         var before = Assert.Single(recovered.Workspaces);
         var warning = recovered.LoadWarning;
         Assert.NotNull(warning);
-        Directory.CreateDirectory(path + ".tmp");
-
-        var exception = Record.Exception(() => recovered.Rename(saved.Id, "Rejected"));
+        Exception? exception;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            exception = Record.Exception(() => recovered.Rename(saved.Id, "Rejected"));
 
         Assert.True(exception is IOException or UnauthorizedAccessException);
-        Assert.Same(before, Assert.Single(recovered.Workspaces));
+        Assert.Equal(before.Id, Assert.Single(recovered.Workspaces).Id);
+        Assert.Equal(before.Name, Assert.Single(recovered.Workspaces).Name);
         Assert.Equal(warning, recovered.LoadWarning);
         Assert.Equal("not json", File.ReadAllText(path));
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
 
-        Directory.Delete(path + ".tmp");
         recovered.Rename(saved.Id, "Recovered");
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
         var loaded = new WorkspaceStore(path);
@@ -362,24 +366,46 @@ public sealed class WorkspaceStoreTests : IDisposable
             Workspaces = [saved with { Name = "Rejected" }],
             LastLayout = new WorkspaceLayout(),
         };
-        Directory.CreateDirectory(path + ".tmp");
-
-        var exception = Record.Exception(() => store.ReplaceWithImport(imported));
+        Exception? exception;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            exception = Record.Exception(() => store.ReplaceWithImport(imported));
 
         Assert.True(exception is IOException or UnauthorizedAccessException);
-        Assert.Same(saved, Assert.Single(store.Workspaces));
-        Assert.Same(lastLayout, store.LastLayout);
+        Assert.Equal(saved.Id, Assert.Single(store.Workspaces).Id);
+        Assert.Equal(saved.Name, Assert.Single(store.Workspaces).Name);
+        Assert.Equal(lastLayout?.Groups.Count, store.LastLayout?.Groups.Count);
         Assert.Equal(primary, File.ReadAllBytes(path));
         Assert.Equal(backup, File.ReadAllBytes(path + ".bak"));
         Assert.Equal("Rejected", Assert.Single(imported.Workspaces!).Name);
         Assert.Empty(imported.LastLayout!.Groups);
 
-        Directory.Delete(path + ".tmp");
         store.Rename(saved.Id, "Committed");
         var loaded = new WorkspaceStore(path);
         loaded.Load();
         Assert.Equal("Committed", Assert.Single(loaded.Workspaces).Name);
         Assert.Single(loaded.LastLayout!.Groups);
+    }
+
+    [Fact]
+    public void ReturnedWorkspacesAndLayouts_AreClonedSoCallerMutationsDoNotCorruptStore()
+    {
+        var path = Path.Combine(_dir.FullName, "clone-workspaces.json");
+        var store = new WorkspaceStore(path);
+        store.Load();
+        var saved = store.SaveAs("Production", EmptyLayout());
+        store.SaveLastLayout(EmptyLayout());
+
+        saved.Name = "Tampered";
+        var read = Assert.Single(store.Workspaces);
+        Assert.Equal("Production", read.Name);
+        read.Name = "TamperedAgain";
+        read.Groups = [];
+        Assert.Equal("Production", Assert.Single(store.Workspaces).Name);
+        Assert.Single(Assert.Single(store.Workspaces).Groups);
+
+        var last = store.LastLayout!;
+        last.Groups = [];
+        Assert.Single(store.LastLayout!.Groups);
     }
 
     public void Dispose() => _dir.Delete(recursive: true);

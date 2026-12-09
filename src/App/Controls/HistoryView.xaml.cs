@@ -919,7 +919,7 @@ public sealed partial class HistoryView : UserControl
         var scope = _compareMode ? ShortcutScope.HistoryCompare : ShortcutScope.CommandHistory;
         if (KeyBindings.Find((int)e.Key, AppShortcuts.CurrentModifiers(), scope) is not var (binding, chord))
             return;
-        var focus = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        var focus = XamlFocus.GetFocusedElement(XamlRoot) as DependencyObject;
         var inNavigator = ReferenceEquals(focus, SearchBox) || IsWithin(focus, ResultList);
         switch (binding.Id)
         {

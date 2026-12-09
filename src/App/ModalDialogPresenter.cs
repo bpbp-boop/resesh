@@ -13,8 +13,10 @@ internal static class ModalDialogPresenter
     /// without showing anything. A prompt whose text describes the window's current state
     /// (the exit confirmation's session count) waits here and builds its dialog afterwards,
     /// so the text isn't from before the dialogs ahead of it were answered.</summary>
-    internal static async Task WaitForQueuedDialogsAsync(XamlRoot xamlRoot)
+    internal static async Task WaitForQueuedDialogsAsync(XamlRoot? xamlRoot)
     {
+        if (xamlRoot is null)
+            return;
         var dialogGate = DialogGates.GetValue(xamlRoot, _ => new SemaphoreSlim(1, 1));
         await dialogGate.WaitAsync();
         dialogGate.Release();
@@ -56,7 +58,9 @@ internal static class ModalDialogPresenter
             using var hide = cancellationToken.Register(() => dispatcher.TryPost(dialog.Hide));
             try
             {
+#pragma warning disable RS0030 // the one place ContentDialog.ShowAsync is wrapped
                 var result = await dialog.ShowAsync();
+#pragma warning restore RS0030
                 return cancellationToken.IsCancellationRequested ? ContentDialogResult.None : result;
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested || xamlRoot.Content is null)

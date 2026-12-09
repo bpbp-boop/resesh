@@ -12,6 +12,7 @@ namespace Resesh.Core.Tests;
 /// Closing a tab while its connection is still being made must leave nothing open, and a
 /// connection that is stopped locally must never report a remote close afterwards.
 /// </summary>
+[Collection("ProcessState")]
 public sealed class ConnectionLifecycleTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("connection-lifecycle-tests").FullName;

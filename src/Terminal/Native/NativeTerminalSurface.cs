@@ -167,7 +167,6 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     public override event Action<bool>? CommandsPanelOpenChanged;
     public override event Action<TerminalCommandRecord>? CommandRecorded;
 
-    public override bool SupportsRewindCapture => true;
     public override int Columns { get; protected set; } = 80;
     public override int Rows { get; protected set; } = 24;
 

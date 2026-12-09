@@ -38,11 +38,7 @@ jobs:
           node-version: 24.x
 
       - name: Run .NET tests
-        run: >-
-          dotnet test tests/Core.Tests/Resesh.Core.Tests.csproj
-          --configuration Release
-          --
-          RunConfiguration.MaxCpuCount=1
+        run: dotnet test tests/Core.Tests/Resesh.Core.Tests.csproj --configuration Release
 
       - name: Run app logic tests
         run: dotnet test tests/AppLogic.Tests/Resesh.AppLogic.Tests.csproj --configuration Release
@@ -65,6 +61,35 @@ jobs:
       - name: Run terminal surface tests
         run: dotnet test tests/Terminal.Tests/Resesh.Terminal.Tests.csproj --configuration Release
 
+      - name: Verify native shim under UBSan
+        shell: pwsh
+        run: |
+          $ubsanDir = Join-Path $env:RUNNER_TEMP "ghostty-ubsan"
+          ./eng/build-ghostty-vt.ps1 -Architecture x64 -BuildRoot "$env:RUNNER_TEMP/ghostty-build" -OutputDir $ubsanDir -Sanitize
+          $testBin = "tests/Terminal.Tests/bin/Release/net10.0/GhosttyVt"
+          Copy-Item (Join-Path $ubsanDir "reseshvt.dll") (Join-Path $testBin "reseshvt.dll") -Force
+          dotnet test tests/Terminal.Tests/Resesh.Terminal.Tests.csproj --configuration Release --no-build
+
+      - name: Cache session agent test binary
+        id: agent-test-cache
+        uses: actions/cache@v5
+        with:
+          path: .artifacts/agent/x86_64/resesh-agent-tests
+          key: agent-tests-${{ hashFiles('eng/agent/**', 'eng/ghostty-vt.json', 'eng/build-agent.ps1') }}
+
+      - name: Build session agent tests
+        if: steps.agent-test-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./eng/build-agent.ps1 -Architecture x86_64 -Tests -BuildRoot "$env:RUNNER_TEMP/agent-build" -ZigRoot "$env:RUNNER_TEMP/ghostty-build"
+
+      - name: Upload session agent test binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: resesh-agent-tests
+          path: .artifacts/agent/x86_64/resesh-agent-tests
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Run source guardrail checks
         shell: pwsh
         run: |
@@ -72,9 +97,58 @@ jobs:
             ForEach-Object FullName
           node --test $terminalTests
 
+  agent-tests:
+    name: Session agent tests (Linux)
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download session agent test binary
+        uses: actions/download-artifact@v8
+        with:
+          name: resesh-agent-tests
+          path: agent-tests
+
+      - name: Run session agent unit tests
+        run: |
+          chmod +x agent-tests/resesh-agent-tests
+          ./agent-tests/resesh-agent-tests
+
+  tla-specs:
+    name: TLA+ model checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Cache TLC (tla2tools.jar)
+        id: tla-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/tla
+          key: tla2tools-v1.8.0
+
+      - name: Download tla2tools.jar
+        if: steps.tla-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tla"
+          curl -fsSL "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" \
+            -o "$RUNNER_TEMP/tla/tla2tools.jar"
+
+      - name: Model-check specifications
+        run: |
+          set -euo pipefail
+          for spec in eng/specs/*.tla; do
+            cfg="${spec%.tla}.cfg"
+            echo "=== TLC: $spec ==="
+            java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla/tla2tools.jar" \
+              tlc2.TLC -cleanup -workers auto -config "$cfg" "$spec"
+          done
+
   build:
     name: Build ${{ matrix.asset_architecture }}
-    needs: test
+    needs: [test, agent-tests, tla-specs]
     runs-on: windows-2022
     strategy:
       fail-fast: false
@@ -142,6 +216,7 @@ jobs:
           # The AOT linker finds the Visual C++ tools through vswhere.
           $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
           $publishDir = Join-Path $env:RUNNER_TEMP "app-publish"
+          $symbolsDir = Join-Path $env:RUNNER_TEMP "app-symbols"
           dotnet publish src/App/Resesh.App.csproj `
             --configuration Release `
             --runtime "${{ matrix.runtime }}" `
@@ -149,11 +224,24 @@ jobs:
             -p:Platform="${{ matrix.platform }}" `
             -p:Version="$env:VERSION" `
             -p:PublishDir="$publishDir/" `
-            -p:DebugSymbols=false `
-            -p:DebugType=None
+            -p:DebugSymbols=true `
+            -p:DebugType=portable
 
           if ($LASTEXITCODE -ne 0) {
             throw "Build failed with exit code $LASTEXITCODE."
+          }
+
+          # Archive PDBs out of the shipped app directory so crash dumps can be symbolized without shipping symbols to users.
+          New-Item -ItemType Directory -Path $symbolsDir -Force | Out-Null
+          Get-ChildItem $publishDir -Recurse -Filter *.pdb -File | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination (Join-Path $symbolsDir $_.Name) -Force
+          }
+          $shimPdb = Join-Path $env:GITHUB_WORKSPACE ".artifacts/ghostty-vt/${{ matrix.asset_architecture }}/reseshvt.pdb"
+          if (Test-Path $shimPdb -PathType Leaf) {
+            Copy-Item -LiteralPath $shimPdb -Destination (Join-Path $symbolsDir "reseshvt.pdb") -Force
+          }
+          if (Get-ChildItem $publishDir -Recurse -Filter *.pdb -File) {
+            throw "Published output still contains .pdb symbol files."
           }
 
           $appExe = Get-ChildItem $publishDir -Filter Resesh.App.exe -File | Select-Object -First 1
@@ -198,6 +286,7 @@ jobs:
           }
 
           "APP_OUTPUT_DIR=$($appExe.Directory.FullName)" >> $env:GITHUB_ENV
+          "SYMBOLS_OUTPUT_DIR=$symbolsDir" >> $env:GITHUB_ENV
 
       - name: Create MSI, setup bundle, and portable ZIP
         if: github.ref_type != 'tag'
@@ -243,6 +332,14 @@ jobs:
           if (-not (Test-Path $setupPath)) {
             throw "Bundle build did not produce $setupPath."
           }
+
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: resesh-symbols-${{ matrix.asset_architecture }}
+          path: ${{ env.SYMBOLS_OUTPUT_DIR }}/*.pdb
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload build assets
         if: github.ref_type != 'tag'

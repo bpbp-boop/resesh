@@ -103,6 +103,18 @@ public sealed class CoreJsonTests
         Assert.Empty(enums.Except(CamelCaseEnumConverter.EnumTypes).Select(type => type.Name));
     }
 
+    [Fact]
+    public void StoresTable_CoversEveryTypeRegisteredOnCoreJsonContext()
+    {
+        var registered = typeof(CoreJsonContext)
+            .GetCustomAttributesData()
+            .Where(data => data.AttributeType == typeof(JsonSerializableAttribute))
+            .Select(data => (Type)data.ConstructorArguments[0].Value!)
+            .ToHashSet();
+        var tested = Stores().Select(row => (Type)row[1]).ToHashSet();
+        Assert.Empty(registered.Except(tested).Select(type => type.FullName));
+    }
+
     public static TheoryData<Type> PersistedObjectTypes()
     {
         var data = new TheoryData<Type>();

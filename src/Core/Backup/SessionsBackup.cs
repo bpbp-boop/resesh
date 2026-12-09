@@ -260,7 +260,7 @@ public static class SessionsBackup
             ValidateArchive(validationZip);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
-        var tempPath = destinationPath + ".tmp";
+        var tempPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
         try
         {
             if (options.IncludeSecrets)

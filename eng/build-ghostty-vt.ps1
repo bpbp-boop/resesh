@@ -7,9 +7,12 @@
 param(
     [ValidateSet('x64', 'arm64')]
     [string]$Architecture = 'x64',
-    [string]$BuildRoot = $(if ($env:RESESH_GHOSTTY_BUILD_ROOT) { $env:RESESH_GHOSTTY_BUILD_ROOT } else { Join-Path $PSScriptRoot '..\.artifacts\ghostty-build' })
+    [string]$BuildRoot = $(if ($env:RESESH_GHOSTTY_BUILD_ROOT) { $env:RESESH_GHOSTTY_BUILD_ROOT } else { Join-Path $PSScriptRoot '..\.artifacts\ghostty-build' }),
+    [string]$OutputDir = '',
+    [switch]$Sanitize
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
 $pin = Get-Content (Join-Path $PSScriptRoot 'ghostty-vt.json') -Raw | ConvertFrom-Json
@@ -53,13 +56,18 @@ $prefix = Join-Path $BuildRoot $sdkName
 $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $BuildRoot 'zig-global-cache'
 $env:ZIG_LOCAL_CACHE_DIR = Join-Path $BuildRoot 'zig-local-cache'
 
-$out = Join-Path $repo ".artifacts\ghostty-vt\$Architecture"
+$out = if ($OutputDir) { $OutputDir } else { Join-Path $repo ".artifacts\ghostty-vt\$Architecture" }
 New-Item -ItemType Directory -Force $out | Out-Null
-& $zig cc -shared -O2 -Wall -Werror -target $target -I (Join-Path $prefix 'include') `
+$cflags = if ($Sanitize) {
+    @('-g', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-fsanitize=undefined', '-fsanitize-trap=undefined')
+} else {
+    @('-O2', '-Wall', '-Werror')
+}
+& $zig cc -shared @cflags -target $target -I (Join-Path $prefix 'include') `
     (Join-Path $repo 'src\Terminal\Native\Shim\reseshvt.c') (Join-Path $prefix 'lib\ghostty-vt.lib') -lkernel32 `
     -o (Join-Path $out 'reseshvt.dll')
 if ($LASTEXITCODE -ne 0) { throw 'reseshvt build failed' }
 Copy-Item (Join-Path $prefix 'bin\ghostty-vt.dll') $out -Force
 Copy-Item (Join-Path $prefix 'LICENSE') (Join-Path $out 'LICENSE.ghostty.txt') -Force
-Remove-Item (Join-Path $out '*.pdb'), (Join-Path $out '*.lib') -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $out '*.lib') -ErrorAction SilentlyContinue
 Write-Host "libghostty-vt $($pin.ghostty.version) for $Architecture -> $out"

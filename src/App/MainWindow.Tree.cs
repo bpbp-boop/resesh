@@ -251,8 +251,6 @@ public sealed partial class MainWindow
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    private void ClearSelection() => TreeSelection.Clear();
-
     private void SelectOnly(TreeNodeViewModel node) => TreeSelection.SelectOnly(node);
 
     private void ToggleSelection(TreeNodeViewModel node) => TreeSelection.Toggle(node);
@@ -277,7 +275,7 @@ public sealed partial class MainWindow
     private void TreeNode_GotFocus(object sender, RoutedEventArgs e)
     {
         if (sender is not TreeViewItem { FocusState: FocusState.Keyboard } item
-            || !ReferenceEquals(item, FocusManager.GetFocusedElement(Root.XamlRoot))
+            || !ReferenceEquals(item, XamlFocus.GetFocusedElement(Root.XamlRoot))
             || NodeOf(item) is not { } node)
         {
             return;

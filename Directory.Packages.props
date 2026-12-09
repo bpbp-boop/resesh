@@ -1,0 +1,46 @@
+<Project>
+  <!-- Single source of truth for every NuGet package version across src/, tests/, tools/, and installer/. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <WindowsAppSdkRuntimeVersion>2.6.5</WindowsAppSdkRuntimeVersion>
+    <WindowsAppSdkWinUIVersion>2.6.5</WindowsAppSdkWinUIVersion>
+    <WindowsAppSdkInteractiveExperiencesVersion>2.6.5</WindowsAppSdkInteractiveExperiencesVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Windows App SDK (App + Terminal must always resolve the same projections). -->
+    <PackageVersion Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="$(WindowsAppSdkInteractiveExperiencesVersion)" />
+    <PackageVersion Include="Microsoft.WindowsAppSDK.Runtime" Version="$(WindowsAppSdkRuntimeVersion)" />
+    <PackageVersion Include="Microsoft.WindowsAppSDK.WinUI" Version="$(WindowsAppSdkWinUIVersion)" />
+    <!-- CommunityToolkit.WinUI still declares the old monolithic SDK package; App references it with ExcludeAssets=all. -->
+    <PackageVersion Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
+
+    <!-- UI & rendering -->
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Controls.Sizers" Version="8.2.251219" />
+    <PackageVersion Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
+    <PackageVersion Include="Vortice.Direct2D1" Version="3.8.3" />
+    <PackageVersion Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageVersion Include="Vortice.DXGI" Version="3.8.3" />
+
+    <!-- Core transports & storage -->
+    <PackageVersion Include="SSH.NET" Version="2026.0.0" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <PackageVersion Include="System.IO.Ports" Version="10.0.12" />
+
+    <!-- Analyzers -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0" />
+
+    <!-- Tests & tools -->
+    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
+    <PackageVersion Include="CsCheck" Version="5.0.1" />
+    <PackageVersion Include="FxSsh" Version="1.4.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
+
+    <!-- WiX installer extensions -->
+    <PackageVersion Include="WixToolset.Bal.wixext" Version="6.0.2" />
+    <PackageVersion Include="WixToolset.Util.wixext" Version="6.0.2" />
+  </ItemGroup>
+</Project>
