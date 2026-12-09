@@ -231,6 +231,19 @@ public static class AgentDetection
             ? null
             : CommandNames.GetValueOrDefault(Normalize(processName));
 
+    /// <summary>The agent identified by an OSC 7501 <c>app=</c> field. Unlike a shell command
+    /// line, this is a running CLI naming itself, so canonical identity keys whose bare command
+    /// launches an IDE ("antigravity", "kiro", "cursor", "qoder") count alongside executable
+    /// names.</summary>
+    public static string? FromAppName(string? appName)
+    {
+        if (string.IsNullOrWhiteSpace(appName))
+            return null;
+        if (FromProcessName(appName) is { } key)
+            return key;
+        return AgentIdentities.Find(Normalize(appName)) is { IsAgent: true } identity ? identity.Key : null;
+    }
+
     /// <summary>The first agent among a set of process names (job-object membership).</summary>
     public static string? FromProcessNames(IEnumerable<string>? processNames)
     {

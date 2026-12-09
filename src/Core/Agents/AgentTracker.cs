@@ -309,7 +309,7 @@ public sealed class AgentTracker
             return;
         }
 
-        var key = AgentDetection.FromProcessName(status.App);
+        var key = AgentDetection.FromAppName(status.App);
         var showing = _structured ?? (AgentIdentities.IsAgentKey(_detected) ? _detected : null);
         if (status.App.Length > 0 ? key is null : showing is null)
         {

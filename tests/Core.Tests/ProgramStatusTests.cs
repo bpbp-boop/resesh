@@ -144,6 +144,47 @@ public class ProgramStatusTests
         Assert.Null(tracker.Current.Label);
     }
 
+    [Theory]
+    [InlineData("antigravity", "agy", "antigravity")]
+    [InlineData("kiro", "kiro-cli", "kiro")]
+    [InlineData("cursor", "cursor-agent", "cursor")]
+    [InlineData("qoder", "qodercli", "qoder")]
+    public void CanonicalAgentKeysInOsc7501AppUpdateTheAgent(string app, string cli, string expectedKey)
+    {
+        // Bare IDE names are omitted from command/process detection, so OSC 7501 reports
+        // carrying the canonical key must still match — both on their own and when the CLI
+        // was already detected by command or job-object process membership.
+        var detectedFirst = new AgentTracker();
+        detectedFirst.ObserveProcesses(["cmd", cli]);
+        Assert.True(detectedFirst.ObserveProgramStatus(Report(1, app: app, message: "Thinking")));
+        Assert.Equal(expectedKey, detectedFirst.Current.Key);
+        Assert.Equal(AgentAttention.Working, detectedFirst.Current.Attention);
+        Assert.Equal("Thinking", detectedFirst.Current.Label);
+        Assert.Equal(AgentSource.Structured, detectedFirst.Current.Source);
+
+        Assert.True(detectedFirst.ObserveProgramStatus(Report(3, kind: 1, app: app)));
+        Assert.Equal(AgentAttention.NeedsApproval, detectedFirst.Current.Attention);
+
+        Assert.True(detectedFirst.ObserveProgramStatus(Report(2, app: app)));
+        Assert.Equal(AgentAttention.Complete, detectedFirst.Current.Attention);
+
+        var bare = new AgentTracker();
+        Assert.True(bare.ObserveProgramStatus(Report(1, app: app)));
+        Assert.Equal(expectedKey, bare.Current.Key);
+        Assert.Equal(AgentAttention.Working, bare.Current.Attention);
+        Assert.Null(bare.Current.Program);
+    }
+
+    [Fact]
+    public void ShellAppNameInOsc7501IsNotTreatedAsAnAgent()
+    {
+        var tracker = new AgentTracker();
+        Assert.True(tracker.ObserveProgramStatus(Report(4, app: "shell")));
+        Assert.False(tracker.Current.IsAgent);
+        Assert.Equal("shell", tracker.Current.Program);
+        Assert.Equal(AgentAttention.Failed, tracker.Current.Attention);
+    }
+
     [Fact]
     public void AnOrdinaryProgramGetsTheStateWithoutAnIdentity()
     {
