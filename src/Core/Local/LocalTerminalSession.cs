@@ -34,6 +34,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
     private SafeFileHandle? _outputRead;   // shell -> us
     private FileStream? _inputStream;
     private IntPtr _console;               // HPCON
+    private bool _useSideloadedConPty;
     private IntPtr _job;
     private nuint _jobCompletionKey;
     private SafeProcessHandle? _process;
@@ -67,6 +68,8 @@ public sealed class LocalTerminalSession : ITerminalBackend
 
     public int ProcessId => _processId;
     public string? ShellIntegrationMessage { get; private set; }
+    internal bool UsingSideloadedConPty => _useSideloadedConPty;
+    internal static bool HasSideloadedConPty => s_sideloadedConPty.Value;
 
     /// <summary>
     /// From a successful <see cref="Start"/> until <see cref="Exited"/> is raised or the
@@ -120,7 +123,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
                 throw new LocalSessionException("Could not create console pipes.", new Win32Exception());
 
             var size = new COORD { X = (short)Math.Clamp(columns, 1, short.MaxValue), Y = (short)Math.Clamp(rows, 1, short.MaxValue) };
-            var hr = CreatePseudoConsole(size, inputRead, outputWrite, 0, out _console);
+            var hr = CreateConsole(size, inputRead, outputWrite, out _console, out _useSideloadedConPty);
             if (hr != 0)
                 throw new LocalSessionException($"Could not create the pseudoconsole (HRESULT 0x{hr:x8}).");
 
@@ -144,7 +147,8 @@ public sealed class LocalTerminalSession : ITerminalBackend
 
             var plan = LocalShellIntegration.CreatePlan(executable,
                 target.Arguments.Select(Environment.ExpandEnvironmentVariables).ToArray(),
-                session.ShellIntegration, MergeEnvironment(target.Environment));
+                session.ShellIntegration,
+                MergeEnvironment(target.Environment, includeInboxOsc7501Defaults: !_useSideloadedConPty));
             ShellIntegrationMessage = plan.Message;
             environment = SerializeEnvironment(plan.Environment);
 
@@ -218,7 +222,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
                     processHandle.DangerousRelease();
                 throw;
             }
-            TraceHook?.Invoke($"local start: pid {_processId} {commandLine}");
+            TraceHook?.Invoke($"local start: pid {_processId} conpty={(_useSideloadedConPty ? "openconsole" : "inbox")} {commandLine}");
         }
         catch
         {
@@ -312,13 +316,20 @@ public sealed class LocalTerminalSession : ITerminalBackend
     private void CloseConsole()
     {
         IntPtr console;
+        bool sideloaded;
         lock (_consoleGate)
         {
             console = _console;
+            sideloaded = _useSideloadedConPty;
             _console = IntPtr.Zero;
         }
         if (console != IntPtr.Zero)
-            ClosePseudoConsole(console);
+        {
+            if (sideloaded)
+                ConptyClosePseudoConsole(console);
+            else
+                ClosePseudoConsole(console);
+        }
     }
 
     private readonly object _consoleGate = new();
@@ -346,11 +357,15 @@ public sealed class LocalTerminalSession : ITerminalBackend
         {
             if (_lifecycle.IsStopped || _console == IntPtr.Zero)
                 return false;
-            return ResizePseudoConsole(_console, new COORD
+            var size = new COORD
             {
                 X = (short)Math.Clamp(columns, 1, short.MaxValue),
                 Y = (short)Math.Clamp(rows, 1, short.MaxValue),
-            }) >= 0;
+            };
+            var hr = _useSideloadedConPty
+                ? ConptyResizePseudoConsole(_console, size)
+                : ResizePseudoConsole(_console, size);
+            return hr >= 0;
         }
     }
 
@@ -698,10 +713,70 @@ public sealed class LocalTerminalSession : ITerminalBackend
         return sb.Append('\\', backslashes * 2).Append('"').ToString();
     }
 
+    // Sideloaded conpty.dll + OpenConsole.exe (Microsoft.Windows.Console.ConPTY) runs in
+    // full passthrough mode and forwards DA1 queries and inbound OSC replies (OSC 7501,
+    // OSC 11, OSC 52) verbatim. Only use it when OpenConsole.exe is actually present beside
+    // conpty.dll — otherwise conpty.dll silently falls back to inbox conhost.exe.
+    private static readonly Lazy<bool> s_sideloadedConPty = new(ProbeSideloadedConPty);
+
+    private static bool ProbeSideloadedConPty()
+    {
+        if (!NativeLibrary.TryLoad("conpty.dll", typeof(LocalTerminalSession).Assembly, searchPath: null, out var handle))
+            return false;
+
+        if (HasOpenConsoleBeside(handle))
+            return true;
+
+        NativeLibrary.Free(handle);
+        return false;
+    }
+
+    private static bool HasOpenConsoleBeside(IntPtr moduleHandle)
+    {
+        var buffer = new char[1024];
+        var length = GetModuleFileNameW(moduleHandle, buffer, (uint)buffer.Length);
+        if (length == 0 || length >= buffer.Length)
+            return false;
+        var directory = Path.GetDirectoryName(new string(buffer, 0, (int)length));
+        if (string.IsNullOrEmpty(directory))
+            return false;
+
+        var archDir = RuntimeInformation.OSArchitecture switch
+        {
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "arm64",
+            Architecture.X86 => "x86",
+            _ => null,
+        };
+        if (archDir is not null && File.Exists(Path.Combine(directory, archDir, "OpenConsole.exe")))
+            return true;
+        return File.Exists(Path.Combine(directory, "OpenConsole.exe"));
+    }
+
+    private static int CreateConsole(
+        COORD size, SafeFileHandle inputRead, SafeFileHandle outputWrite,
+        out IntPtr console, out bool sideloaded)
+    {
+        if (s_sideloadedConPty.Value)
+        {
+            var hr = ConptyCreatePseudoConsole(size, inputRead, outputWrite, PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES, out console);
+            if (hr != 0)
+                hr = ConptyCreatePseudoConsole(size, inputRead, outputWrite, 0, out console);
+            if (hr == 0)
+            {
+                sideloaded = true;
+                return 0;
+            }
+            TraceHook?.Invoke($"sideloaded conpty create failed (0x{hr:x8}); falling back to inbox conpty");
+        }
+        sideloaded = false;
+        return CreatePseudoConsole(size, inputRead, outputWrite, 0, out console);
+    }
+
     // Inbox Windows ConPTY strips OSC sequences on its VT input pipe, so local CLIs
-    // that probe `OSC 7501 ; ?` never receive libghostty-vt's reply. Defaulting these
-    // documented opt-in overrides lets those CLIs emit OSC 7501 on Windows out of the
-    // box; any explicit user or profile value still wins.
+    // that probe `OSC 7501 ; ?` never receive libghostty-vt's reply. Sideloaded
+    // OpenConsole.exe passes OSC replies through natively; these defaults apply only
+    // when falling back to inbox ConPTY, and any user or profile value still wins.
     internal static readonly IReadOnlyList<(string Name, string Value)> ConPtyProgramStatusDefaults =
     [
         ("AGY_CLI_OSC7501", "on"),
@@ -709,12 +784,13 @@ public sealed class LocalTerminalSession : ITerminalBackend
         ("QODER_PROGRAM_STATUS", "1"),
     ];
 
-    /// <summary>Inherited environment plus ConPTY OSC 7501 defaults and the profile's
-    /// overrides (empty value = remove). Integration changes are applied afterwards so
-    /// generated empty values survive.</summary>
+    /// <summary>Inherited environment plus optional inbox-ConPTY OSC 7501 defaults and the
+    /// profile's overrides (empty value = remove). Integration changes are applied afterwards
+    /// so generated empty values survive.</summary>
     internal static IReadOnlyDictionary<string, string> MergeEnvironment(
         IReadOnlyDictionary<string, string>? overrides,
-        IReadOnlyDictionary<string, string>? inherited = null)
+        IReadOnlyDictionary<string, string>? inherited = null,
+        bool includeInboxOsc7501Defaults = false)
     {
         var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (inherited is not null)
@@ -733,8 +809,11 @@ public sealed class LocalTerminalSession : ITerminalBackend
                     merged[key] = entry.Value as string ?? "";
             }
         }
-        foreach (var (name, value) in ConPtyProgramStatusDefaults)
-            merged.TryAdd(name, value);
+        if (includeInboxOsc7501Defaults)
+        {
+            foreach (var (name, value) in ConPtyProgramStatusDefaults)
+                merged.TryAdd(name, value);
+        }
         foreach (var (key, value) in overrides ?? new Dictionary<string, string>())
         {
             if (string.IsNullOrWhiteSpace(key))
@@ -760,6 +839,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
     // ---- interop ----
 
     private const uint PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
+    private const uint PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES = 0x08;
     private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     private const uint CREATE_SUSPENDED = 0x00000004;
@@ -897,6 +977,19 @@ public sealed class LocalTerminalSession : ITerminalBackend
 
     [DllImport("kernel32.dll")]
     private static extern void ClosePseudoConsole(IntPtr hPC);
+
+    [DllImport("conpty.dll")]
+    private static extern int ConptyCreatePseudoConsole(
+        COORD size, SafeFileHandle hInput, SafeFileHandle hOutput, uint dwFlags, out IntPtr phPC);
+
+    [DllImport("conpty.dll")]
+    private static extern int ConptyResizePseudoConsole(IntPtr hPC, COORD size);
+
+    [DllImport("conpty.dll")]
+    private static extern void ConptyClosePseudoConsole(IntPtr hPC);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern uint GetModuleFileNameW(IntPtr hModule, [Out] char[] lpFilename, uint nSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool InitializeProcThreadAttributeList(

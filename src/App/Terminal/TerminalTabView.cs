@@ -49,6 +49,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     private TerminalConnectionLifetime _connection = new();
     private ITerminalBackend? _backend;
+    // Set as soon as output is followed so terminal query replies (such as OpenConsole's
+    // startup DA1 query) are written back even before StartAsync resumes on the UI thread.
+    private volatile ITerminalBackend? _outputBackend;
     private SshTerminalSession? _ssh; // set when _backend is the SSH implementation
     private bool _connecting;
     private bool _disposed;
@@ -195,7 +198,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _terminal.TypedInputFilter = StopsPacedPaste;
         _terminal.InputReceived += data =>
         {
-            _backend?.Write(data);
+            (_backend ?? _outputBackend)?.Write(data);
             // A command runs in the folder it was typed in. Read it at Enter: a command found
             // without shell integration is only marked once its echo settles, and a quick cd
             // and the next prompt's report may have moved the folder by then.
@@ -1092,6 +1095,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _connection.Dispose();
         _connection = new TerminalConnectionLifetime();
         _backend = null;
+        _outputBackend = null;
         _ssh = null;
         _liveLogin = null;
         // Start every connection with default terminal modes; persistent reattach (zmx/tmux)
@@ -1151,6 +1155,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// looking. The handler runs on the backend's reader thread.</summary>
     private void FollowOutput(ITerminalBackend backend, TerminalConnectionLifetime connection)
     {
+        _outputBackend = backend;
         lock (_commitsGate)
             _commits.ResetConnection();
         backend.OutputReceived += data =>
@@ -1233,6 +1238,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         if (connection.Token.IsCancellationRequested)
             return false;
+        _outputBackend = null;
         if (exited)
             _tab.MarkExited(exitCode);
         else
@@ -1247,6 +1253,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         if (connection.Token.IsCancellationRequested)
             return false;
+        _outputBackend = null;
         _tab.MarkDisconnected();
         _terminal.NotifyDisconnected(message, action);
         return true;
@@ -2460,6 +2467,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         _connection.Dispose();
         _backend = null;
+        _outputBackend = null;
         _ssh = null;
         EndAgentTracking();
         if (Session.IsLocal)
@@ -2919,6 +2927,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _filePane = null;
         _rewindPlayer = null;
         _backend = null;
+        _outputBackend = null;
         _ssh = null;
         _capture = null;
         _liveLogin = null;

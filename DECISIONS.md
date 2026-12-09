@@ -3259,3 +3259,31 @@ directly:
   variables (`AGY_CLI_OSC7501=on`, `PI_PROGRAM_STATUS=1`, `QODER_PROGRAM_STATUS=1`) when
   unset so those CLIs work out of the box in local Windows shells while respecting any
   inherited or profile-level override.
+
+## 2026-12-10 - Sideload Windows Terminal ConPTY (`OpenConsole.exe`) for local shells
+- Probing inbox `kernel32!CreatePseudoConsole` (`conhost.exe` 10.0.26100) vs sideloaded
+  `Microsoft.Windows.Console.ConPTY` (`1.25.261109001`: `conpty.dll` + `OpenConsole.exe`)
+  showed two distinct failures in inbox `conhost.exe` for `OSC 7501 ; ?` + `DA1` probing:
+  inbox `conhost.exe` answers `DA1` (`\e[c`) itself before the host terminal sees it *and*
+  strips inbound OSC replies (`OSC 7501`, `OSC 11`, `OSC 52`) on the VT input pipe.
+- Sideloaded `OpenConsole.exe` runs in full passthrough mode by default: outbound `OSC 7501`
+  probes, `DA1` queries, and `OSC 8` hyperlinks pass through verbatim, and inbound `OSC 7501`
+  (ST and BEL), `OSC 11`, `OSC 52`, `DCS`, `APC`, and `DA1` replies arrive verbatim in order.
+  `LocalTerminalSession` now calls `ConptyCreatePseudoConsole` with
+  `PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES` (`0x08`, matching `libghostty-vt`'s `?2027h` default)
+  whenever both `conpty.dll` and a matching `OpenConsole.exe` are present, falling back to
+  inbox `kernel32.dll` (and its `ConPtyProgramStatusDefaults` env workarounds) only when absent.
+- Two packaging/startup gotchas guarded in code and tests:
+  1. `Microsoft.Windows.Console.ConPTY` ships `OpenConsole.exe` via `build/` (not
+     `buildTransitive/`), and `conpty.dll` silently falls back to inbox `conhost.exe` if
+     `OpenConsole.exe` is missing beside it. `Resesh.App.csproj` therefore references the
+     package directly (verified by `BuildMetadataTests.js` and `build-release.yml`),
+     `Resesh.Core.Tests.csproj` copies `OpenConsole.exe` beside `runtimes/win-*/native/conpty.dll`
+     for AnyCPU test runs, and `LocalTerminalSession.ProbeSideloadedConPty` checks for
+     `OpenConsole.exe` beside the loaded `conpty.dll` before opting in.
+  2. `OpenConsole.exe` emits its own startup `DA1` (`\e[c`) query right after PTY creation,
+     before `LaunchLocalAsync`'s `await connection.StartAsync(...)` resumes on the UI thread to
+     assign `_backend`. `TerminalTabView` now sets `_outputBackend` in `FollowOutput` and routes
+     `InputReceived` to `(_backend ?? _outputBackend)?.Write(data)` so `libghostty-vt`'s reply
+     reaches `OpenConsole.exe` immediately instead of being dropped (which would otherwise cause
+     `OpenConsole.exe` to consume the first child `DA1` reply).

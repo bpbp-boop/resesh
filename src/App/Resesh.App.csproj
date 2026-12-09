@@ -63,6 +63,25 @@
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.Sizers" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" />
+    <!-- Direct reference so the package's build/ targets copy OpenConsole.exe beside conpty.dll. -->
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <!-- Non-RID builds (dotnet build -p:Platform=x64 / VS F5) keep conpty.dll under
+       runtimes/win-<arch>/native/, whereas the package's targets put OpenConsole.exe under
+       <arch>/ at the root. Mirror OpenConsole.exe beside conpty.dll for those builds without
+       adding duplicate copies to RID-specific publishes. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == '' and '$(PkgMicrosoft_Windows_Console_ConPTY)' != ''">
+    <None Condition="'$(Platform)' == 'x64'"
+          Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe"
+          Link="runtimes\win-x64\native\OpenConsole.exe"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="Never" />
+    <None Condition="'$(Platform)' == 'ARM64'"
+          Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe"
+          Link="runtimes\win-arm64\native\OpenConsole.exe"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="Never" />
   </ItemGroup>
 
   <ItemGroup>
