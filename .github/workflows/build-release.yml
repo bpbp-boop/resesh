@@ -255,6 +255,14 @@ jobs:
             throw "Self-contained build is missing runtime file Microsoft.ui.xaml.dll."
           }
 
+          # Sideloaded ConPTY (OpenConsole) ships beside the app so local shells get passthrough
+          # OSC/DA1 queries instead of falling back to inbox conhost.exe.
+          foreach ($fileName in @("conpty.dll", "${{ matrix.asset_architecture }}/OpenConsole.exe")) {
+            if (-not (Test-Path (Join-Path $appExe.Directory.FullName $fileName))) {
+              throw "Build output is missing sideloaded ConPTY file $fileName."
+            }
+          }
+
           # Native AOT leaves no managed app assembly or .NET runtime; either means a JIT build.
           foreach ($fileName in @("Resesh.App.dll", "coreclr.dll")) {
             if (Test-Path (Join-Path $appExe.Directory.FullName $fileName)) {

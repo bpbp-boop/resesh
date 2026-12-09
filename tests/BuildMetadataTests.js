@@ -129,6 +129,18 @@ test("the app and the terminal library restore the same Windows App SDK packages
   assert.doesNotMatch(appProject, /<WindowsAppSdkRuntimeVersion>/);
 });
 
+test("sideloaded ConPTY is referenced directly by the app and verified by the build workflow", () => {
+  // Microsoft.Windows.Console.ConPTY ships OpenConsole.exe via build/ (not buildTransitive/),
+  // so App must reference it directly or conpty.dll silently falls back to inbox conhost.exe.
+  assert.match(packagesProps, /<PackageVersion Include="Microsoft\.Windows\.Console\.ConPTY" Version="[^"]+" \/>/);
+  assert.match(appProject, /<PackageReference Include="Microsoft\.Windows\.Console\.ConPTY"[^>]*\/>/);
+  assert.doesNotMatch(appProject, /Include="Microsoft\.Windows\.Console\.ConPTY"[^>]*Version(Override)?=/);
+  const buildStep = jobSteps("build").get("Build self-contained app");
+  assert.ok(buildStep, "workflow has a Build self-contained app step");
+  assert.match(buildStep, /conpty\.dll/);
+  assert.match(buildStep, /OpenConsole\.exe/);
+});
+
 test("reseshvt ABI version matches across ghostty-vt.json, reseshvt.c, and GhosttyNative.cs", () => {
   const pinnedAbi = ghosttyPin.abi?.reseshvt;
   assert.equal(typeof pinnedAbi, "number", "eng/ghostty-vt.json defines abi.reseshvt");

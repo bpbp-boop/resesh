@@ -19,6 +19,7 @@ public sealed partial class AboutView : UserControl
     private static readonly AboutCredit[] Credits =
     [
         new("Ghostty (libghostty-vt)", "MIT", "https://github.com/ghostty-org/ghostty"),
+        new("Windows Terminal ConPTY (OpenConsole)", "MIT", "https://github.com/microsoft/terminal"),
         new("iTerm2-Color-Schemes (Mark Badolato)", "MIT", "https://github.com/mbadolato/iTerm2-Color-Schemes"),
         new("SSH.NET", "MIT", "https://github.com/sshnet/SSH.NET"),
         new("zmx", "MIT", "https://github.com/neurosnap/zmx"),

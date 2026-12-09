@@ -101,6 +101,11 @@ try {
                 throw "Native AOT publish contains $forbidden; app was not compiled with Native AOT."
             }
         }
+        foreach ($required in @("conpty.dll", "$arch\OpenConsole.exe")) {
+            if (-not (Test-Path (Join-Path $publishDir $required) -PathType Leaf)) {
+                throw "Native AOT publish is missing sideloaded ConPTY file $required."
+            }
+        }
         Write-Host "Native AOT publish verified: $exe" -ForegroundColor Green
     }
 }

@@ -519,68 +519,168 @@ public class LocalTerminalSessionTests
     }
 
     [Fact]
-    public void MergeEnvironment_DefaultsOsc7501OverridesWithoutClobberingUserOrProfileChoices()
+    public void MergeEnvironment_DefaultsOsc7501OverridesOnlyOnInboxConPtyFallback()
     {
-        var defaults = LocalTerminalSession.MergeEnvironment(
+        // Under sideloaded OpenConsole.exe, OSC 7501 probing works natively so no tool-specific
+        // env overrides are injected unless inherited or set on the profile.
+        var native = LocalTerminalSession.MergeEnvironment(
             overrides: null,
-            inherited: new Dictionary<string, string> { ["PATH"] = @"C:\Windows" });
-        Assert.Equal("on", defaults["AGY_CLI_OSC7501"]);
-        Assert.Equal("1", defaults["PI_PROGRAM_STATUS"]);
-        Assert.Equal("1", defaults["QODER_PROGRAM_STATUS"]);
+            inherited: new Dictionary<string, string> { ["PATH"] = @"C:\Windows" },
+            includeInboxOsc7501Defaults: false);
+        Assert.False(native.ContainsKey("AGY_CLI_OSC7501"));
+        Assert.False(native.ContainsKey("PI_PROGRAM_STATUS"));
+        Assert.False(native.ContainsKey("QODER_PROGRAM_STATUS"));
 
-        // An inherited opt-out from the user's Windows environment survives untouched.
+        // On inbox ConPTY fallback, documented overrides default without clobbering user/profile choices.
+        var fallback = LocalTerminalSession.MergeEnvironment(
+            overrides: null,
+            inherited: new Dictionary<string, string> { ["PATH"] = @"C:\Windows" },
+            includeInboxOsc7501Defaults: true);
+        Assert.Equal("on", fallback["AGY_CLI_OSC7501"]);
+        Assert.Equal("1", fallback["PI_PROGRAM_STATUS"]);
+        Assert.Equal("1", fallback["QODER_PROGRAM_STATUS"]);
+
         var inheritedOptOut = LocalTerminalSession.MergeEnvironment(
             overrides: null,
             inherited: new Dictionary<string, string>
             {
                 ["AGY_CLI_OSC7501"] = "off",
                 ["PI_PROGRAM_STATUS"] = "0",
-            });
+            },
+            includeInboxOsc7501Defaults: true);
         Assert.Equal("off", inheritedOptOut["AGY_CLI_OSC7501"]);
         Assert.Equal("0", inheritedOptOut["PI_PROGRAM_STATUS"]);
         Assert.Equal("1", inheritedOptOut["QODER_PROGRAM_STATUS"]);
 
-        // Profile overrides can replace or clear any default.
         var profileOverride = LocalTerminalSession.MergeEnvironment(
             overrides: new Dictionary<string, string>
             {
                 ["AGY_CLI_OSC7501"] = "off",
                 ["PI_PROGRAM_STATUS"] = "",
             },
-            inherited: new Dictionary<string, string>());
+            inherited: new Dictionary<string, string>(),
+            includeInboxOsc7501Defaults: true);
         Assert.Equal("off", profileOverride["AGY_CLI_OSC7501"]);
         Assert.False(profileOverride.ContainsKey("PI_PROGRAM_STATUS"));
         Assert.Equal("1", profileOverride["QODER_PROGRAM_STATUS"]);
     }
 
     [Fact]
-    public async Task Start_DefaultCmdProfileReceivesConPtyOsc7501Defaults()
+    public async Task Start_SideloadedOpenConsole_RoundTripsOsc7501ProbeAndReply()
     {
-        var session = new Session
+        Assert.True(LocalTerminalSession.HasSideloadedConPty);
+
+        var resultPath = Path.Combine(Path.GetTempPath(), $"resesh-osc7501-{Guid.NewGuid():N}.bin");
+        var scriptPath = Path.Combine(Path.GetTempPath(), $"resesh-osc7501-{Guid.NewGuid():N}.ps1");
+        var expectedReply = "\x1b]7501;?:states=idle,working,blocked,done,error\x1b\\\x1b[?62;22c";
+        try
         {
-            Kind = SessionKind.Local,
-            Name = "osc7501-env-test",
-            ShellIntegration = ShellIntegrationMode.Disabled,
-            Local = new LocalTarget
+            // Uses the same Win32 raw VT stdin mode (ENABLE_VIRTUAL_TERMINAL_INPUT) that
+            // Node/Bun/Rust/Go TUI agents use when probing OSC 7501 ; ? + DA1.
+            File.WriteAllText(scriptPath, """
+                param([string]$OutPath)
+                Add-Type -TypeDefinition @"
+                using System;
+                using System.IO;
+                using System.Runtime.InteropServices;
+                using System.Text;
+                public static class VtProbe {
+                    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GetStdHandle(int n);
+                    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetConsoleMode(IntPtr h, out uint m);
+                    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleMode(IntPtr h, uint m);
+                    [DllImport("kernel32.dll", SetLastError = true)] static extern bool WriteFile(IntPtr h, byte[] b, uint n, out uint w, IntPtr o);
+                    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadFile(IntPtr h, byte[] b, uint n, out uint r, IntPtr o);
+                    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+                    public static void Run(string outPath) {
+                        var hIn = GetStdHandle(-10);
+                        var hOut = GetStdHandle(-11);
+                        uint outMode;
+                        GetConsoleMode(hOut, out outMode);
+                        SetConsoleMode(hIn, 0x0200u); // ENABLE_VIRTUAL_TERMINAL_INPUT
+                        SetConsoleMode(hOut, outMode | 0x0004u | 0x0008u);
+                        var probe = Encoding.UTF8.GetBytes("PROBE_READY\r\n\x1b]7501;?\x1b\\\x1b[cPROBE_SENT\r\n");
+                        uint written;
+                        WriteFile(hOut, probe, (uint)probe.Length, out written, IntPtr.Zero);
+                        var ms = new MemoryStream();
+                        var buf = new byte[1024];
+                        var deadline = Environment.TickCount + 8000;
+                        while (Environment.TickCount < deadline) {
+                            if (WaitForSingleObject(hIn, 100) != 0) continue;
+                            uint read;
+                            if (!ReadFile(hIn, buf, (uint)buf.Length, out read, IntPtr.Zero) || read == 0) break;
+                            ms.Write(buf, 0, (int)read);
+                            if (Encoding.UTF8.GetString(ms.ToArray()).Contains("<DONE>")) break;
+                        }
+                        File.WriteAllBytes(outPath, ms.ToArray());
+                    }
+                }
+                "@
+                [VtProbe]::Run($OutPath)
+                """, Encoding.UTF8);
+
+            var session = new Session
             {
-                Executable = @"%SystemRoot%\System32\cmd.exe",
-                Arguments = ["/c", "echo %AGY_CLI_OSC7501%:%PI_PROGRAM_STATUS%:%QODER_PROGRAM_STATUS%"],
-            },
-        };
+                Kind = SessionKind.Local,
+                Name = "openconsole-osc7501-roundtrip",
+                ShellIntegration = ShellIntegrationMode.Disabled,
+                Local = new LocalTarget
+                {
+                    Executable = @"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    Arguments = ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, resultPath],
+                },
+            };
 
-        using var local = new LocalTerminalSession();
-        var output = new StringBuilder();
-        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        local.OutputReceived += data => { lock (output) output.Append(Encoding.UTF8.GetString(data)); };
-        local.Exited += code => exited.TrySetResult(code);
+            using var local = new LocalTerminalSession();
+            var output = new StringBuilder();
+            var answeredStartupDa1 = 0;
+            var answeredProbe = 0;
+            var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        local.Start(session, 80, 24);
-        Assert.Equal(0, await exited.Task.WaitAsync(TimeSpan.FromSeconds(30)));
-        var expected = string.Join(':',
-            Environment.GetEnvironmentVariable("AGY_CLI_OSC7501") ?? "on",
-            Environment.GetEnvironmentVariable("PI_PROGRAM_STATUS") ?? "1",
-            Environment.GetEnvironmentVariable("QODER_PROGRAM_STATUS") ?? "1");
-        lock (output)
-            Assert.Contains(expected, output.ToString());
+            local.OutputReceived += data =>
+            {
+                string snapshot;
+                lock (output)
+                {
+                    output.Append(Encoding.UTF8.GetString(data));
+                    snapshot = output.ToString();
+                }
+
+                // Answer OpenConsole.exe's startup DA1 (\e[c) the same way libghostty-vt does.
+                var preChild = snapshot.Split("PROBE_READY", 2)[0];
+                if (preChild.Contains("\x1b[c", StringComparison.Ordinal) &&
+                    Interlocked.Exchange(ref answeredStartupDa1, 1) == 0)
+                {
+                    local.Write(Encoding.UTF8.GetBytes("\x1b[?62;22c"));
+                }
+
+                if (snapshot.Contains("PROBE_SENT", StringComparison.Ordinal) &&
+                    Interlocked.Exchange(ref answeredProbe, 1) == 0)
+                {
+                    local.Write(Encoding.UTF8.GetBytes(expectedReply + "<DONE>"));
+                }
+            };
+            local.Exited += code => exited.TrySetResult(code);
+
+            local.Start(session, 80, 24);
+            Assert.True(local.UsingSideloadedConPty);
+
+            Assert.Equal(0, await exited.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+
+            string capturedOutbound;
+            lock (output)
+                capturedOutbound = output.ToString();
+            var childOutbound = capturedOutbound.Split("PROBE_READY", 2)[1];
+            Assert.Contains("\x1b]7501;?\x1b\\", childOutbound, StringComparison.Ordinal);
+            Assert.Contains("\x1b[c", childOutbound, StringComparison.Ordinal);
+
+            Assert.True(File.Exists(resultPath), "Probe child did not write its received stdin.");
+            var received = Encoding.UTF8.GetString(File.ReadAllBytes(resultPath));
+            Assert.Contains(expectedReply, received, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { File.Delete(resultPath); } catch { }
+            try { File.Delete(scriptPath); } catch { }
+        }
     }
 }

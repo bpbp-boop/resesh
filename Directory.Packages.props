@@ -26,6 +26,7 @@
     <!-- Core transports & storage -->
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
     <PackageVersion Include="System.IO.Ports" Version="10.0.12" />
 
     <!-- Analyzers -->

@@ -12,8 +12,21 @@
     <PackageReference Include="CsCheck" />
     <PackageReference Include="FxSsh" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" GeneratePathProperty="true" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <!-- Core.Tests builds AnyCPU without a RID, so the package's platform-gated build targets
+       skip OpenConsole.exe and conpty.dll loads from runtimes/win-<arch>/native/. Place
+       OpenConsole.exe right beside conpty.dll so LocalTerminalSession tests exercise it. -->
+  <ItemGroup Condition="'$(PkgMicrosoft_Windows_Console_ConPTY)' != ''">
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe"
+          Link="runtimes\win-x64\native\OpenConsole.exe"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe"
+          Link="runtimes\win-arm64\native\OpenConsole.exe"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
