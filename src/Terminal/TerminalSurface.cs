@@ -63,8 +63,6 @@ public abstract partial class TerminalSurface : Grid, IDisposable
     /// <summary>A finished command while history capture is on. Never raised by playback.</summary>
     public abstract event Action<TerminalCommandRecord>? CommandRecorded;
 
-    public abstract bool SupportsRewindCapture { get; }
-
     public abstract int Columns { get; protected set; }
     public abstract int Rows { get; protected set; }
 
@@ -243,11 +241,7 @@ public static class TerminalSurfaceFactory
 {
     /// <summary>Live tabs, rewind and recording playback all draw in-process with
     /// libghostty-vt (<see cref="Native.NativeTerminalSurface"/>).</summary>
-    public static TerminalSurface CreateLive() => Create();
-
-    public static TerminalSurface CreatePlayback() => Create();
-
-    private static TerminalSurface Create() =>
+    public static TerminalSurface Create() =>
         Native.NativeTerminalSurface.UnavailableReason is { } reason
             ? throw new InvalidOperationException(
                 $"The terminal libraries could not be loaded ({reason}). Reinstall Resesh, or for a development "

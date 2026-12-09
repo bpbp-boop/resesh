@@ -40,7 +40,7 @@ public sealed class IdentityStore
 
     public IReadOnlyList<Identity> Identities
     {
-        get { lock (_gate) return _identities.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList(); }
+        get { lock (_gate) return _identities.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).Select(Clone).ToList(); }
     }
 
     public void Load()
@@ -64,8 +64,10 @@ public sealed class IdentityStore
 
     public Identity? Find(Guid id)
     {
-        lock (_gate) return _identities.FirstOrDefault(i => i.Id == id);
+        lock (_gate) return _identities.FirstOrDefault(i => i.Id == id) is { } found ? Clone(found) : null;
     }
+
+    private static Identity Clone(Identity identity) => identity with { };
 
     /// <summary>Adds an identity, making its name unique. Returns the stored record.</summary>
     public Identity Add(Identity identity)
@@ -81,7 +83,7 @@ public sealed class IdentityStore
             Save(candidate);
         }
         Changed?.Invoke();
-        return stored;
+        return Clone(stored);
     }
 
     public Identity Update(Identity identity)
@@ -96,7 +98,7 @@ public sealed class IdentityStore
             Save(candidate);
         }
         Changed?.Invoke();
-        return stored;
+        return Clone(stored);
     }
 
     /// <summary>Removes the identity. The caller deletes its secret and detaches its users.</summary>

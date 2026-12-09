@@ -213,6 +213,21 @@ public sealed class SshKeyStoreTests : IDisposable
         Assert.Equal(firstSuccessfulSave, File.ReadAllText(path + ".bak"));
     }
 
+    [Fact]
+    public void ReturnedKeys_AreClonedSoCallerMutationsDoNotCorruptStore()
+    {
+        var path = Path.Combine(_dir.FullName, "clone-keys.json");
+        var store = new SshKeyStore(path);
+        store.Load();
+        var registered = store.RegisterExternal(Path.Combine(_dir.FullName, "id_ed25519"), "Prod Key", allowMissing: true);
+
+        registered.Name = "Tampered";
+        var fromList = Assert.Single(store.Keys);
+        Assert.Equal("Prod Key", fromList.Name);
+        fromList.Name = "TamperedAgain";
+        Assert.Equal("Prod Key", store.Find(registered.Id)!.Name);
+    }
+
     [Theory]
     [InlineData("{\"keys\":[null]}")]
     [InlineData("{\"keys\":[{\"id\":\"6f1c1c1e-6d47-4b8e-9a53-7d41f1f3a002\",\"name\":null,\"path\":\"C:\\\\k\"}]}")]

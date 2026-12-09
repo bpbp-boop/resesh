@@ -49,6 +49,7 @@ typedef struct {
   uint32_t marker;       // marker at the cursor line, owned by the receiver (0 if none)
   uint32_t command_len;  // bytes of command text that follow this struct
 } RvtSemanticEvent;
+_Static_assert(sizeof(RvtSemanticEvent) == 32, "RvtSemanticEvent layout must match C#");
 
 #define RVT_INITIAL_MARKERS 4096u
 #define RVT_MAX_MARKERS (1u << 20)
@@ -85,6 +86,7 @@ typedef struct {
   uint8_t glen;     // grapheme codepoint count
   uint32_t ul;      // underline color 0x00RRGGBB, or RVT_UL_DEFAULT
 } RvtCell;
+_Static_assert(sizeof(RvtCell) == 20, "RvtCell layout must match TerminalCell");
 
 typedef struct {
   uint32_t default_fg;
@@ -104,6 +106,7 @@ typedef struct {
   uint8_t render_held;    // mid-frame: keep polling until release or the 1s timeout; rows, if any, are the last completed frame
   uint8_t mouse_shape;    // GhosttyMouseShape the program requested through OSC 22
 } RvtFrameInfo;
+_Static_assert(sizeof(RvtFrameInfo) == 56, "RvtFrameInfo layout must match GhosttyFrameInfo");
 
 typedef struct {
   GhosttyTerminal term;
@@ -541,6 +544,7 @@ enum { RVT_COMPRESS_DONE = 0, RVT_COMPRESS_PENDING = 1, RVT_COMPRESS_WAIT = 2 };
 // the last call, so try again after the idle delay; PENDING: call again soon; DONE: stop
 // until the next RVT_EVENT_COMPRESS.
 RVT_API int rvt_compress(RvtTerm* t) {
+  if (!t) return RVT_COMPRESS_DONE;
   if (!TryAcquireSRWLockExclusive(&t->lock)) return RVT_COMPRESS_WAIT;
   int status = RVT_COMPRESS_WAIT;
   uint64_t activity = 0;
@@ -565,6 +569,7 @@ RVT_API int rvt_compress(RvtTerm* t) {
 // Bytes of physical memory both screens' pages hold (compressed pages count their
 // compressed size).
 RVT_API uint64_t rvt_resident_bytes(RvtTerm* t) {
+  if (!t) return 0;
   GhosttyTerminalMemoryUsage usage = GHOSTTY_INIT_SIZED(GhosttyTerminalMemoryUsage);
   lock(t);
   GhosttyResult r = ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &usage);
@@ -639,8 +644,9 @@ static void snapshot_frame(RvtTerm* t) {
 }
 
 RVT_API void rvt_write(RvtTerm* t, const uint8_t* data, size_t len) {
+  if (!t || !data || len == 0) return;
   size_t offset = 0;
-  do {
+  while (offset < len) {
     size_t n = len - offset < RVT_WRITE_SLICE ? len - offset : RVT_WRITE_SLICE;
     const bool snapshots = __atomic_load_n(&t->wants_snapshot, __ATOMIC_RELAXED);
     if (snapshots) n = cut_after_esu(t, data + offset, n);
@@ -652,19 +658,24 @@ RVT_API void rvt_write(RvtTerm* t, const uint8_t* data, size_t len) {
     unlock(t);
     offset += n;
     if (offset < len) let_waiter_in(t);
-  } while (offset < len);
+  }
 }
 
 RVT_API void rvt_resize(RvtTerm* t, uint16_t cols, uint16_t rows, uint32_t cell_w, uint32_t cell_h) {
+  if (!t || cols == 0 || rows == 0) return;
   lock(t);
   t->cell_w = cell_w; t->cell_h = cell_h;
-  t->screen_w = cols * cell_w; t->screen_h = rows * cell_h;
+  uint64_t sw = (uint64_t)cols * cell_w;
+  uint64_t sh = (uint64_t)rows * cell_h;
+  t->screen_w = sw > UINT32_MAX ? UINT32_MAX : (uint32_t)sw;
+  t->screen_h = sh > UINT32_MAX ? UINT32_MAX : (uint32_t)sh;
   ghostty_terminal_resize(t->term, cols, rows, cell_w, cell_h);
   t->snap_ready = false; // sized for the old grid
   unlock(t);
 }
 
 RVT_API void rvt_set_scrollback(RvtTerm* t, size_t lines) {
+  if (!t) return;
   lock(t);
   ghostty_terminal_set(t->term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines);
   unlock(t);
@@ -672,6 +683,7 @@ RVT_API void rvt_set_scrollback(RvtTerm* t, size_t lines) {
 
 // palette16: the theme's 16 ANSI colors; the 6x6x6 cube and gray ramp stay xterm-standard.
 RVT_API void rvt_set_colors(RvtTerm* t, uint32_t fg, uint32_t bg, uint32_t cursor, const uint32_t* palette16) {
+  if (!t || !palette16) return;
   GhosttyColorRgb palette[256];
   ghostty_color_palette_default(palette);
   for (int i = 0; i < 16; i++) palette[i] = unpack(palette16[i]);
@@ -931,6 +943,7 @@ static int read_frame(RvtTerm* t, RvtCell* out, uint16_t cols, uint16_t rows, ui
 
 RVT_API int rvt_read_frame(RvtTerm* t, RvtCell* out, uint16_t cols, uint16_t rows, uint8_t* dirty_rows,
                            int force_all, RvtFrameInfo* info) {
+  if (!t || !out || !dirty_rows || !info) return 0;
   AcquireSRWLockExclusive(&t->rs_lock);
   int count = read_frame(t, out, cols, rows, dirty_rows, force_all, info);
   ReleaseSRWLockExclusive(&t->rs_lock);
@@ -963,6 +976,7 @@ RVT_API int rvt_frame_graphemes(RvtTerm* t, uint16_t x, uint16_t y, uint32_t* ou
 // OSC 8 hyperlink URI of one viewport cell. Returns its length in bytes: 0 when the cell has
 // no hyperlink, -1 when the URI does not fit.
 RVT_API int rvt_cell_hyperlink(RvtTerm* t, uint16_t x, uint16_t y, uint8_t* out, int cap) {
+  if (!t || !out || cap <= 0) return 0;
   GhosttyGridRef ref = {0};
   GhosttyPoint pt = { .tag = GHOSTTY_POINT_TAG_VIEWPORT, .value = { .coordinate = { .x = x, .y = y } } };
   int n = 0;
@@ -979,6 +993,7 @@ RVT_API int rvt_cell_hyperlink(RvtTerm* t, uint16_t x, uint16_t y, uint8_t* out,
 // ---- viewport -----------------------------------------------------------------------------
 
 RVT_API void rvt_scroll(RvtTerm* t, int mode, intptr_t value) {
+  if (!t) return;
   GhosttyTerminalScrollViewport s;
   memset(&s, 0, sizeof s);
   switch (mode) {
@@ -993,6 +1008,7 @@ RVT_API void rvt_scroll(RvtTerm* t, int mode, intptr_t value) {
 }
 
 RVT_API void rvt_reset(RvtTerm* t) {
+  if (!t) return;
   lock(t);
   ghostty_terminal_reset(t->term);
   unlock(t);
@@ -1049,6 +1065,7 @@ static GhosttyKey key_from_vk(int vk) {
 // Returns bytes written to out (0 when the key produces nothing), or -1 for an unmapped key.
 RVT_API int rvt_encode_key(RvtTerm* t, int vk, int mods, int action, const char* utf8, size_t utf8_len,
                            uint32_t unshifted, uint8_t* out, size_t cap) {
+  if (!t || !out || cap == 0) return 0;
   GhosttyKey key = key_from_vk(vk);
   if (key == GHOSTTY_KEY_UNIDENTIFIED) return -1;
   size_t written = 0;
@@ -1067,6 +1084,7 @@ RVT_API int rvt_encode_key(RvtTerm* t, int vk, int mods, int action, const char*
 
 // Kitty keyboard flags the running program enabled (0 = legacy encoding).
 RVT_API int rvt_kitty_flags(RvtTerm* t) {
+  if (!t) return 0;
   uint8_t flags = 0;
   lock(t);
   ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
@@ -1076,6 +1094,7 @@ RVT_API int rvt_kitty_flags(RvtTerm* t) {
 
 // Focus in/out report (CSI I / CSI O) when the program enabled mode 1004; 0 otherwise.
 RVT_API int rvt_focus(RvtTerm* t, int focused, uint8_t* out, size_t cap) {
+  if (!t || !out || cap == 0) return 0;
   GhosttyTerminalModeConfig mode = { GHOSTTY_MODE_FOCUS_EVENT, false };
   size_t written = 0;
   lock(t);
@@ -1089,6 +1108,7 @@ RVT_API int rvt_focus(RvtTerm* t, int focused, uint8_t* out, size_t cap) {
 // ---- mouse --------------------------------------------------------------------------------
 
 RVT_API int rvt_mouse_tracking(RvtTerm* t) {
+  if (!t) return 0;
   bool tracking = false;
   lock(t);
   ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &tracking);
@@ -1099,6 +1119,7 @@ RVT_API int rvt_mouse_tracking(RvtTerm* t) {
 // 1 when the program turned on bracketed paste (mode 2004): a pasted line break is then
 // text for the program, not an Enter.
 RVT_API int rvt_bracketed_paste(RvtTerm* t) {
+  if (!t) return 0;
   GhosttyTerminalModeConfig query = { GHOSTTY_MODE_BRACKETED_PASTE, false };
   lock(t);
   GhosttyResult r = ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODE, &query);
@@ -1110,6 +1131,7 @@ RVT_API int rvt_bracketed_paste(RvtTerm* t) {
 // x/y are surface pixels. Returns bytes for the program (0 when it does not track this event).
 RVT_API int rvt_encode_mouse(RvtTerm* t, int action, int button, int mods, float x, float y,
                              int any_button_pressed, uint8_t* out, size_t cap) {
+  if (!t || !out || cap == 0) return 0;
   size_t written = 0;
   lock(t);
   ghostty_mouse_encoder_set_from_terminal(t->mouse, t->term);
@@ -1134,6 +1156,7 @@ RVT_API int rvt_encode_mouse(RvtTerm* t, int action, int button, int mods, float
 
 // Selects from (x0, y0) to (x1, y1) inclusive, in viewport cells. Returns 0 on success.
 RVT_API int rvt_select(RvtTerm* t, uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+  if (!t) return -1;
   GhosttyGridRef a = {0}, b = {0};
   GhosttyPoint pa = { .tag = GHOSTTY_POINT_TAG_VIEWPORT, .value = { .coordinate = { .x = x0, .y = y0 } } };
   GhosttyPoint pb = { .tag = GHOSTTY_POINT_TAG_VIEWPORT, .value = { .coordinate = { .x = x1, .y = y1 } } };
@@ -1153,6 +1176,7 @@ RVT_API int rvt_select(RvtTerm* t, uint16_t x0, uint16_t y0, uint16_t x1, uint16
 
 // Selects everything selectable (scrollback included). Returns 0 on success.
 RVT_API int rvt_select_all(RvtTerm* t) {
+  if (!t) return -1;
   int rc = -1;
   lock(t);
   GhosttySelection sel = {0};
@@ -1163,6 +1187,7 @@ RVT_API int rvt_select_all(RvtTerm* t) {
 }
 
 RVT_API void rvt_select_clear(RvtTerm* t) {
+  if (!t) return;
   lock(t);
   ghostty_terminal_set(t->term, GHOSTTY_TERMINAL_OPT_SELECTION, NULL);
   unlock(t);
@@ -1190,6 +1215,8 @@ static uint8_t* format_alloc_locked(RvtTerm* t, GhosttyFormatterFormat emit, boo
 
 // Plain text of the current selection; free with rvt_free_buffer. Returns NULL when empty.
 RVT_API uint8_t* rvt_selection_text(RvtTerm* t, size_t* out_len) {
+  if (out_len) *out_len = 0;
+  if (!t || !out_len) return NULL;
   uint8_t* buf = NULL;
   *out_len = 0;
   lock(t);
@@ -1205,9 +1232,11 @@ RVT_API void rvt_free_buffer(uint8_t* buf, size_t len) {
 }
 
 // The whole active screen (history included) as VT text: styles, wraps, cursor, modes and
-// scrolling region, ready to replay into a fresh terminal of the same size. This is the
-// rewind keyframe format the WebView player already understands. Free with rvt_free_buffer.
+// scrolling region, ready to replay into a fresh terminal of the same size (rewind keyframes).
+// Free with rvt_free_buffer.
 RVT_API uint8_t* rvt_format_vt(RvtTerm* t, size_t* out_len) {
+  if (out_len) *out_len = 0;
+  if (!t || !out_len) return NULL;
   const GhosttyFormatterExtras extras =
       GHOSTTY_FORMATTER_EXTRA_MODES | GHOSTTY_FORMATTER_EXTRA_SCROLLING_REGION | GHOSTTY_FORMATTER_EXTRA_TABSTOPS |
       GHOSTTY_FORMATTER_EXTRA_CURSOR | GHOSTTY_FORMATTER_EXTRA_STYLE | GHOSTTY_FORMATTER_EXTRA_HYPERLINK |
@@ -1223,6 +1252,7 @@ RVT_API uint8_t* rvt_format_vt(RvtTerm* t, size_t* out_len) {
 // Sets (or with len 0 clears) the find needle. Matching is libghostty-vt's: byte-exact
 // except ASCII letters, which compare case-insensitively.
 RVT_API int rvt_search_set(RvtTerm* t, const uint8_t* needle, size_t len) {
+  if (!t) return -1;
   int rc = 0;
   lock(t);
   if (!t->search && len > 0 && ghostty_search_new(NULL, &t->search, t->term) != GHOSTTY_SUCCESS) rc = -1;
@@ -1238,6 +1268,7 @@ RVT_API int rvt_search_set(RvtTerm* t, const uint8_t* needle, size_t len) {
 
 // direction: 1 toward older output (up), -1 toward newer. Scrolls the match into view.
 RVT_API void rvt_search_step(RvtTerm* t, int direction) {
+  if (!t) return;
   lock(t);
   if (t->searching) {
     if (direction > 0) ghostty_search_select_next(t->search);
@@ -1248,7 +1279,9 @@ RVT_API void rvt_search_step(RvtTerm* t, int direction) {
 
 // Match count and 1-based position of the selected match (0 when none is selected).
 RVT_API void rvt_search_status(RvtTerm* t, size_t* total, size_t* current) {
-  *total = 0; *current = 0;
+  if (total) *total = 0;
+  if (current) *current = 0;
+  if (!t || !total || !current) return;
   lock(t);
   if (t->searching) {
     ghostty_search_get(t->search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, total);
@@ -1363,9 +1396,12 @@ typedef struct {
   int32_t cols;
   int32_t alternate;
 } RvtBufferInfo;
+_Static_assert(sizeof(RvtBufferInfo) == 28, "RvtBufferInfo layout must match GhosttyBufferInfo");
 
 RVT_API void rvt_buffer_info(RvtTerm* t, RvtBufferInfo* out) {
+  if (!out) return;
   memset(out, 0, sizeof *out);
+  if (!t) return;
   GhosttyTerminalScrollbar bar = { 0 };
   uint16_t cols = 0, rows = 0, x = 0;
   size_t total = 0;
@@ -1419,6 +1455,8 @@ static int line_text_locked(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, 
 }
 
 RVT_API int rvt_line_text(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, int* wrapped) {
+  if (wrapped) *wrapped = 0;
+  if (!t || !out || !wrapped) return -1;
   lock(t);
   int rc = line_text_locked(t, line, out, cap, wrapped);
   unlock(t);
@@ -1431,7 +1469,7 @@ RVT_API int rvt_line_text(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, in
 // or did not fit. Stops when out has no room for another line; returns the lines attempted.
 RVT_API int rvt_lines_text(RvtTerm* t, int32_t first, int32_t count, uint8_t* out, size_t cap,
                            int32_t* lengths, uint8_t* wrapped) {
-  if (first < 0 || count <= 0) return 0;
+  if (!t || !out || !lengths || !wrapped || first < 0 || count <= 0) return 0;
   int done = 0;
   size_t used = 0;
   lock(t);
@@ -1447,6 +1485,7 @@ RVT_API int rvt_lines_text(RvtTerm* t, int32_t first, int32_t count, uint8_t* ou
 }
 
 RVT_API uint32_t rvt_marker_new(RvtTerm* t, int32_t line) {
+  if (!t) return 0;
   lock(t);
   uint32_t id = alternate_active(t) ? 0 : marker_new_locked(t, line);
   unlock(t);
@@ -1455,6 +1494,7 @@ RVT_API uint32_t rvt_marker_new(RvtTerm* t, int32_t line) {
 
 // Current absolute line of a marker, or -1 once its line has left the scrollback.
 RVT_API int32_t rvt_marker_line(RvtTerm* t, uint32_t id) {
+  if (!t) return -1;
   int32_t line = -1;
   lock(t);
   GhosttyTrackedGridRef ref = id > 0 && id <= t->marker_capacity ? t->markers[id - 1] : NULL;
@@ -1467,6 +1507,7 @@ RVT_API int32_t rvt_marker_line(RvtTerm* t, uint32_t id) {
 }
 
 RVT_API void rvt_marker_free(RvtTerm* t, uint32_t id) {
+  if (!t) return;
   lock(t);
   if (id > 0 && id <= t->marker_capacity) {
     if (t->markers[id - 1]) ghostty_tracked_grid_ref_free(t->markers[id - 1]);
@@ -1479,8 +1520,8 @@ RVT_API void rvt_marker_free(RvtTerm* t, uint32_t id) {
 // Absolute lines of every find match (newest first, up to cap) for the ruler, and the
 // selected match's line in *current (-1 when none). Returns the number written.
 RVT_API int rvt_search_lines(RvtTerm* t, int32_t* out, int cap, int32_t* current) {
-  *current = -1;
-  if (!t || cap <= 0) return 0;
+  if (current) *current = -1;
+  if (!t || !out || !current || cap <= 0) return 0;
   int n = 0;
   lock(t);
   if (t->searching && t->search) {
@@ -1524,6 +1565,7 @@ static bool paste_reader(void* user, GhosttyString mime, GhosttyWriter writer) {
 // Pastes UTF-8 text as user input: bracketed when the program enabled mode 2004, unsafe
 // control bytes stripped. The encoded bytes arrive through RVT_EVENT_PTY.
 RVT_API int rvt_paste(RvtTerm* t, const uint8_t* text, size_t len) {
+  if (!t || (!text && len > 0)) return 0;
   RvtPasteSource src = { text, len };
   GhosttyString mime = { (const uint8_t*)"text/plain;charset=utf-8", 24 };
   GhosttyPaste paste = GHOSTTY_INIT_SIZED(GhosttyPaste);

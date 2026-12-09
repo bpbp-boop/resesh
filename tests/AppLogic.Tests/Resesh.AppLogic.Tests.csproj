@@ -15,6 +15,7 @@
     <ProjectReference Include="../../src/Core/Resesh.Core.csproj" />
     <!-- Execute the production view models without loading a WinUI application. -->
     <Compile Include="../../src/App/AgentPulseClock.cs" Link="AgentPulseClock.cs" />
+    <Compile Include="../../src/App/AppTrace.cs" Link="AppTrace.cs" />
     <Compile Include="../../src/App/CrashLog.cs" Link="CrashLog.cs" />
     <Compile Include="../../src/App/Controls/TransferProgressBuffer.cs" Link="Controls/TransferProgressBuffer.cs" />
     <Compile Include="../../src/App/Controls/FilePaneActivity.cs" Link="Controls/FilePaneActivity.cs" />

@@ -334,4 +334,46 @@ public sealed class NativeShimTests
             GhosttyNative.rvt_free(term);
         }
     }
+
+    [WindowsNativeFact]
+    public unsafe void AbiStructSizesAndNullGuards_AreSafe()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+
+        // Must match _Static_asserts in src/Terminal/Native/Shim/reseshvt.c.
+        Assert.Equal(20, sizeof(TerminalCell));
+        Assert.Equal(56, sizeof(GhosttyFrameInfo));
+        Assert.Equal(28, sizeof(GhosttyBufferInfo));
+
+        // Null handle and zero-length/zero-dimension guards must never crash.
+        GhosttyNative.rvt_write(IntPtr.Zero, null, 0);
+        GhosttyNative.rvt_resize(IntPtr.Zero, 0, 0, 8, 16);
+        GhosttyNative.rvt_set_scrollback(IntPtr.Zero, 100);
+        GhosttyNative.rvt_set_colors(IntPtr.Zero, 0, 0, 0, null);
+        GhosttyNative.rvt_scroll(IntPtr.Zero, GhosttyNative.ScrollBottom, 0);
+        GhosttyNative.rvt_reset(IntPtr.Zero);
+        Assert.Equal(GhosttyNative.CompressDone, GhosttyNative.rvt_compress(IntPtr.Zero));
+        Assert.Equal(0ul, GhosttyNative.rvt_resident_bytes(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_kitty_flags(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_mouse_tracking(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_bracketed_paste(IntPtr.Zero));
+        Assert.Equal(-1, GhosttyNative.rvt_select(IntPtr.Zero, 0, 0, 0, 0));
+        Assert.Equal(-1, GhosttyNative.rvt_select_all(IntPtr.Zero));
+        Assert.Equal(-1, GhosttyNative.rvt_search_set(IntPtr.Zero, null, 0));
+        Assert.Equal(0u, GhosttyNative.rvt_marker_new(IntPtr.Zero, 0));
+        Assert.Equal(-1, GhosttyNative.rvt_marker_line(IntPtr.Zero, 1));
+        GhosttyNative.rvt_marker_free(IntPtr.Zero, 1);
+
+        var term = GhosttyNative.rvt_new(16, 4, 50, null, IntPtr.Zero);
+        try
+        {
+            GhosttyNative.rvt_write(term, null, 0);
+            GhosttyNative.rvt_resize(term, 0, 4, 8, 16);
+            GhosttyNative.rvt_resize(term, 16, 0, 8, 16);
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(term);
+        }
+    }
 }

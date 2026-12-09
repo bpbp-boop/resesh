@@ -3,9 +3,8 @@ using System.Text.Json.Serialization;
 namespace Resesh.Core.Models;
 
 /// <summary>
-/// One keyword-highlight rule: a regex applied per terminal row, painting its matches.
-/// Patterns must stay in the syntax subset valid in both .NET and JavaScript regexes —
-/// they are validated host-side and run by the terminal's highlighter.
+/// One keyword-highlight rule: a .NET regex applied per terminal row, painting its matches
+/// in the native terminal highlighter.
 /// </summary>
 public sealed record HighlightRule
 {
@@ -21,8 +20,7 @@ public sealed record HighlightRule
     /// <summary>Foreground color for matches, #RRGGBB.</summary>
     public string Color { get; set; } = "#ffffff";
 
-    /// <summary>Extra emphasis. The decorations API cannot re-weight glyphs, so the page
-    /// renders bold as a translucent background tint of the rule color.</summary>
+    /// <summary>Extra emphasis rendered as a translucent background tint of the rule color.</summary>
     public bool Bold { get; init; }
 
     public bool Underline { get; init; }

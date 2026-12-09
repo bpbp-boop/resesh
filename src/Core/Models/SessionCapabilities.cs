@@ -34,6 +34,9 @@ public sealed record SessionCapabilities
     /// <summary>Verb for starting it again: "Reconnect" or "Restart".</summary>
     public string StartAgainVerb { get; init; } = "Reconnect";
 
+    /// <summary>Inert tabs (app pages, recordings) have no transport capabilities.</summary>
+    public static readonly SessionCapabilities None = new();
+
     private static readonly SessionCapabilities Ssh = new()
     {
         FilePane = true,

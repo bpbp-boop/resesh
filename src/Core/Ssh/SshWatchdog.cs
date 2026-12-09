@@ -7,25 +7,28 @@ namespace Resesh.Core.Ssh;
 /// </summary>
 internal static class SshWatchdog
 {
-    private const int IntervalMilliseconds = 5000;
+    private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(5000);
 
     private static readonly Lock Gate = new();
     private static readonly List<Action> Checks = [];
-    private static Timer? s_timer;
+    private static ITimer? s_timer;
+
+    /// <summary>Clock/timer source; injectable for deterministic tests.</summary>
+    internal static TimeProvider Time { get; set; } = TimeProvider.System;
 
     public static IDisposable Register(Action check)
     {
         lock (Gate)
         {
             Checks.Add(check);
-            s_timer ??= new Timer(Tick, null, IntervalMilliseconds, IntervalMilliseconds);
+            s_timer ??= Time.CreateTimer(Tick, null, Interval, Interval);
         }
         return new Registration(check);
     }
 
     private static void Unregister(Action check)
     {
-        Timer? toDispose = null;
+        ITimer? toDispose = null;
         lock (Gate)
         {
             Checks.Remove(check);

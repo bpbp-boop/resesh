@@ -140,6 +140,22 @@ public sealed class IdentityStoreTests : IDisposable
         Assert.Equal(firstSuccessfulSave, File.ReadAllText(StorePath + ".bak"));
     }
 
+    [Fact]
+    public void ReturnedIdentities_AreClonedSoCallerMutationsDoNotCorruptStore()
+    {
+        var store = new IdentityStore(StorePath);
+        store.Load();
+        var added = store.Add(new Identity { Name = "Ops", Username = "ops" });
+
+        added.Name = "Tampered";
+        var fromList = Assert.Single(store.Identities);
+        Assert.Equal("Ops", fromList.Name);
+        fromList.Username = "root";
+        var found = store.Find(added.Id)!;
+        Assert.Equal("Ops", found.Name);
+        Assert.Equal("ops", found.Username);
+    }
+
     [Theory]
     [InlineData("{\"identities\":[null]}")]
     [InlineData("{\"identities\":[{\"id\":\"6f1c1c1e-6d47-4b8e-9a53-7d41f1f3a001\",\"name\":null,\"username\":\"u\"}]}")]

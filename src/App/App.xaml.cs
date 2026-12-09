@@ -255,14 +255,22 @@ public partial class App : Application
                 LogCrash(ex); // discovery must never block launch; local profiles just stay hidden
             }
         }
+        var traceToFile = Program.Profile.IsTraceEnabled
+            || string.Equals(Environment.GetEnvironmentVariable("RESESH_TRACE"), "1", StringComparison.Ordinal);
 #if DEBUG
-        Resesh.Core.Ssh.SshTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Core.Local.LocalTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Core.Telnet.TelnetTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Core.Serial.SerialTerminalSession.TraceHook = message => MainWindow.Trace(message);
-        Resesh.Terminal.TerminalSurface.TraceHook = message => MainWindow.Trace(message);
-        TaskbarIntegration.TraceHook = message => MainWindow.Trace(message);
+        traceToFile = true;
 #endif
+        AppTrace.Configure(Program.LogDirectory, traceToFile);
+        if (AppTrace.FileLoggingEnabled)
+        {
+            Resesh.Core.Ssh.SshTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Core.Local.LocalTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Core.Telnet.TelnetTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Core.Serial.SerialTerminalSession.TraceHook = AppTrace.Write;
+            Resesh.Terminal.TerminalSurface.TraceHook = AppTrace.Write;
+            TaskbarIntegration.TraceHook = AppTrace.Write;
+            CommandCompletionNotifications.TraceHook = AppTrace.Write;
+        }
         Resesh.Terminal.TerminalSurface.Shortcuts = AppShortcuts.ForTerminals();
         PruneCommandHistory();
         // Windows follow the stores themselves; views outside them, the jump list and history

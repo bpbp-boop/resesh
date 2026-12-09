@@ -76,7 +76,12 @@ public sealed partial class AboutView : UserControl
 
     private void CopyDetails_Click(object sender, RoutedEventArgs e)
     {
-        if (!Resesh.Terminal.TextClipboard.TryCopy(AppBuildInfo.DetailsText()))
+        var details = AppBuildInfo.DetailsText();
+        var workingSetMb = Environment.WorkingSet / (1024.0 * 1024.0);
+        details += $"{Environment.NewLine}Memory: {workingSetMb:0.0} MB";
+        if (AppTrace.FileLoggingEnabled)
+            details += $"{Environment.NewLine}Tracing: enabled ({AppTrace.RecentEntries().Count} recent events)";
+        if (!Resesh.Terminal.TextClipboard.TryCopy(details))
             return;
 
         // Brief confirmation in place, then back to the normal label.

@@ -278,8 +278,7 @@ public sealed class HighlightsStore
     }
 
     /// <summary>Adds or replaces (by id) a user-defined rule. The pattern must already be
-    /// validated by the caller; the page additionally guards against regexes that fail
-    /// to compile in JavaScript.</summary>
+    /// validated by the caller; invalid patterns are skipped by the native highlighter.</summary>
     public void SaveCustom(HighlightRule rule)
     {
         if (string.IsNullOrWhiteSpace(rule.Id))

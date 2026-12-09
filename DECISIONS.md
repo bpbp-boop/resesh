@@ -3168,3 +3168,26 @@ Live EventPipe stack sampling and isolated Release benchmarks identified five id
   runtime DLL needed on Windows MSVC) and runs in CI (`test` job) and via
   `eng/check.ps1 -SanitizeShim`. CI also cross-builds `resesh-agent-tests` and runs it on
   `ubuntu-latest` (`agent-tests` job) before `build`.
+
+## 2026-12-09 - Formal specs, native shim hardening, opt-in tracing, and store/model cleanup
+- **TLA+ specifications (`eng/specs/`):** Added focused TLA+ models and TLC configs for the
+  three highest-risk concurrency/durability protocols: `BackendLifecycleAndSlots.tla`,
+  `AtomicFileCrash.tla`, and `ReseshVtSyncOutput.tla`.
+- **Native shim hardening (`src/Terminal/Native/Shim/reseshvt.c`):** Added C11 `_Static_assert`
+  layout checks (`RvtSemanticEvent=32`, `RvtCell=20`, `RvtFrameInfo=56`, `RvtBufferInfo=28`)
+  paired with C# `sizeof` checks in `NativeShimTests`, uniform null-pointer guards on all
+  `RVT_API` exports, zero-length `rvt_write` and zero-dimension/overflow `rvt_resize` guards.
+- **Production-safe opt-in tracing and `TimeProvider` seams:** Added `AppTrace` (64-entry
+  in-memory ring buffer + rotating 2 MiB `trace.log` gated by `--trace` / `RESESH_TRACE=1` or
+  Debug), gated raw SSH output tracing to `#if DEBUG` so Release traces never write terminal
+  secrets, enriched `AboutView`'s "Copy details" with process memory and trace status, and wired
+  `TimeProvider` into `SshWatchdog` and `TerminalDiskRecorder`.
+- **Defensive store cloning and domain-model cleanup:** `SshKeyStore`, `IdentityStore`, and
+  `WorkspaceStore` now clone records/layouts on read so caller mutations cannot corrupt store
+  state outside locks. `TabViewModel` app pages now report `IsLocal == false` and
+  `Capabilities == SessionCapabilities.None` instead of masquerading as local shells.
+  `SshConnectionFactory`, `SshHop`, `SshTerminalSession`, and `SftpSession` now accept an
+  explicit `privateKeyPath` parameter so `TerminalTabView` no longer mutates legacy
+  `Session.PrivateKeyPath` as a runtime DTO. Removed vestigial `SupportsRewindCapture` and
+  duplicate `TerminalSurfaceFactory.CreateLive`/`CreatePlayback` methods and cleaned stale
+  WebView2/xterm/pre-rename comments.

@@ -41,7 +41,7 @@ public sealed class SshKeyStore
 
     public IReadOnlyList<SshKeyReference> Keys
     {
-        get { lock (_gate) return _keys.OrderBy(key => key.Name, StringComparer.OrdinalIgnoreCase).ToList(); }
+        get { lock (_gate) return _keys.OrderBy(key => key.Name, StringComparer.OrdinalIgnoreCase).Select(Clone).ToList(); }
     }
 
     public void Load()
@@ -65,8 +65,10 @@ public sealed class SshKeyStore
 
     public SshKeyReference? Find(Guid id)
     {
-        lock (_gate) return _keys.FirstOrDefault(key => key.Id == id);
+        lock (_gate) return _keys.FirstOrDefault(key => key.Id == id) is { } found ? Clone(found) : null;
     }
+
+    private static SshKeyReference Clone(SshKeyReference key) => key with { };
 
     public SshKeyReference RegisterExternal(string path, string? name = null, bool allowMissing = false)
     {
@@ -75,7 +77,7 @@ public sealed class SshKeyStore
         {
             var existing = _keys.FirstOrDefault(key => PathsEqual(key.Path, normalized));
             if (existing is not null)
-                return existing;
+                return Clone(existing);
         }
 
         SshKeyInspection? inspection = null;
@@ -100,7 +102,7 @@ public sealed class SshKeyStore
         {
             var existing = _keys.FirstOrDefault(existingKey => PathsEqual(existingKey.Path, normalized));
             if (existing is not null)
-                return existing;
+                return Clone(existing);
 
             var candidate = new List<SshKeyReference>(_keys);
             key = new SshKeyReference
@@ -119,7 +121,7 @@ public sealed class SshKeyStore
             Save(candidate);
         }
         Changed?.Invoke();
-        return key;
+        return Clone(key);
     }
 
     public void Rename(Guid id, string name)
@@ -152,7 +154,7 @@ public sealed class SshKeyStore
             Save(candidate);
         }
         Changed?.Invoke();
-        return updated;
+        return Clone(updated);
     }
 
     /// <summary>Checks that the file still contains the registered public key and refreshes metadata.</summary>
@@ -171,13 +173,13 @@ public sealed class SshKeyStore
                 EnsureFingerprintUnchanged(current, inspection);
             updated = ApplyInspection(current, inspection);
             if (updated == current)
-                return updated;
+                return Clone(updated);
             var candidate = new List<SshKeyReference>(_keys);
             candidate[IndexOf(id)] = updated;
             Save(candidate);
         }
         Changed?.Invoke();
-        return updated;
+        return Clone(updated);
     }
 
     public bool Remove(Guid id)
