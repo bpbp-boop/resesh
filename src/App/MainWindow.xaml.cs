@@ -90,6 +90,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         ViewModel = new MainViewModel(App.Store, App.Credentials, _viewModelEnvironment, this, App.Identities);
         _groupLayout = new SplitLayout<TabGroupViewModel>(ViewModel.Groups[0]);
         InitializeComponent();
+        InitializeTerminalFocus();
         // TreeViewItem consumes Enter before the TreeView's normal KeyDown event. Listen to
         // handled events so the app's Explorer-style multi-selection can open every session.
         SessionTree.AddHandler(
@@ -408,9 +409,14 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     private void RestoreOverlayFocus(OverlayFocusSession? session)
     {
         if (session is { OpenedFromTerminal: false, PreviousFocus: { } previous })
+        {
+            CancelTerminalFocus();
             _ = FocusManager.TryFocusAsync(previous, FocusState.Programmatic);
+        }
         else
+        {
             FocusActiveTerminal();
+        }
     }
 
     /// <summary>Opens a dialog from a command. WinUI shows one ContentDialog at a time, so the
@@ -444,13 +450,18 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     /// <summary>This window's display scale, or null until its content loads.</summary>
     internal double? RasterizationScale => Root.XamlRoot?.RasterizationScale;
 
-    /// <summary>True while the user is typing in the command palette or the session filter,
-    /// so tabs that finish opening in the background leave keyboard focus there.</summary>
+    /// <summary>True while keyboard focus sits in an overlay or search/quick-connect field,
+    /// so background events (a slow connection finishing, a background tab closing) leave
+    /// focus there.</summary>
     internal bool IsTypingInSearch =>
-        CommandPalette.IsOpen || FilterBox.FocusState != FocusState.Unfocused;
+        CommandPalette.IsOpen
+        || HistoryOverlay.IsOpen
+        || FilterBox.FocusState != FocusState.Unfocused
+        || QuickConnectHasFocus();
 
     private void FocusSessionFilter()
     {
+        CancelTerminalFocus();
         if (!SessionsPaneShown || _selectedRailTab != "sessions")
             SelectSessionsRailTab("sessions");
         FilterBox.Focus(FocusState.Programmatic);
@@ -463,8 +474,8 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
             return false;
         var tab = group.Tabs[index];
         group.SelectedTab = tab;
-        // Asked for by a key, so it focuses even from the palette or session search, where
-        // the selection change alone would leave focus.
+        // Asked for by a key, so it focuses even from session search or quick connect, where
+        // the selection change alone would leave focus. Modal overlays keep focus while open.
         FocusTabContent(tab, userInitiated: true);
         return true;
     }
@@ -542,22 +553,6 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         return origin is null ? null : GroupNavigation.FindNeighbor(groups, origin.Value, direction, preferTopmost);
     }
 
-    /// <summary>Gives the tab's terminal keyboard focus, once queued work settles, if its pane
-    /// is still the focused one then: keyboard focus follows the focused pane, so a request
-    /// overtaken by a later focus choice does nothing. Unless the user asked for this tab
-    /// (a key, a click), focus stays in the palette or session search while they type there,
-    /// as it does for a tab that finishes opening.</summary>
-    private void FocusTabContent(TabViewModel tab, bool userInitiated = false)
-    {
-        if (tab.View is TerminalTabView view)
-            DispatcherQueue.TryPost(() =>
-            {
-                if (ReferenceEquals(ViewModel.TryGroupOf(tab), ViewModel.FocusedGroup)
-                    && (userInitiated || !IsTypingInSearch))
-                    view.FocusTerminal();
-            });
-    }
-
     private OverlappedPresenter? _presenterBeforeFullScreen;
 
     private void ToggleFullScreen()
@@ -587,6 +582,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     {
         if (CommandPalette.IsOpen)
             return;
+        CancelTerminalFocus();
         // The palette takes the history overlay's place, so it returns focus where the
         // overlay would have, not to the overlay it replaced.
         var focus = CloseHistory(restoreFocus: false) ?? CaptureOverlayFocus();
@@ -908,6 +904,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     /// <summary>Focuses quick connect, expanding it first when the title bar shows only its button.</summary>
     private void FocusQuickConnectBox()
     {
+        CancelTerminalFocus();
         if (QuickConnectHost.Visibility == Visibility.Visible)
         {
             QuickConnectBox.Focus(FocusState.Programmatic);
@@ -1171,7 +1168,14 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         HistoryOverlay.OpenSession = entry =>
         {
             if (entry.SessionId is { } id && App.Store.Find(id) is { } session)
+            {
+                CloseHistory(restoreFocus: false);
                 ConnectSession(session);
+            }
+            else
+            {
+                CloseHistory(restoreFocus: true);
+            }
         };
         HistoryOverlay.TurnOnRequested = () =>
         {
@@ -1183,6 +1187,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
 
     private void ShowHistory(Guid? sessionId = null)
     {
+        CancelTerminalFocus();
         // Reopening keeps the overlay's focus session; replacing the palette takes the palette's.
         var focus = CloseHistory(restoreFocus: false)
             ?? CloseCommandPalette(restoreFocus: false)
@@ -1236,12 +1241,12 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
             presenter.Restore();
         var group = ViewModel.GroupOf(tab);
         group.SelectedTab = tab;
-        FocusGroup(group);
+        FocusGroup(group, userInitiated: true);
         Activate();
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Interop.WindowAlerts.BringToForeground(hwnd);
         view.ScrollToCommand(executionId);
-        view.FocusTerminal();
+        FocusTabContent(tab, userInitiated: true);
         Trace($"Command completion activation foreground={Interop.WindowAlerts.IsForeground(hwnd)}");
     }
 

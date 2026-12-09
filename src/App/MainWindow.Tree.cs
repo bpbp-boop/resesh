@@ -205,8 +205,12 @@ public sealed partial class MainWindow
         FilterBox.Focus(FocusState.Programmatic);
     }
 
-    private void FilterBox_GotFocus(object sender, RoutedEventArgs e) =>
+    private void FilterBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (FilterBox.FocusState is FocusState.Pointer or FocusState.Keyboard)
+            CancelTerminalFocus();
         FilterFieldBorder.BorderBrush = ThemeResources.Brush(FilterFieldBorder, "SessionSplitterHoverBrush");
+    }
 
     private void FilterBox_LostFocus(object sender, RoutedEventArgs e) =>
         FilterFieldBorder.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(_themePalette.Divider);
@@ -322,7 +326,7 @@ public sealed partial class MainWindow
     {
         if (NodeOf(sender)?.Session is { } session)
         {
-            ConnectSession(session);
+            ConnectSession(session, userInitiated: true, waitForPointerRelease: _treePointerDown);
             e.Handled = true;
         }
     }
@@ -430,15 +434,11 @@ public sealed partial class MainWindow
             // An empty pane is already a free split; fill it before making another.
             if (group.Tabs.Count > 0 && !(together && first is not null))
                 group = CreateWorkspaceGroupAfter(group);
-            ConnectSession(session, group);
+            ConnectSession(session, group, userInitiated: false);
             first ??= group;
         }
 
-        SyncGroupOrder();
-        ViewModel.OnGroupsChanged();
-        RebuildGroupLayout();
-        FocusGroup(first!);
-        ViewModel.SyncGroupFocus();
+        FinishLayoutChange(first!, first!.SelectedTab, userInitiated: true);
     }
 
     // ---- Tree expansion bookkeeping ----

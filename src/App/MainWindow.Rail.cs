@@ -47,6 +47,7 @@ public sealed partial class MainWindow
     private void ApplySessionsRailLayout()
     {
         var shown = SessionsPaneShown;
+        var collapsingFocusedPane = !shown && IsFocusInsideAny(SessionsPanes());
         var paneAction = shown ? "Hide sessions pane" : "Show sessions pane";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SessionsPaneToggleButton, paneAction);
         ToolTipService.SetToolTip(SessionsPaneToggleButton, paneAction);
@@ -84,6 +85,8 @@ public sealed partial class MainWindow
             _ => SessionsRailItem,
         };
         SessionsPaneMenuItem.IsChecked = shown;
+        if (collapsingFocusedPane && !CommandPalette.IsOpen && !HistoryOverlay.IsOpen)
+            FocusActiveTerminal();
     }
 
     private void SelectSessionsRailTab(string tab)

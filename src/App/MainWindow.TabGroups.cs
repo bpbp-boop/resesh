@@ -55,6 +55,8 @@ public sealed partial class MainWindow
     {
         var changed = IsWindowActive != active;
         IsWindowActive = active;
+        if (!active)
+            OnPointerReleasedForFocus();
         UpdateWindowHidden(forceSync: changed);
     }
 
@@ -166,16 +168,27 @@ public sealed partial class MainWindow
         TabGroupViewModel? group = null,
         bool trackRecent = true,
         int? resumeTmuxSlot = null,
-        TabViewModel? insertAfter = null)
+        TabViewModel? insertAfter = null,
+        bool userInitiated = true,
+        bool waitForPointerRelease = false)
     {
         session = App.Store.Find(session.Id) ?? session; // callers may hold an older copy
         var tab = ViewModel.Connect(session, group, insertAfter);
+        var targetGroup = ViewModel.GroupOf(tab);
         var view = new TerminalTabView(
             tab, App.Credentials, App.KnownHosts, App.SshKeys, resumeTmuxSlot);
         WireTerminalWindowEvents(tab, view);
         tab.View = view;
-        _groupViews[ViewModel.GroupOf(tab)].AddTerminal(view);
+        _groupViews[targetGroup].AddTerminal(view, focusIfSelected: false);
         view.SetRulerPresentation(ViewModel.IsSplit, tab.IsGroupFocused);
+        if (!ViewModel.IsBackgroundGroup(targetGroup))
+        {
+            if (userInitiated && !ReferenceEquals(ViewModel.FocusedGroup, targetGroup))
+                FocusGroup(targetGroup, userInitiated: true);
+            if (ReferenceEquals(targetGroup.SelectedTab, tab)
+                && (userInitiated || ReferenceEquals(ViewModel.FocusedGroup, targetGroup)))
+                FocusTabContent(tab, userInitiated, waitForPointerRelease);
+        }
         if (trackRecent && App.Store.Find(session.Id) is not null)
         {
             try { App.Settings.RecordRecentSession(session.Id); }
@@ -196,7 +209,9 @@ public sealed partial class MainWindow
                 owner.Root.ActualWidth < 1200 && owner._sessionsPaneOpen && !owner._paneOverlay)
                 owner.SetSessionsPaneOpen(false);
         };
-        view.IsFocusHeldElsewhere = () => App.WindowFor(tab)?.IsTypingInSearch == true;
+        view.FocusReady += () => App.WindowFor(tab)?.OnTerminalFocusReady(tab);
+        view.Connected += () => App.WindowFor(tab)?.OnTabConnected(tab);
+        view.InternalChromeFocused += () => App.WindowFor(tab)?.CancelTerminalFocus();
         view.UnlockRequested += () => { if (App.WindowFor(tab) is { } owner) _ = owner.HandleUnlockAsync(tab, view); };
         view.IconSuggested += key =>
         {
@@ -317,6 +332,7 @@ public sealed partial class MainWindow
             return;
         SetFocusedGroup(group);
         var intent = ++_focusIntent;
+        var cancelCount = _terminalFocus.CancellationCount;
         DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (intent != _focusIntent || !ViewModel.Groups.Contains(group))
@@ -328,7 +344,7 @@ public sealed partial class MainWindow
             }
             else if (!userInitiated)
                 return;
-            if (group.SelectedTab is { } selected)
+            if (group.SelectedTab is { } selected && _terminalFocus.CancellationCount == cancelCount)
                 FocusTabContent(selected, userInitiated);
         });
     }
@@ -571,6 +587,7 @@ public sealed partial class MainWindow
             return;
         }
         Trace($"RemoveTabCore: removing '{tab.Header}' dispose={dispose} selected={ReferenceEquals(group.SelectedTab, tab)}");
+        _terminalFocus.CancelFor(tab);
         if (dispose && tab.View is OnboardingView onboarding)
             onboarding.CancelPreview();
         groupView.CloseTerminal(
@@ -941,7 +958,7 @@ public sealed partial class MainWindow
     }
 
     public void CloneSession(TabViewModel tab) =>
-        ConnectSession(tab.Session, ViewModel.GroupOf(tab), insertAfter: tab);
+        ConnectSession(tab.Session, ViewModel.GroupOf(tab), insertAfter: tab, userInitiated: true);
 
     // ---- pinning (browser-style; pinned session ids persist and reopen on launch) ----
 
@@ -962,7 +979,7 @@ public sealed partial class MainWindow
         {
             if (App.Store.Find(id) is { } session)
             {
-                ConnectSession(session, trackRecent: false).IsPinned = true;
+                ConnectSession(session, trackRecent: false, userInitiated: false).IsPinned = true;
                 restored.Add(id);
             }
         }

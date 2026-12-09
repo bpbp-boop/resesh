@@ -149,10 +149,18 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// <summary>Raised when recording or rewind availability changes.</summary>
     public event Action? CaptureStateChanged;
 
-    /// <summary>True while the user is typing somewhere the window should not take focus
-    /// from (the command palette or session search). A connection can finish seconds after
-    /// the tab opened, and focusing the terminal then would swallow what they are typing.</summary>
-    public Func<bool>? IsFocusHeldElsewhere { get; set; }
+    /// <summary>Raised on the UI thread when this tab's terminal input enters a loaded, visible
+    /// state and can accept keyboard focus.</summary>
+    public event Action? FocusReady;
+
+    /// <summary>Raised on the UI thread when a connection finishes and enters the Connected state
+    /// with terminal input enabled.</summary>
+    public event Action? Connected;
+
+    /// <summary>Raised on the UI thread when keyboard focus enters this tab's own chrome (find
+    /// bar, commands panel, or file pane), so a deferred terminal focus request does not pull
+    /// focus back out of it.</summary>
+    public event Action? InternalChromeFocused;
 
     public bool IsRecording => _capture?.IsRecording == true;
     public bool CanRecord => _capture is not null && !_disposed;
@@ -228,6 +236,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             CaptureResize(_terminal.Columns, _terminal.Rows);
         });
+        _terminal.FocusReady += () =>
+        {
+            if (!_disposed)
+                FocusReady?.Invoke();
+        };
         _terminal.TitleChanged += title => DispatcherQueue.TryPost(() => _tab.ApplyTerminalTitle(SplitTmuxStatus(title, out _)));
         _terminal.CommandChanged += (text, exact) => DispatcherQueue.TryPost(() => _tab.ApplyRunningCommand(text, exact));
         _terminal.CommandExecutionChanged += execution => DispatcherQueue.TryPost(() =>
@@ -290,6 +303,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         WireConnectionFollowers();
 
         Loaded += TerminalTabView_Loaded;
+        GotFocus += (_, args) =>
+        {
+            if (!_disposed && HasInternalChromeFocus
+                && (args.OriginalSource is Control { FocusState: FocusState.Pointer or FocusState.Keyboard }
+                    || _terminal.HasSurfaceFocus))
+                InternalChromeFocused?.Invoke();
+        };
     }
 
     private async void TerminalTabView_Loaded(object sender, RoutedEventArgs e)
@@ -903,20 +923,34 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         ApplyAgent(tracker => tracker.ObserveEnded());
     }
 
-    /// <summary>A finished connection focuses its terminal, unless the user has moved on
-    /// to typing in the palette or session search meanwhile.</summary>
-    private void FocusTerminalOnConnect()
+    /// <summary>True while keyboard focus sits inside this tab's terminal input.</summary>
+    public bool IsTerminalFocused => !_disposed && _terminal.IsTerminalFocused;
+
+    /// <summary>True while keyboard focus sits inside this tab's own find bar, commands panel,
+    /// or file pane, so a background reconnect does not pull focus out of them.</summary>
+    public bool HasInternalChromeFocus =>
+        !_disposed && (_terminal.HasSurfaceFocus || (IsFilePaneOpen && _filePane is not null && IsFocusInside(_filePane)));
+
+    private bool IsFocusInside(DependencyObject ancestor)
     {
-        if (IsFocusHeldElsewhere?.Invoke() != true)
-            _terminal.FocusTerminal();
+        for (var element = XamlFocus.GetFocusedElement(XamlRoot) as DependencyObject;
+            element is not null;
+            element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
+        {
+            if (ReferenceEquals(element, ancestor))
+                return true;
+        }
+        return false;
     }
 
+    /// <summary>Attempts to move keyboard focus to this tab's terminal input. Returns false when
+    /// the terminal is locked, rewinding, collapsed, or not yet loaded into the visual tree.</summary>
+    public bool TryFocusTerminal() =>
+        !_disposed && !_tab.IsLocked && _rewindPlayer is null && Visibility == Visibility.Visible
+        && _terminal.FocusTerminal();
+
     /// <summary>Moves keyboard focus to this tab's terminal when the tab is selected.</summary>
-    public void FocusTerminal()
-    {
-        if (!_disposed && !_tab.IsLocked)
-            _terminal.FocusTerminal();
-    }
+    public void FocusTerminal() => TryFocusTerminal();
 
     /// <summary>Types text at the prompt as a paste, without pressing Enter, so the user
     /// reviews a command from history before it runs. It goes through safe paste, so a
@@ -1085,7 +1119,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             UpdateInputEnabled();
             if (!_disposed && !_connection.Token.IsCancellationRequested && _terminalInputEnabled
                 && _tab.State == TabConnectionState.Connected)
-                FocusTerminalOnConnect();
+                Connected?.Invoke();
         }
         if (afterConnect is not null)
             await afterConnect();
@@ -1255,7 +1289,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             _tab.MarkConnected(summary: $"pid {local.ProcessId}");
             _terminal.NotifyConnected();
-            FocusTerminalOnConnect();
             StartAgentPolling();
         }
         catch (OperationCanceledException) when (connection.Token.IsCancellationRequested) { }
@@ -1348,7 +1381,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                 ? $"telnet • {telnet.RemoteEndPoint} • unencrypted"
                 : $"telnet • {Session.Host}:{SessionEndpoint.EffectivePort(Session)} via {jumpSessions[^1].Name} • unencrypted past the jump host");
             _terminal.NotifyConnected();
-            FocusTerminalOnConnect();
         }
         catch (Exception ex) when (ex is TelnetSessionException or SshSessionException)
         {
@@ -1483,7 +1515,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             UpdateSshSummary();
             TunnelsChanged?.Invoke();
             _terminal.NotifyConnected();
-            FocusTerminalOnConnect();
 
             // Icon auto-suggest: only for sessions where the user never chose anything
             // (null; an explicit "none" also blocks this).

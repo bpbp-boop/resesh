@@ -66,9 +66,13 @@ test("splits, zooms and closes the user asked for move focus out of search to th
 
 test("keyboard focus only lands in the pane that is focused when it is given", () => {
   const terminal = member(tabGroup, "private void FocusTerminal");
-  assert.match(terminal, /TryPost\([\s\S]*?ReferenceEquals\(_host\.ViewModel\.FocusedGroup, Group\)[\s\S]*?view\.FocusTerminal\(\)/);
-  const content = member(windowCode, "private void FocusTabContent");
-  assert.match(content, /TryPost\([\s\S]*?ReferenceEquals\(ViewModel\.TryGroupOf\(tab\), ViewModel\.FocusedGroup\)/);
+  assert.match(terminal, /ReferenceEquals\(_host\.ViewModel\.FocusedGroup, Group\)[\s\S]*?_host\.FocusTabContent\(tab, userInitiated\)/);
+  const content = member(windowCode, "private void FocusTabContent\\(TabViewModel tab, bool userInitiated, bool waitForPointerRelease\\)");
+  assert.match(content, /_terminalFocus\.Request\(tab, userInitiated, waitForPointerRelease\)/);
+  const eligible = member(windowCode, "private bool IsTabEligibleForTerminalFocus");
+  assert.match(eligible, /ViewModel\.TryGroupOf\(tab\) is not \{ \} group/);
+  assert.match(eligible, /!ReferenceEquals\(group, ViewModel\.FocusedGroup\)/);
+  assert.match(eligible, /!ReferenceEquals\(group\.SelectedTab, tab\)/);
   assert.match(member(windowCode, "private void FocusActiveTerminal"), /FocusTabContent\(tab, userInitiated: true\)/);
 });
 

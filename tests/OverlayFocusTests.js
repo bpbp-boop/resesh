@@ -41,20 +41,43 @@ test("a palette command keeps its own focus session and never clears a reopened 
   assert.doesNotMatch(source, /_invokedFromTerminal/);
 });
 
-// Typing in the palette or session filter holds focus there: a tab opening, closing or being
-// selected in the background must not pull it into a terminal. User clicks and keys still do.
+// Typing in the palette, history, session filter, or quick connect holds focus there: a tab
+// connecting or changing in the background must not pull it into a terminal. User opens,
+// clicks, and keys still move focus through the single coordinator.
 test("background refocus respects a focus held by search", () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const groupView = fs.readFileSync(path.join(__dirname, "..", "src", "App", "Controls", "TabGroupView.xaml.cs"), "utf8");
+  const tabView = fs.readFileSync(path.join(__dirname, "..", "src", "App", "Terminal", "TerminalTabView.cs"), "utf8");
+
   const focusTerminal = groupView.match(/private void FocusTerminal\(TabViewModel\? tab, bool userInitiated = false\)[\s\S]*?\n    }\r?\n/)?.[0] ?? "";
-  assert.match(focusTerminal, /userInitiated \|\| view\.IsFocusHeldElsewhere\?\.Invoke\(\) != true/);
-  // Selection changes are not user-initiated here; pointer presses on a tab are.
+  assert.match(focusTerminal, /_host\.FocusTabContent\(tab, userInitiated\)/);
+  // Selection changes are passive; pointer presses on a tab are user-initiated.
   assert.match(groupView, /NotifyActiveTabChanged\(\);\s*FocusTerminal\(Group\.SelectedTab\);\s*QueueTabDividerRefresh\(\);/);
   assert.match(groupView, /FocusTerminal\(tab, userInitiated: true\);\s*await PrepareTabDragPreviewAsync/);
 
-  const focusContent = method(/private void FocusTabContent\(TabViewModel tab, bool userInitiated = false\)[\s\S]*?\n    }\r?\n/);
-  assert.match(focusContent, /userInitiated \|\| !IsTypingInSearch/);
+  const eligible = method(/private bool IsTabEligibleForTerminalFocus\(TabViewModel tab, bool userInitiated\)[\s\S]*?\n    }\r?\n/);
+  assert.match(eligible, /CommandPalette\.IsOpen \|\| HistoryOverlay\.IsOpen/);
+  assert.match(eligible, /!userInitiated && \(IsTypingInSearch \|\| view\.HasInternalChromeFocus\)/);
+
+  const search = method(/internal bool IsTypingInSearch =>[\s\S]*?;\r?\n/);
+  assert.match(search, /CommandPalette\.IsOpen/);
+  assert.match(search, /HistoryOverlay\.IsOpen/);
+  assert.match(search, /FilterBox\.FocusState != FocusState\.Unfocused/);
+  assert.match(search, /QuickConnectHasFocus\(\)/);
+
+  // TerminalTabView reports connect completion and internal chrome focus to the window.
+  assert.doesNotMatch(tabView, /FocusTerminalOnConnect/);
+  assert.match(source, /view\.Connected \+= \(\) => App\.WindowFor\(tab\)\?\.OnTabConnected\(tab\)/);
+  assert.match(source, /view\.InternalChromeFocused \+= \(\) => App\.WindowFor\(tab\)\?\.CancelTerminalFocus\(\)/);
+
+  // FocusGroup's queued re-assert respects explicit focus cancellations made after it was queued.
+  const focusGroup = method(/public void FocusGroup\(TabGroupViewModel group, bool userInitiated = false\)[\s\S]*?\n    }\r?\n/);
+  assert.match(focusGroup, /var cancelCount = _terminalFocus\.CancellationCount;[\s\S]*?_terminalFocus\.CancellationCount == cancelCount/);
+
+  // Opening a session from History closes History without async focus restore to the prior control.
+  const historyOpen = method(/HistoryOverlay\.OpenSession = entry =>[\s\S]*?\n        };/);
+  assert.match(historyOpen, /CloseHistory\(restoreFocus: false\);\s*ConnectSession\(session\);/);
 });
 
 test("the shortcuts dialog queues behind an open dialog instead of being dropped", () => {

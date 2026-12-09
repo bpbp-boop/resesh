@@ -771,7 +771,6 @@ public sealed partial class HistoryView : UserControl
     {
         if (_selected is not { } entry || OpenSession is null || CurrentSessionName(entry) is null)
             return;
-        CloseRequested?.Invoke();
         OpenSession(entry);
     }
 

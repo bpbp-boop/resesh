@@ -48,6 +48,9 @@ public abstract partial class TerminalSurface : Grid, IDisposable
     /// the index of the chord that matched. Raised on the UI thread.</summary>
     public abstract event Action<string, int>? ShortcutRequested;
     public abstract event Action<int, int>? Ready;
+    /// <summary>Raised on the UI thread when the terminal's text input enters a loaded, visible
+    /// state and can accept keyboard focus.</summary>
+    public abstract event Action? FocusReady;
     public abstract event Action<string>? TitleChanged;
     public abstract event Action<string, bool>? CommandChanged;
     public abstract event Action<TerminalCommandExecution>? CommandExecutionChanged;
@@ -86,7 +89,12 @@ public abstract partial class TerminalSurface : Grid, IDisposable
     public abstract void ResetModes();
     public abstract void WriteDivider();
     public abstract void WriteNotice(string message);
-    public abstract void FocusTerminal();
+    public abstract bool FocusTerminal();
+    /// <summary>True while keyboard focus is in the terminal's text input.</summary>
+    public abstract bool IsTerminalFocused { get; }
+    /// <summary>True while keyboard focus sits inside the surface's own overlay controls
+    /// (find bar, commands panel) rather than the terminal input.</summary>
+    public abstract bool HasSurfaceFocus { get; }
     public abstract void SetInputEnabled(bool enabled);
 
     /// <summary>Stops drawing while nothing can show this terminal (a background tab, a

@@ -55,7 +55,6 @@ public sealed partial class TerminalTabView
             // No summary: the tab's endpoint already reads "serial COM5 9600 8N1".
             _tab.MarkConnected();
             _terminal.NotifyConnected();
-            FocusTerminalOnConnect();
         }
         catch (SerialSessionException ex) when (ex.PortMissing)
         {
