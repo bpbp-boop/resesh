@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>native osc 7501 for local shells and quieter idle tabs — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/sideloaded-conpty-and-lower-idle-cpu.html">
+<meta name="description" content="Local Windows shells now ship sideloaded OpenConsole ConPTY in VT passthrough mode so local CLIs receive libghostty-vt replies natively, alongside lower idle CPU and GPU use.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/sideloaded-conpty-and-lower-idle-cpu.html">
+<meta property="og:title" content="native osc 7501 for local shells and quieter idle tabs — resesh">
+<meta property="og:description" content="Sideloaded OpenConsole ConPTY for native OSC 7501 probing on Windows, libghostty-vt 1.0.2, 4 Hz stepped agent pulses, and Modern Standby pausing.">
+<meta property="og:image" content="https://resesh.net/assets/agents.png">
+<meta property="article:published_time" content="2026-12-10">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-12-10</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-12-10">10 december 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.4">v0.32.2 – v0.32.4</a>
+    <span>conpty · osc 7501 · battery</span>
+  </div>
+  <h1 class="post-title">native osc 7501 for local shells and quieter idle tabs</h1>
+  <p class="page-head__lede">three December point releases closed the gap between local Windows shells and SSH sessions for terminal queries, and cut idle CPU and GPU wakeups when tabs sit open all day.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>sideloaded openconsole conpty for local shells</h2>
+    <p>over SSH, programs talk straight to <span class="key">libghostty-vt</span>. on a local Windows tab, though, Windows' inbox ConPTY sits in the middle, intercepts terminal queries such as <span class="key">OSC 7501 ; ?</span> and <span class="key">OSC 11 ; ?</span>, and answers <span class="key">DA1</span> on its own. coding agents and CLI tools that probe for program-status support got silence back and stayed quiet unless an environment variable told them to skip the probe.</p>
+    <p>resesh now ships sideloaded Windows Terminal ConPTY (<span class="key">conpty.dll</span> and <span class="key">OpenConsole.exe</span>) running in full VT passthrough mode with grapheme-width support. startup terminal query replies are routed to the local PTY as soon as output starts, so <span class="key">OpenConsole.exe</span> finishes its initial handshake cleanly and child programs receive <span class="key">libghostty-vt</span>'s answers to <span class="key">OSC 7501</span>, <span class="key">OSC 11</span>, <span class="key">OSC 52</span> and <span class="key">DA1</span> natively. if <span class="key">OpenConsole.exe</span> is unavailable, resesh falls back to inbox ConPTY.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">agents — live status icons and badges across tabs</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-agents-shot" aria-label="Enlarge the coding agents screenshot">
+          <img src="../assets/agents.png" alt="Claude Code working on syd-bastion-01, Codex waiting for permission on syd-bastion-02, and Gemini CLI finished on lab-automation-01" width="660" height="276">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-agents-shot" popover aria-label="Enlarged coding agents screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-agents-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/agents.png" alt="Claude Code working on syd-bastion-01, Codex waiting for permission on syd-bastion-02, and Gemini CLI finished on lab-automation-01" width="660" height="276">
+      </div>
+      <figcaption class="frame__caption">agent tabs showing working, waiting-for-approval and done states without server hooks</figcaption>
+    </figure>
+
+    <p>we also fixed <span class="key">OSC 7501</span> matching for agents whose reported app name differs from their CLI command — including Antigravity (<span class="key">agy</span>), Kiro, Cursor and Qoder — and upgraded <span class="key">libghostty-vt</span> from 1.0.1 to 1.0.2 for fixes to mouse encoder tracking, skin-tone grapheme widths and scroll-region soft-wrap preservation.</p>
+
+    <h2>quieter idle cpu and gpu on laptops</h2>
+    <p>an SSH client often stays open for days with a dozen tabs connected. in <span class="key">v0.32.2</span> we went after everything that kept the CPU or compositor awake while nothing was happening:</p>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> replaced the agent working dot's 60/120 Hz composition animation with one shared 4 Hz stepped timer per UI thread, and paused tab chrome animations and indeterminate progress bars whenever the window is inactive, minimized or parked</li>
+      <li><span class="bullets__mark">·</span> added Modern Standby, display-off and session-lock monitoring so rendering, cursor blinking, animations and background watches pause automatically when the screen turns off or locks</li>
+      <li><span class="bullets__mark">·</span> replaced per-tab 2-second process-table polling for local agent detection with shared Job Object notifications and a single 30-second reconciliation timer</li>
+      <li><span class="bullets__mark">·</span> paused terminal cursor blinking when the window sits behind another app, coalesced SSH watchdogs onto one timer, and deferred hidden ruler and highlight work</li>
+    </ul>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">program status — deploy progress and failure badges on tabs</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-status-shot" aria-label="Enlarge the program status screenshot">
+          <img src="../assets/status.png" alt="Tabs reporting their own state: a deploy script with a progress bar, a failed deploy badge, and a running command" width="810" height="276" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-status-shot" popover aria-label="Enlarged program status screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-status-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/status.png" alt="Tabs reporting their own state: a deploy script with a progress bar, a failed deploy badge, and a running command" width="810" height="276">
+      </div>
+      <figcaption class="frame__caption">any program emitting osc 7501 drives the tab badge and progress bar; see the <a href="../osc.html">osc reference</a></figcaption>
+    </figure>
+
+    <h2>reliable focus and diagnostics</h2>
+    <p><span class="key">v0.32.3</span> also tightened keyboard focus when opening fast local shells like <span class="key">cmd</span> from tree double-clicks, menus, search boxes or a collapsing sidebar, and stopped background connects from stealing focus out of the find bar, commands panel or file pane. opt-in diagnostic tracing via <span class="key">--trace</span> or <span class="key">RESESH_TRACE=1</span> writes a rotating <span class="key">trace.log</span>, and <strong>About › Copy details</strong> now includes memory usage and tracing state.</p>
+
+    <div class="post-callout">
+      <strong>full changelogs</strong>
+      <span>see the GitHub releases for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.2">v0.32.2</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.3">v0.32.3</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.4">v0.32.4</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="commit-confirmed-and-pane-safety.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">commit confirmed countdowns, tagged pane frames and terminal reset</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <span></span>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

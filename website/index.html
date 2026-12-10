@@ -13,6 +13,7 @@
 <meta property="og:image" content="https://resesh.net/assets/hero.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#08150f">
+<link rel="alternate" type="application/atom+xml" title="resesh news" href="https://resesh.net/feed.xml">
 <link rel="icon" href="assets/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,6 +45,7 @@
     <a class="nav__link" href="#tour">tour</a>
     <a class="nav__link" href="features.html">features</a>
     <a class="nav__link" href="compare.html">compare</a>
+    <a class="nav__link" href="news.html">news</a>
     <a class="nav__link" href="#faq">faq</a>
     <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
     <button class="theme-toggle" type="button" data-theme-toggle>light</button>
@@ -416,7 +418,36 @@
   </div>
 </section>
 
-<section class="section" id="downloads">
+<section class="section" id="news">
+  <div class="container stack">
+    <div class="head-block head-block--row">
+      <div class="head-block">
+        <span class="eyebrow">11 / news</span>
+        <h2 class="h2-md">recent updates</h2>
+      </div>
+      <a class="link-arrow" href="news.html"><span class="btn-prompt">$</span> all 12 posts →</a>
+    </div>
+    <div class="cards">
+      <a class="card" href="news/sideloaded-conpty-and-lower-idle-cpu.html">
+        <span class="card__meta"><time datetime="2026-12-10">2026-12-10</time><span class="card__ver">v0.32.4</span></span>
+        <span class="card__name">native osc 7501 for local shells and quieter idle tabs</span>
+        <span class="card__note">sideloaded openconsole conpty in vt passthrough mode, a 4 hz stepped agent pulse and modern standby pausing.</span>
+      </a>
+      <a class="card" href="news/commit-confirmed-and-pane-safety.html">
+        <span class="card__meta"><time datetime="2026-11-23">2026-11-23</time><span class="card__ver">v0.32.0</span></span>
+        <span class="card__name">commit confirmed countdowns, tagged pane frames and terminal reset</span>
+        <span class="card__note">rollback timers on router tabs, steady colour-tagged pane outlines and automatic terminal mode resets.</span>
+      </a>
+      <a class="card" href="news/nine-hundred-themes-and-ligatures.html">
+        <span class="card__meta"><time datetime="2026-11-10">2026-11-10</time><span class="card__ver">v0.31.0</span></span>
+        <span class="card__name">900 bundled themes, programming ligatures and login tidy-up</span>
+        <span class="card__note">follow windows with separate light and dark themes, cell-aligned ligatures and brotli-compressed rewind.</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--alt" id="downloads">
   <div class="container downloads">
     <div class="downloads__copy">
       <span class="eyebrow">./resesh</span>
@@ -453,7 +484,7 @@
   </div>
 </section>
 
-<section class="section section--alt" id="faq">
+<section class="section" id="faq">
   <div class="container faq">
     <div class="head-block faq__intro">
       <h2 class="h2-md">questions</h2>
@@ -508,6 +539,7 @@
   <div class="site-footer__links">
     <a href="features.html">features</a>
     <a href="compare.html">compare</a>
+    <a href="news.html">news</a>
     <a href="osc.html">osc sequences</a>
     <a href="shortcuts.html">shortcuts</a>
     <a href="https://github.com/bpbp-boop/resesh">github</a>

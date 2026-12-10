@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>serial consoles, safe paste and ssh algorithm controls — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/serial-consoles-safe-paste-and-ssh-algorithms.html">
+<meta name="description" content="Serial console sessions with SetupAPI adapter names and auto-reconnect, multi-line safe paste with pacing, per-algorithm SSH settings, smarter mouse selection and tab tear-off.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/serial-consoles-safe-paste-and-ssh-algorithms.html">
+<meta property="og:title" content="serial consoles, safe paste and ssh algorithm controls — resesh">
+<meta property="og:description" content="Direct COM port consoles with cable-replug reconnect, safe multi-line paste confirmation, SSH algorithm checkboxes, 20 more coding agents and tear-off tabs.">
+<meta property="og:image" content="https://resesh.net/assets/safe-paste.png">
+<meta property="article:published_time" content="2026-11-01">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-11-01</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-11-01">1 november 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.26.0">v0.26.0 – v0.29.0</a>
+    <span>serial · safe paste · ssh</span>
+  </div>
+  <h1 class="post-title">serial consoles, safe paste and ssh algorithm controls</h1>
+  <p class="page-head__lede">console cables, slow-paste pacing for small router buffers, legacy algorithm overrides for old switches, and tab tear-off — the pieces network engineers asked for most when switching from SecureCRT or PuTTY.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>serial consoles</h2>
+    <p>serial ports are now a first-class session type (<span class="key">File › New Serial Session…</span>) sitting in the same folder tree as SSH and telnet, with keyword highlighting, command discovery, ruler and recording working unchanged. the port picker queries Windows SetupAPI for real device names — <span class="key">COM5 — USB Serial Device</span> instead of a bare port number — and defaults to <span class="key">9600 8N1</span> with configurable baud rate, data bits, parity, stop bits and flow control (none, XON/XOFF, RTS/CTS).</p>
+    <p>unplugging a USB console adapter disconnects the tab with a clear reason while keeping your scrollback, and plugging it back in reconnects automatically. <strong>Send Break</strong> (<span class="key">Ctrl+Break</span>) holds the line for 300 ms for ROMMON and boot interrupts, quick connect accepts <span class="key">serial COM5 115200 7E1</span>, and PuTTY serial sessions come across on import.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">new serial session — friendly adapter names and 9600 8n1 defaults</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-serial-shot" aria-label="Enlarge the serial console screenshot">
+          <img src="../assets/serial.png" alt="New serial session dialog showing COM1 Communications Port with speed, data bits, parity, stop bits and flow control" width="708" height="523">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-serial-shot" popover aria-label="Enlarged serial console screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-serial-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/serial.png" alt="New serial session dialog showing COM1 Communications Port with speed, data bits, parity, stop bits and flow control" width="708" height="523">
+      </div>
+      <figcaption class="frame__caption">serial sessions live beside ssh and telnet in the same folder tree and export cleanly in backups</figcaption>
+    </figure>
+
+    <h2>safe paste and slow-paste pacing</h2>
+    <p>pasting a block of commands with trailing newlines into a router CLI executes every line the instant it arrives. resesh now intercepts multi-line pastes when the remote program has not enabled bracketed paste, names the target session, previews the lines about to run, and defaults to <strong>Cancel</strong>.</p>
+    <p>for serial consoles and older switches that drop characters if you paste at full speed, each session can also wait a set number of milliseconds after every line or every character. slow pastes show progress in the status bar and stop immediately on any key (with <span class="key">Esc</span> dropping the remainder).</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">safe paste — multi-line preview naming the target router</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-paste-shot" aria-label="Enlarge the safe paste screenshot">
+          <img src="../assets/safe-paste.png" alt="Paste and run 4 lines confirmation naming syd-pe-01 with Junos set commands and Cancel selected by default" width="814" height="530" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-paste-shot" popover aria-label="Enlarged safe paste screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-paste-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/safe-paste.png" alt="Paste and run 4 lines confirmation naming syd-pe-01 with Junos set commands and Cancel selected by default" width="814" height="530">
+      </div>
+      <figcaption class="frame__caption">bracketed-paste shells still paste straight through; router clis pause for confirmation</figcaption>
+    </figure>
+
+    <h2>ssh algorithms, wider splitters and tab tear-off</h2>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> <strong>SSH algorithm choices</strong>: toggle individual key exchange, cipher, MAC and host-key algorithms in Settings › Identities &amp; Keys › SSH algorithms (with legacy ones marked and a one-click button to turn them off), or override them per session on the Advanced tab for older lab gear. <span class="key">~/.ssh/config</span> algorithm directives import into the same settings, and RSA host-key trust now compares the key itself rather than the signature scheme name</li>
+      <li><span class="bullets__mark">·</span> <strong>20 more coding agents</strong>: tabs now recognise Aider, Amp, Antigravity, Cline, Crush, Cursor Agent, Devin, Factory Droid, GitHub Copilot, Goose, Hermes Agent, Kilo Code, Kimi Code, Kiro, Letta Code, Maki, MastraCode, Muse, Qoder and Qwen Code</li>
+      <li><span class="bullets__mark">·</span> <strong>selecting text in mouse-tracking apps</strong> (<span class="key">v0.27.0</span>): by default, full-screen programs such as Claude Code and Codex receive the scroll wheel while click-drag still selects text and right-click pastes, with <span class="key">Shift</span> swapping the two</li>
+      <li><span class="bullets__mark">·</span> <strong>tab tear-off</strong> (<span class="key">v0.29.0</span>): drag any tab outside all windows to open it, still connected, in a new window under the pointer; dragging a window's only tab moves the window itself</li>
+      <li><span class="bullets__mark">·</span> <strong>easier splits &amp; IPv6</strong>: split dividers now grab across 8 pixels instead of 1, and IPv6 addresses work across quick connect, telnet, ProxyJump and imports</li>
+    </ul>
+
+    <div class="post-callout">
+      <strong>full changelogs</strong>
+      <span>see the GitHub releases for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.26.0">v0.26.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.27.0">v0.27.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.28.0">v0.28.0</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.29.0">v0.29.0</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="workspaces-on-the-rail.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">workspaces on the rail, tab zoom and background connections</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="nine-hundred-themes-and-ligatures.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">900 bundled themes, programming ligatures and login tidy-up</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

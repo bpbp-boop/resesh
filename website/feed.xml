@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>resesh news</title>
+  <subtitle>feature updates and release write-ups for resesh, a windows ssh, telnet, serial and local terminal client.</subtitle>
+  <link href="https://resesh.net/feed.xml" rel="self" type="application/atom+xml"/>
+  <link href="https://resesh.net/news.html" rel="alternate" type="text/html"/>
+  <id>https://resesh.net/news.html</id>
+  <updated>2026-12-10T00:00:00Z</updated>
+  <author>
+    <name>resesh</name>
+    <uri>https://resesh.net/</uri>
+  </author>
+
+  <entry>
+    <title>native osc 7501 for local shells and quieter idle tabs</title>
+    <link href="https://resesh.net/news/sideloaded-conpty-and-lower-idle-cpu.html"/>
+    <id>https://resesh.net/news/sideloaded-conpty-and-lower-idle-cpu.html</id>
+    <updated>2026-12-10T00:00:00Z</updated>
+    <summary>Local Windows shells now ship sideloaded OpenConsole ConPTY in VT passthrough mode so local CLIs receive libghostty-vt replies natively, alongside a 4 Hz stepped agent pulse, Modern Standby pausing, and Job Object process tracking.</summary>
+  </entry>
+
+  <entry>
+    <title>commit confirmed countdowns, tagged pane frames and terminal reset</title>
+    <link href="https://resesh.net/news/commit-confirmed-and-pane-safety.html"/>
+    <id>https://resesh.net/news/commit-confirmed-and-pane-safety.html</id>
+    <updated>2026-11-23T00:00:00Z</updated>
+    <summary>Junos, IOS XR and Nokia MD-CLI confirmed commits now count down to rollback right on the tab. Colour-tagged sessions frame the focused pane without shifting text, and stuck terminal modes reset cleanly on disconnect or via Reset Terminal.</summary>
+  </entry>
+
+  <entry>
+    <title>900 bundled themes, programming ligatures and login tidy-up</title>
+    <link href="https://resesh.net/news/nine-hundred-themes-and-ligatures.html"/>
+    <id>https://resesh.net/news/nine-hundred-themes-and-ligatures.html</id>
+    <updated>2026-11-10T00:00:00Z</updated>
+    <summary>Follow Windows with separate light and dark themes from around 900 bundled iTerm2-Color-Schemes, draw programming ligatures aligned to the cell grid, compress rewind history with Brotli, and group older sessions into shared identities.</summary>
+  </entry>
+
+  <entry>
+    <title>serial consoles, safe paste and ssh algorithm controls</title>
+    <link href="https://resesh.net/news/serial-consoles-safe-paste-and-ssh-algorithms.html"/>
+    <id>https://resesh.net/news/serial-consoles-safe-paste-and-ssh-algorithms.html</id>
+    <updated>2026-11-01T00:00:00Z</updated>
+    <summary>Connect straight to switch and router console ports with friendly adapter names, auto-reconnect on cable replug and Send Break, plus multi-line paste confirmation, slow-paste pacing, per-algorithm SSH toggles and tab tear-off.</summary>
+  </entry>
+
+  <entry>
+    <title>workspaces on the rail, tab zoom and background connections</title>
+    <link href="https://resesh.net/news/workspaces-on-the-rail.html"/>
+    <id>https://resesh.net/news/workspaces-on-the-rail.html</id>
+    <updated>2026-10-29T00:00:00Z</updated>
+    <summary>Every saved workspace sits on the left rail and stays connected in the background when you switch away, alongside tab zoom, Crimson themed tabs, a unified monochrome icon picker and background scrollback compression.</summary>
+  </entry>
+
+  <entry>
+    <title>jump hosts, port forwarding and a quarter-second launch</title>
+    <link href="https://resesh.net/news/jump-hosts-tunnels-and-native-aot.html"/>
+    <id>https://resesh.net/news/jump-hosts-tunnels-and-native-aot.html</id>
+    <updated>2026-10-15T00:00:00Z</updated>
+    <summary>Chain saved SSH sessions as jump hosts or dial through SOCKS and HTTP proxies, manage local, remote and dynamic tunnels live on a tab, and launch in roughly a quarter of a second with Native AOT release builds.</summary>
+  </entry>
+
+  <entry>
+    <title>the resesh agent, shared logins and osc 7501 status</title>
+    <link href="https://resesh.net/news/resesh-agent-shared-logins-and-osc-7501.html"/>
+    <id>https://resesh.net/news/resesh-agent-shared-logins-and-osc-7501.html</id>
+    <updated>2026-10-14T00:00:00Z</updated>
+    <summary>A small static persistence agent keeps remote shells alive without tmux stripping escape sequences, folder-inherited identities end repeated password edits, bulk session editing lands in Settings, and programs can report status via OSC 7501.</summary>
+  </entry>
+
+  <entry>
+    <title>a native terminal on libghostty-vt and direct2d</title>
+    <link href="https://resesh.net/news/native-terminal-on-libghostty-vt.html"/>
+    <id>https://resesh.net/news/native-terminal-on-libghostty-vt.html</id>
+    <updated>2026-10-08T00:00:00Z</updated>
+    <summary>Replacing the embedded WebView2 browser with Ghostty's terminal core and Direct2D/DirectWrite cut memory from ~700 MB to ~300 MB, removed tab-switch grey flashes, and brought IME input, styled underlines and interactive ruler previews.</summary>
+  </entry>
+
+  <entry>
+    <title>searchable command history, compare runs and narrow windows</title>
+    <link href="https://resesh.net/news/command-history-compare-and-narrow-windows.html"/>
+    <id>https://resesh.net/news/command-history-compare-and-narrow-windows.html</id>
+    <updated>2026-09-29T00:00:00Z</updated>
+    <summary>Opt-in SQLite FTS5 command history searches commands and output across every host, Compare with Previous diffs two runs with counters masked, Settings opens as a tab, and the sessions pane floats on narrow windows.</summary>
+  </entry>
+
+  <entry>
+    <title>telnet consoles, keyboard shortcuts and coding agents over ssh</title>
+    <link href="https://resesh.net/news/telnet-consoles-shortcuts-and-coding-agents.html"/>
+    <id>https://resesh.net/news/telnet-consoles-shortcuts-and-coding-agents.html</id>
+    <updated>2026-09-25T00:00:00Z</updated>
+    <summary>Native telnet sessions with NAWS resize, Send Break and CP437 BBS support join SSH in the session tree, alongside searchable keyboard shortcuts, OSC 52 clipboard writes, OSC 8 links and OSC 9;4 progress bars.</summary>
+  </entry>
+
+  <entry>
+    <title>shell integration, finished-command alerts and shared ssh keys</title>
+    <link href="https://resesh.net/news/shell-integration-command-alerts-and-ssh-keys.html"/>
+    <id>https://resesh.net/news/shell-integration-command-alerts-and-ssh-keys.html</id>
+    <updated>2026-09-17T00:00:00Z</updated>
+    <summary>Opt-in shell integration for bash, zsh, fish and PowerShell powers finished-command Windows alerts, shared SSH keys import from SecureCRT, PuTTY and OpenSSH, and vendor icons switch to sharp favicons.</summary>
+  </entry>
+
+  <entry>
+    <title>introducing resesh: split panes, highlighting, sftp and instant rewind</title>
+    <link href="https://resesh.net/news/introducing-resesh-recording-rewind-and-sftp.html"/>
+    <id>https://resesh.net/news/introducing-resesh-recording-rewind-and-sftp.html</id>
+    <updated>2026-08-21T00:00:00Z</updated>
+    <summary>The first public beta of resesh for Windows: saved SSH and local sessions in folders, recursive split panes, network keyword highlighting, an SFTP file pane that follows your shell, an annotated scrollbar and live terminal rewind.</summary>
+  </entry>
+</feed>

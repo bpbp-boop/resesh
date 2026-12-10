@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>news — resesh</title>
+<link rel="canonical" href="https://resesh.net/news.html">
+<meta name="description" content="Release notes and feature write-ups from building resesh: native libghostty-vt rendering, searchable command history, the resesh persistence agent, serial consoles, safe paste, workspaces on the rail and more.">
+<link rel="alternate" type="application/atom+xml" title="resesh news" href="https://resesh.net/feed.xml">
+<link rel="icon" href="assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script>
+  /* Applied before first paint so a stored light choice never flashes dark. */
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="features.html">features</a>
+    <a class="nav__link" href="compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="#posts">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container page-head">
+  <div class="breadcrumb"><a href="index.html">./resesh</a> <span class="breadcrumb__sep">/</span> news</div>
+  <h1 class="h1-features">news and feature updates</h1>
+  <p class="page-head__lede">what shipped in resesh, why we built it, and what it looks like in use. newest first.</p>
+  <div class="chips">
+    <span class="chip">12 posts · aug – dec 2026</span>
+    <a class="chip chip--link" href="feed.xml">atom feed</a>
+    <a class="chip chip--link" href="https://github.com/bpbp-boop/resesh/releases">github releases</a>
+  </div>
+</section>
+
+<section class="section section--alt" id="posts">
+  <div class="container list">
+    <div class="news-list">
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-12-10">2026-12-10</time>
+          <span class="news-tag">v0.32.2 – v0.32.4</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/sideloaded-conpty-and-lower-idle-cpu.html">native osc 7501 for local shells and quieter idle tabs</a></h2>
+          <p class="news-entry__summary">local windows shells now ship sideloaded openconsole conpty in full vt passthrough mode so local cli tools receive libghostty-vt replies natively, alongside a 4 hz stepped agent pulse, modern standby pausing, and job-object process tracking.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/sideloaded-conpty-and-lower-idle-cpu.html">read post →</a>
+            <span class="news-entry__topics">conpty · osc 7501 · battery</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/sideloaded-conpty-and-lower-idle-cpu.html" aria-label="Read: native osc 7501 for local shells and quieter idle tabs">
+          <img src="assets/agents.png" alt="Claude Code, Codex and Gemini CLI tabs showing live agent icons and status badges" width="660" height="276">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-11-23">2026-11-23</time>
+          <span class="news-tag">v0.32.0 – v0.32.1</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/commit-confirmed-and-pane-safety.html">commit confirmed countdowns, tagged pane frames and terminal reset</a></h2>
+          <p class="news-entry__summary">junos, ios xr and nokia md-cli confirmed commits now count down to rollback right on the tab. colour-tagged sessions frame the focused pane without shifting text, and stuck terminal modes reset cleanly on disconnect or via reset terminal.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/commit-confirmed-and-pane-safety.html">read post →</a>
+            <span class="news-entry__topics">network cli · safety · rendering</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/commit-confirmed-and-pane-safety.html" aria-label="Read: commit confirmed countdowns, tagged pane frames and terminal reset">
+          <img src="assets/commit-confirmed.png" alt="syd-pe-01 showing Junos commit confirmed 5 output with an amber 4:35 rollback countdown badge on the tab, beside syd-p-01 with a red 0:45 last-minute countdown badge" width="745" height="444" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-11-10">2026-11-10</time>
+          <span class="news-tag">v0.30.0 – v0.31.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/nine-hundred-themes-and-ligatures.html">900 bundled themes, programming ligatures and login tidy-up</a></h2>
+          <p class="news-entry__summary">follow windows with separate light and dark themes from around 900 bundled iterm2-color-schemes, draw programming ligatures aligned to the cell grid, compress rewind history with brotli, and group older sessions into shared identities.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/nine-hundred-themes-and-ligatures.html">read post →</a>
+            <span class="news-entry__topics">themes · ligatures · identities</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/nine-hundred-themes-and-ligatures.html" aria-label="Read: 900 bundled themes, programming ligatures and login tidy-up">
+          <img src="assets/themes-poster.jpg" alt="Settings Theme gallery with search over 900 themes and live highlighting previews" width="1280" height="960" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-11-01">2026-11-01</time>
+          <span class="news-tag">v0.26.0 – v0.29.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/serial-consoles-safe-paste-and-ssh-algorithms.html">serial consoles, safe paste and ssh algorithm controls</a></h2>
+          <p class="news-entry__summary">connect straight to switch and router console ports with friendly adapter names, auto-reconnect on cable replug and send break. plus multi-line paste confirmation, slow-paste pacing, per-algorithm ssh toggles, easier mouse selection and tab tear-off.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/serial-consoles-safe-paste-and-ssh-algorithms.html">read post →</a>
+            <span class="news-entry__topics">serial · safe paste · ssh</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/serial-consoles-safe-paste-and-ssh-algorithms.html" aria-label="Read: serial consoles, safe paste and ssh algorithm controls">
+          <img src="assets/safe-paste.png" alt="Safe paste prompt showing four Junos commands about to run on syd-pe-01 with Cancel as the default" width="814" height="530" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-10-29">2026-10-29</time>
+          <span class="news-tag">v0.21.0 – v0.25.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/workspaces-on-the-rail.html">workspaces on the rail, tab zoom and background connections</a></h2>
+          <p class="news-entry__summary">every saved workspace now sits on the left rail and stays connected when you switch away, with dots for unseen output, dropped links or waiting agents. alongside: tab zoom, crimson themed tabs, monochrome icons and background scrollback compression.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/workspaces-on-the-rail.html">read post →</a>
+            <span class="news-entry__topics">workspaces · zoom · icons</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/workspaces-on-the-rail.html" aria-label="Read: workspaces on the rail, tab zoom and background connections">
+          <img src="assets/workspace.png" alt="Workspaces pane and left rail with four saved workspaces beside a three-pane Sydney change window" width="1906" height="1073" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-10-15">2026-10-15</time>
+          <span class="news-tag">v0.20.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/jump-hosts-tunnels-and-native-aot.html">jump hosts, port forwarding and a quarter-second launch</a></h2>
+          <p class="news-entry__summary">reach hosts behind bastions by chaining saved ssh sessions or dialling through socks and http proxies, manage local, remote and dynamic tunnels live on a tab, and launch in roughly 250 ms now that release builds compile ahead of time with native aot.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/jump-hosts-tunnels-and-native-aot.html">read post →</a>
+            <span class="news-entry__topics">tunnels · jump hosts · native aot</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/jump-hosts-tunnels-and-native-aot.html" aria-label="Read: jump hosts, port forwarding and a quarter-second launch">
+          <img src="assets/tunnels.png" alt="Tunnels dialog for syd-metrics-01 showing two local forwards and a SOCKS proxy listening" width="674" height="603" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-10-14">2026-10-14</time>
+          <span class="news-tag">v0.19.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/resesh-agent-shared-logins-and-osc-7501.html">the resesh agent, shared logins and osc 7501 status</a></h2>
+          <p class="news-entry__summary">a small static persistence agent keeps remote shells alive without tmux stripping escape sequences, folder-inherited identities end repeated password edits, bulk session editing lands in settings, and programs can report their own status via osc 7501.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/resesh-agent-shared-logins-and-osc-7501.html">read post →</a>
+            <span class="news-entry__topics">resesh agent · identities · osc 7501</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/resesh-agent-shared-logins-and-osc-7501.html" aria-label="Read: the resesh agent, shared logins and osc 7501 status">
+          <img src="assets/identities.png" alt="Settings Identities and Keys showing three shared logins with the folders and session counts using each" width="1072" height="530" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-10-08">2026-10-08</time>
+          <span class="news-tag">v0.18.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/native-terminal-on-libghostty-vt.html">a native terminal on libghostty-vt and direct2d</a></h2>
+          <p class="news-entry__summary">we replaced the embedded webview2 browser with ghostty's terminal core and a direct2d/directwrite renderer. memory dropped from ~700 mb to ~300 mb, tab switches lost their grey flash, and ime input, styled underlines and hover ruler previews arrived.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/native-terminal-on-libghostty-vt.html">read post →</a>
+            <span class="news-entry__topics">libghostty-vt · direct2d · ruler</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/native-terminal-on-libghostty-vt.html" aria-label="Read: a native terminal on libghostty-vt and direct2d">
+          <img src="assets/terminal.png" alt="Native terminal rendering rounded boxes, block progress bars, braille, curly and double underlines and Nerd Font icons" width="800" height="298" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-09-29">2026-09-29</time>
+          <span class="news-tag">v0.16.0 – v0.17.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/command-history-compare-and-narrow-windows.html">searchable command history, compare runs and narrow windows</a></h2>
+          <p class="news-entry__summary">turn on local sqlite fts5 command history to search commands and output across every host, compare two runs of the same command with counters ignored, open settings as a tab, and let the sessions pane float over narrow windows.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/command-history-compare-and-narrow-windows.html">read post →</a>
+            <span class="news-entry__topics">history · compare · layout</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/command-history-compare-and-narrow-windows.html" aria-label="Read: searchable command history, compare runs and narrow windows">
+          <img src="assets/compare.png" alt="Compare with Previous showing one BGP peer that changed from Established to Active with numbers ignored" width="1330" height="470" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-09-25">2026-09-25</time>
+          <span class="news-tag">v0.14.0 – v0.15.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/telnet-consoles-shortcuts-and-coding-agents.html">telnet consoles, keyboard shortcuts and coding agents over ssh</a></h2>
+          <p class="news-entry__summary">native telnet sessions with naws resize, send break and cp437 bbs mode join ssh in the session tree. plus a searchable keyboard shortcuts screen that leaves plain ctrl+letter to the shell, osc 52 clipboard writes, osc 8 links and osc 9;4 progress bars.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/telnet-consoles-shortcuts-and-coding-agents.html">read post →</a>
+            <span class="news-entry__topics">telnet · shortcuts · osc 52</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/telnet-consoles-shortcuts-and-coding-agents.html" aria-label="Read: telnet consoles, keyboard shortcuts and coding agents over ssh">
+          <img src="assets/telnet.png" alt="Telnet session to the Vertrauen Synchronet BBS rendering CP437 ANSI art at 80 by 25" width="1240" height="700" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-09-17">2026-09-17</time>
+          <span class="news-tag">v0.11.0 – v0.13.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/shell-integration-command-alerts-and-ssh-keys.html">shell integration, finished-command alerts and shared ssh keys</a></h2>
+          <p class="news-entry__summary">opt-in shell integration for bash, zsh, fish and powershell powers an explicit bell that notifies you when a long command ends, shared ssh keys import from securecrt, putty and openssh, and vendor icons get sharp favicons.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/shell-integration-command-alerts-and-ssh-keys.html">read post →</a>
+            <span class="news-entry__topics">shell integration · alerts · ssh keys</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/shell-integration-command-alerts-and-ssh-keys.html" aria-label="Read: shell integration, finished-command alerts and shared ssh keys">
+          <img src="assets/notify.png" alt="deploy.sh running on lab-automation-01 with the command completion bell turned on beside the tab" width="650" height="208" loading="lazy">
+        </a>
+      </article>
+
+      <article class="news-entry">
+        <div class="news-entry__meta">
+          <time class="news-date" datetime="2026-08-21">2026-08-21</time>
+          <span class="news-tag">v0.1.0 – v0.6.0</span>
+        </div>
+        <div class="news-entry__body">
+          <h2 class="news-entry__title"><a href="news/introducing-resesh-recording-rewind-and-sftp.html">introducing resesh: split panes, highlighting, sftp and instant rewind</a></h2>
+          <p class="news-entry__summary">the first public beta of resesh for windows: saved ssh and local sessions in folders, recursive split panes, network keyword highlighting, an sftp file pane that follows your shell, an annotated scrollbar, and live terminal rewind with asciicast recordings.</p>
+          <div class="news-entry__foot">
+            <a class="news-entry__more" href="news/introducing-resesh-recording-rewind-and-sftp.html">read post →</a>
+            <span class="news-entry__topics">launch · rewind · sftp · highlighting</span>
+          </div>
+        </div>
+        <a class="news-entry__media" href="news/introducing-resesh-recording-rewind-and-sftp.html" aria-label="Read: introducing resesh: split panes, highlighting, sftp and instant rewind">
+          <img src="assets/hero.png" alt="Resesh split view with an ISP session tree, a router BGP summary and an Ansible run on a bastion host" width="1906" height="1073" loading="lazy">
+        </a>
+      </article>
+
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container cta">
+    <div class="head-block">
+      <h2 class="h2-lg">try the beta</h2>
+      <p class="lede lede--narrow">free and open source. x64 and arm64 installers, or a portable zip. windows 10 21h2 or newer.</p>
+    </div>
+    <div class="btn-row">
+      <a class="btn-fill btn-fill--cta" href="https://github.com/bpbp-boop/resesh/releases"><span class="btn-prompt">$</span> download resesh</a>
+      <a class="btn-outline btn-outline--cta" href="features.html">every feature →</a>
+    </div>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="features.html">features</a>
+    <a href="compare.html">compare</a>
+    <a href="osc.html">osc sequences</a>
+    <a href="shortcuts.html">shortcuts</a>
+    <a href="feed.xml">atom feed</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

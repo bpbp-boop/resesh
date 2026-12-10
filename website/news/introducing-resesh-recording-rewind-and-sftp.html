@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>introducing resesh: split panes, highlighting, sftp and instant rewind — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/introducing-resesh-recording-rewind-and-sftp.html">
+<meta name="description" content="The first public beta of resesh for Windows: folder-organised SSH and local shells, recursive split panes, network keyword highlighting, an SFTP file pane, command list and instant terminal rewind.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/introducing-resesh-recording-rewind-and-sftp.html">
+<meta property="og:title" content="introducing resesh: split panes, highlighting, sftp and instant rewind — resesh">
+<meta property="og:description" content="A free, open-source Windows terminal built for people who look after hosts: SSH and local shells in folders, splits, highlighting, SFTP and live rewind.">
+<meta property="og:image" content="https://resesh.net/assets/hero.png">
+<meta property="article:published_time" content="2026-08-21">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+<script src="../videos.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-08-21</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-08-21">21 august 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.2.0">v0.1.0 – v0.6.0</a>
+    <span>launch · rewind · sftp · highlighting</span>
+  </div>
+  <h1 class="post-title">introducing resesh: split panes, highlighting, sftp and instant rewind</h1>
+  <p class="page-head__lede">resesh is now out in public beta for Windows — a free, open-source tabbed SSH and local terminal client built for network engineers, sysadmins and anyone juggling dozens of hosts.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>why we built it</h2>
+    <p>on Windows, people who look after fleets of routers and servers usually end up choosing between classic commercial SSH managers with dated UIs, cloud-synced Electron apps, or general-purpose local terminals that treat SSH hosts as an afterthought. resesh is a native WinUI 3 client with local storage, Windows Credential Manager for secrets, and no cloud account.</p>
+
+    <figure class="post-figure">
+      <div class="frame frame--shadow">
+        <div class="frame__bar">
+          <span class="frame__lights"><span></span><span></span><span></span></span>
+          <span>resesh — split view · syd-pe-01 · syd-bastion-01</span>
+        </div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-hero-shot" aria-label="Enlarge the resesh split view screenshot">
+          <img src="../assets/hero.png" alt="Resesh in the Phthalo Green theme: an ISP session tree beside two split terminals, a router BGP summary on the left and an Ansible run on a bastion host on the right" width="1906" height="1073">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-hero-shot" popover aria-label="Enlarged resesh split view screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-hero-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/hero.png" alt="Resesh in the Phthalo Green theme: an ISP session tree beside two split terminals, a router BGP summary on the left and an Ansible run on a bastion host on the right" width="1906" height="1073">
+      </div>
+      <figcaption class="frame__caption">folder-organised ssh and local sessions beside recursive row and column split panes</figcaption>
+    </figure>
+
+    <h2>instant rewind and paired recordings</h2>
+    <p>scrollback only shows what ended up on screen — it cannot show you a BGP peer state that flickered past inside <span class="key">watch</span> or <span class="key">top</span> three minutes ago. resesh keeps a bounded in-memory timeline with periodic terminal-state keyframes, so you can scrub back in time while the live session keeps running underneath and jump straight back to live.</p>
+    <p>turn on recording for a session (or by default) and resesh writes paired files for every connection: a standard <span class="key">.cast</span> asciicast v2 recording playable inside the app with pause, speed and seek controls, alongside a plain timestamped <span class="key">.log</span> file for tickets and change records.</p>
+
+    <figure class="post-figure">
+      <div class="frame frame--shadow">
+        <div class="frame__bar">
+          <span class="frame__lights"><span></span><span></span><span></span></span>
+          <span>rewind — scrubbing back to when the bgp peer was still active</span>
+        </div>
+        <video src="../assets/rewind.mp4" poster="../assets/rewind-poster.jpg" width="1440" height="756" autoplay loop muted playsinline preload="metadata" data-demo aria-label="Scrubbing rewind back through a BGP peer's recovery, from Active to Established, then returning to the live terminal"></video>
+      </div>
+      <figcaption class="frame__caption">live rewind scrubs through exact screen frames without stopping the underlying ssh session</figcaption>
+    </figure>
+
+    <h2>keyword highlighting, sftp and the command list</h2>
+    <p>these first releases (<span class="key">v0.1.0</span> through <span class="key">v0.6.0</span>) also shipped the core toolkit that makes day-to-day host work faster:</p>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> <strong>keyword highlighting</strong>: built-in regex rule packs for network interfaces, IPv4/IPv6 and MAC addresses, up/down states, routing protocols and durations, plus a custom-rule editor with live previews</li>
+      <li><span class="bullets__mark">·</span> <strong>SFTP file pane</strong>: open a remote file browser right inside the SSH tab that follows your shell's working directory (<span class="key">OSC 7</span>, tmux, <span class="key">/proc</span> or prompt fallback) — and open remote folders in Windows Explorer when SSHFS-Win is installed</li>
+      <li><span class="bullets__mark">·</span> <strong>annotated scrollbar &amp; command list</strong>: every command in the tab listed in order with exit-status dots, jump-to-line navigation and one-click clean transcript copy</li>
+      <li><span class="bullets__mark">·</span> <strong>multi-window &amp; local shells</strong>: first-class PowerShell, cmd, WSL and Git Bash profiles, drag-and-drop tabs between windows, network CLI mode indicators (Junos, IOS, Nokia MD-CLI), and signed x64/ARM64 WiX installers plus portable zips</li>
+    </ul>
+
+    <div class="post-figure--pair">
+      <div class="frame">
+        <div class="frame__bar">keyword highlighting — live rule editor beside terminal output</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-hl-shot" aria-label="Enlarge the keyword highlighting screenshot">
+          <img src="../assets/highlighting.png" alt="Keyword highlighting rules editor split beside live Junos BGP summary and Ansible output" width="1544" height="1019" loading="lazy">
+        </button>
+      </div>
+      <div class="frame">
+        <div class="frame__bar">sftp file pane — follows ~/netops/playbooks on syd-bastion-01</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-sftp-shot" aria-label="Enlarge the SFTP file pane screenshot">
+          <img src="../assets/sftp.png" alt="SSH session on syd-bastion-01 with the SFTP file pane open beside it showing the same playbooks directory" width="1436" height="728" loading="lazy">
+        </button>
+      </div>
+    </div>
+    <div class="screenshot-popover" id="post-hl-shot" popover aria-label="Enlarged keyword highlighting screenshot">
+      <button class="screenshot-popover__close" type="button" popovertarget="post-hl-shot" popovertargetaction="hide">close</button>
+      <img src="../assets/highlighting.png" alt="Keyword highlighting rules editor split beside live Junos BGP summary and Ansible output" width="1544" height="1019">
+    </div>
+    <div class="screenshot-popover" id="post-sftp-shot" popover aria-label="Enlarged SFTP file pane screenshot">
+      <button class="screenshot-popover__close" type="button" popovertarget="post-sftp-shot" popovertargetaction="hide">close</button>
+      <img src="../assets/sftp.png" alt="SSH session on syd-bastion-01 with the SFTP file pane open beside it showing the same playbooks directory" width="1436" height="728">
+    </div>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">command list — jump to any command or copy its clean output</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-commands-shot" aria-label="Enlarge the command list screenshot">
+          <img src="../assets/commands.png" alt="Commands overlay listing seven commands with green and red exit dots, timestamps and copy buttons" width="1236" height="480" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-commands-shot" popover aria-label="Enlarged command list screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-commands-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/commands.png" alt="Commands overlay listing seven commands with green and red exit dots, timestamps and copy buttons" width="1236" height="480">
+      </div>
+      <figcaption class="frame__caption">press ctrl+shift+o to list every command in the tab and copy its full output in one click</figcaption>
+    </figure>
+
+    <div class="post-callout">
+      <strong>early releases</strong>
+      <span>see the initial beta tags on GitHub: <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.2.0">v0.2.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.4.0">v0.4.0</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.6.0">v0.6.0</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <span></span>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="shell-integration-command-alerts-and-ssh-keys.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">shell integration, finished-command alerts and shared ssh keys</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

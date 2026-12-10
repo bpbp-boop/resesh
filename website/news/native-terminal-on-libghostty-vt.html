@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>a native terminal on libghostty-vt and direct2d — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/native-terminal-on-libghostty-vt.html">
+<meta name="description" content="Replacing the embedded WebView2 browser terminal with libghostty-vt and Direct2D/DirectWrite cut memory from ~700 MB to ~300 MB, removed tab-switch grey flashes and brought IME and styled underlines.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/native-terminal-on-libghostty-vt.html">
+<meta property="og:title" content="a native terminal on libghostty-vt and direct2d — resesh">
+<meta property="og:description" content="No browser inside: libghostty-vt parses terminal output off the UI thread while Direct2D and DirectWrite draw every cell straight into the window.">
+<meta property="og:image" content="https://resesh.net/assets/terminal.png">
+<meta property="article:published_time" content="2026-10-08">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-10-08</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-10-08">8 october 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.18.0">v0.18.0</a>
+    <span>libghostty-vt · direct2d · ruler</span>
+  </div>
+  <h1 class="post-title">a native terminal on libghostty-vt and direct2d</h1>
+  <p class="page-head__lede">v0.18.0 removes the embedded WebView2 browser completely. Ghostty's terminal core now parses every byte off the UI thread, and Direct2D and DirectWrite draw every cell straight into the window.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>out with the embedded browser</h2>
+    <p>early builds of resesh rendered terminals inside WebView2. it got us moving quickly, but every window paid a browser's memory tax, tab switches could flash WebView2's grey fill, and fractional DPI scaling sometimes left text soft until a resize.</p>
+    <p>in <span class="key">v0.18.0</span>, every terminal runs on <span class="key">libghostty-vt</span> behind a thin C shim, drawn with Direct2D and DirectWrite into a WinUI <span class="key">SwapChainPanel</span>. a window with an active terminal now uses roughly 300 MB of memory instead of ~700 MB, heavy SSH output takes well under half the CPU it used to, tab switching is instant with no grey flash, and the setup installer no longer needs the Microsoft Edge WebView2 Runtime.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">native terminal — styled underlines, block bars, braille and powerline prompt</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-terminal-shot" aria-label="Enlarge the native terminal screenshot">
+          <img src="../assets/terminal.png" alt="Native terminal rendering a rounded box, block progress bars, braille, curly, double, dotted and dashed underlines, Nerd Font icons and a Powerline prompt" width="800" height="298">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-terminal-shot" popover aria-label="Enlarged native terminal screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-terminal-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/terminal.png" alt="Native terminal rendering a rounded box, block progress bars, braille, curly, double, dotted and dashed underlines, Nerd Font icons and a Powerline prompt" width="800" height="298">
+      </div>
+      <figcaption class="frame__caption">direct2d and directwrite keep every glyph aligned to whole cells at any display scaling or zoom level</figcaption>
+    </figure>
+
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> <strong>text decoration &amp; colour</strong>: curly, double, dotted and dashed underlines, underline colours for editor diagnostics, overlines, and bold in bright colours</li>
+      <li><span class="bullets__mark">·</span> <strong>native Windows input</strong>: Japanese, Chinese and Korean IME composition, the emoji panel (<span class="key">Win+.</span>), voice typing (<span class="key">Win+H</span>) and the touch keyboard all work directly in the terminal</li>
+      <li><span class="bullets__mark">·</span> <strong>selection &amp; scrolling</strong>: <span class="key">Alt+drag</span> selects a rectangle (handy for columns of <span class="key">show</span> output), <span class="key">Shift+click</span> extends a selection, the mouse wheel scrolls inside <span class="key">less</span> and <span class="key">man</span>, and touchpads scroll smoothly</li>
+      <li><span class="bullets__mark">·</span> <strong>80-column telnet mode</strong>: lock a telnet tab to 80 columns for BBS art and legacy menus that assume it</li>
+    </ul>
+
+    <h2>hover previews on the overview ruler</h2>
+    <p>the annotated scrollbar beside the terminal also gained interactive previews. hover anywhere along the ruler to see that line's text, when it arrived and how long ago, plus the search matches, bookmarks and highlight hits around it — then click to jump straight there. rewind and recording playback now carry command marks too, and in split layouts the ruler dims quietly in unfocused panes.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">overview ruler — search matches and highlight marks beside router logs</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-ruler-shot" aria-label="Enlarge the overview ruler screenshot">
+          <img src="../assets/ruler.png" alt="Overview ruler beside a router log with 45 search matches marked along the scrollbar" width="1376" height="912" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-ruler-shot" popover aria-label="Enlarged overview ruler screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-ruler-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/ruler.png" alt="Overview ruler beside a router log with 45 search matches marked along the scrollbar" width="1376" height="912">
+      </div>
+      <figcaption class="frame__caption">search hits, bookmarks, command exit marks and keyword highlights mapped across the entire scrollback</figcaption>
+    </figure>
+
+    <div class="post-callout">
+      <strong>full changelog</strong>
+      <span>see the GitHub release for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.18.0">v0.18.0</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="command-history-compare-and-narrow-windows.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">searchable command history, compare runs and narrow windows</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="resesh-agent-shared-logins-and-osc-7501.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">the resesh agent, shared logins and osc 7501 status</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

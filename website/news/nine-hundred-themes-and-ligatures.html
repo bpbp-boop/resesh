@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>900 bundled themes, programming ligatures and login tidy-up — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/nine-hundred-themes-and-ligatures.html">
+<meta name="description" content="Separate light and dark themes from around 900 bundled iTerm2-Color-Schemes, programming ligatures aligned to the terminal grid, Brotli-compressed rewind, and Tidy up logins.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/nine-hundred-themes-and-ligatures.html">
+<meta property="og:title" content="900 bundled themes, programming ligatures and login tidy-up — resesh">
+<meta property="og:description" content="Follow Windows light/dark mode across ~900 bundled themes, draw ligatures on the cell grid, compress rewind history and group existing logins into identities.">
+<meta property="og:image" content="https://resesh.net/assets/themes-poster.jpg">
+<meta property="article:published_time" content="2026-11-10">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+<script src="../videos.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-11-10</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-11-10">10 november 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.31.0">v0.30.0 – v0.31.0</a>
+    <span>themes · ligatures · identities</span>
+  </div>
+  <h1 class="post-title">900 bundled themes, programming ligatures and login tidy-up</h1>
+  <p class="page-head__lede">v0.30 and v0.31 brought a searchable gallery of ~900 bundled colour schemes with separate light and dark picks, cell-aligned ligatures, compressed rewind history, and a tidy-up assistant for older sessions' logins.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>a theme gallery built for browsing</h2>
+    <p>Settings › Theme now lets you choose either <strong>System</strong> — picking one theme for Windows Light mode and another for Dark mode — or <strong>Theme</strong> to keep a single palette all day. alongside resesh's built-in themes, around 900 palettes from <a href="https://github.com/mbadolato/iTerm2-Color-Schemes">iTerm2-Color-Schemes</a> are bundled directly in the app.</p>
+    <p>every preview card renders sample log output using your own keyword highlighting rules, so you see what real device output will look like before clicking. in <span class="key">v0.31.0</span> the sideways carousels became a virtualised wrapping grid with category tabs (traditional, cool, warm, pastel, vivid, retro, high contrast), A–Z sorting and a per-category shuffle that never moves your active theme. you can also choose whether the theme tints just the accent, every control in the window, or leaves Windows' standard colours alone.</p>
+
+    <figure class="post-figure">
+      <div class="frame frame--shadow">
+        <div class="frame__bar">
+          <span class="frame__lights"><span></span><span></span><span></span></span>
+          <span>settings › theme — searching and switching live across themes</span>
+        </div>
+        <video src="../assets/themes.mp4" poster="../assets/themes-poster.jpg" width="1280" height="960" autoplay loop muted playsinline preload="metadata" data-demo aria-label="Browsing and applying bundled themes live in resesh"></video>
+      </div>
+      <figcaption class="frame__caption">theme changes apply immediately to open terminals, tabs and panes without rebuilding the window</figcaption>
+    </figure>
+
+    <div class="post-figure--pair">
+      <div class="frame">
+        <div class="frame__bar">light theme — split view</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-light-shot" aria-label="Enlarge the light theme screenshot">
+          <img src="../assets/screenshot-light.png" alt="Resesh in a light theme showing the session tree beside split router and bastion terminals" width="1906" height="1073" loading="lazy">
+        </button>
+      </div>
+      <div class="frame">
+        <div class="frame__bar">amber theme — split view</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-amber-shot" aria-label="Enlarge the amber theme screenshot">
+          <img src="../assets/screenshot-amber.png" alt="Resesh in an amber dark theme showing the session tree beside split router and bastion terminals" width="1906" height="1073" loading="lazy">
+        </button>
+      </div>
+    </div>
+    <div class="screenshot-popover" id="post-light-shot" popover aria-label="Enlarged light theme screenshot">
+      <button class="screenshot-popover__close" type="button" popovertarget="post-light-shot" popovertargetaction="hide">close</button>
+      <img src="../assets/screenshot-light.png" alt="Resesh in a light theme showing the session tree beside split router and bastion terminals" width="1906" height="1073">
+    </div>
+    <div class="screenshot-popover" id="post-amber-shot" popover aria-label="Enlarged amber theme screenshot">
+      <button class="screenshot-popover__close" type="button" popovertarget="post-amber-shot" popovertargetaction="hide">close</button>
+      <img src="../assets/screenshot-amber.png" alt="Resesh in an amber dark theme showing the session tree beside split router and bastion terminals" width="1906" height="1073">
+    </div>
+
+    <h2>programming ligatures and libghostty-vt 1.0</h2>
+    <p><span class="key">v0.30.0</span> updated the terminal engine to <span class="key">libghostty-vt 1.0</span>, its first stable-interface release, and <span class="key">v0.31.0</span> taught the DirectWrite renderer to shape programming ligatures (<span class="key">-&gt;</span>, <span class="key">!=</span>, <span class="key">===</span> and friends) in fonts such as Cascadia Code, Fira Code and JetBrains Mono while keeping every character aligned to whole terminal columns. frame drawing also cut redundant copies and waits so busy, colourful screens paint faster and keystrokes echo sooner.</p>
+
+    <h2>tidy up logins and compressed rewind</h2>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> <strong>Tidy up logins</strong> in Settings › Identities &amp; Keys scans SSH sessions saved before identities existed, compares saved passwords in memory via a per-process HMAC, and proposes shared identities and folder assignments — moving shared passwords cleanly without touching anything that fails to read</li>
+      <li><span class="bullets__mark">·</span> <strong>Brotli-compressed rewind</strong> fits several times more live terminal history inside the same memory budget and keeps memory strictly bounded during floods</li>
+      <li><span class="bullets__mark">·</span> <strong>quieter settings</strong>: rows are more compact, helper taglines are gone, and the Settings tab shows which section is open</li>
+      <li><span class="bullets__mark">·</span> <strong>background launch</strong>: <span class="key">--background</span> opens windows behind everything without stealing focus for automated checks</li>
+    </ul>
+
+    <div class="post-callout">
+      <strong>full changelogs</strong>
+      <span>see the GitHub releases for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.30.0">v0.30.0</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.31.0">v0.31.0</a> (plus Windows App SDK 2.6.5 in <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.31.2">v0.31.2</a>).</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="serial-consoles-safe-paste-and-ssh-algorithms.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">serial consoles, safe paste and ssh algorithm controls</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="commit-confirmed-and-pane-safety.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">commit confirmed countdowns, tagged pane frames and terminal reset</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>
