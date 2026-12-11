@@ -124,6 +124,8 @@ test("split-only shortcuts leave Alt+Arrow to the shell in an unsplit window", (
 
 test("Shift+Enter still sends ESC CR on the normal buffer", () => {
   assert.match(ghostty, /!_commandBuffer!\.IsAlternate/);
+  assert.match(ghostty, /GhosttyNative\.rvt_kitty_flags\(_term\) == 0/);
+  assert.match(ghostty, /GhosttyNative\.rvt_modify_other_keys_state_2\(_term\) == 0/);
   assert.ok(ghostty.includes("SendUserInput([0x1B, 0x0D]);"));
 });
 

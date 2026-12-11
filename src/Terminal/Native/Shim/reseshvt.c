@@ -22,7 +22,7 @@ __declspec(dllimport) uint64_t __stdcall GetTickCount64(void);
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(int64_t* count);
 __declspec(dllimport) int __stdcall QueryPerformanceFrequency(int64_t* frequency);
 
-#define RVT_ABI_VERSION 12
+#define RVT_ABI_VERSION 13
 
 // ---- events -------------------------------------------------------------------------------
 
@@ -504,6 +504,8 @@ RVT_API RvtTerm* rvt_new(uint16_t cols, uint16_t rows, size_t scrollback_lines, 
   ghostty_terminal_set(t->term, GHOSTTY_TERMINAL_OPT_XTVERSION, (const void*)on_xtversion);
   ghostty_terminal_set(t->term, GHOSTTY_TERMINAL_OPT_SIZE, (const void*)on_size);
   ghostty_terminal_set(t->term, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void*)on_render_hold);
+  bool track_last_cell = true;
+  ghostty_mouse_encoder_set(t->mouse, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &track_last_cell);
   ghostty_terminal_compression_activity(t->term, &t->compress_activity);
   return t;
 }
@@ -1090,6 +1092,16 @@ RVT_API int rvt_kitty_flags(RvtTerm* t) {
   ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
   unlock(t);
   return flags;
+}
+
+// 1 when the program enabled xterm modifyOtherKeys state 2 (CSI > 4 ; 2 m).
+RVT_API int rvt_modify_other_keys_state_2(RvtTerm* t) {
+  if (!t) return 0;
+  bool enabled = false;
+  lock(t);
+  ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2, &enabled);
+  unlock(t);
+  return enabled ? 1 : 0;
 }
 
 // Focus in/out report (CSI I / CSI O) when the program enabled mode 1004; 0 otherwise.

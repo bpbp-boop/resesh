@@ -1220,10 +1220,11 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         // Shift+Enter sends ESC CR (Meta+Enter), the newline chord Claude Code and similar
         // prompts read in legacy keyboard mode (terminal.html does the same). Full-screen
         // programs keep plain Enter, and a program that enabled the kitty keyboard protocol
-        // gets the encoder's exact Shift+Enter instead.
+        // or modifyOtherKeys state 2 gets the encoder's exact Shift+Enter instead.
         if (args.Key == VirtualKey.Enter && shift && !control && !alt
             && RefreshCommands() is not null && !_commandBuffer!.IsAlternate
-            && GhosttyNative.rvt_kitty_flags(_term) == 0)
+            && GhosttyNative.rvt_kitty_flags(_term) == 0
+            && GhosttyNative.rvt_modify_other_keys_state_2(_term) == 0)
         {
             args.Handled = true;
             SuppressCharactersOf(virtualKey, scanCode);
@@ -1630,7 +1631,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         if (_buttonsDown != 0 || (ReportsMouse(args) && !_selecting))
         {
             UpdateHoverLink(null);
-            SendMouse(GhosttyNative.MouseMotion, 0, args);
+            SendMouse(GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(_buttonsDown), args);
             return;
         }
         if (!_selecting)

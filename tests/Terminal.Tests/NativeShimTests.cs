@@ -238,6 +238,17 @@ public sealed class NativeShimTests
                 Assert.Equal(1, GhosttyNative.rvt_kitty_flags(term));
                 n = GhosttyNative.rvt_encode_key(term, 'C', GhosttyNative.ModCtrl, GhosttyNative.KeyPress, null, 0, 'c', p, (nuint)buf.Length);
                 Assert.Equal("\x1b[99;5u", Encoding.ASCII.GetString(buf, 0, n));
+                Write(term, "\x1b[<u");
+                Assert.Equal(0, GhosttyNative.rvt_kitty_flags(term));
+
+                // modifyOtherKeys state 2 (CSI > 4 ; 2 m) is reported and encodes Shift+Enter as CSI 27;2;13~.
+                Assert.Equal(0, GhosttyNative.rvt_modify_other_keys_state_2(term));
+                Write(term, "\x1b[>4;2m");
+                Assert.Equal(1, GhosttyNative.rvt_modify_other_keys_state_2(term));
+                n = GhosttyNative.rvt_encode_key(term, 0x0D, GhosttyNative.ModShift, GhosttyNative.KeyPress, null, 0, 0x0D, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[27;2;13~", Encoding.ASCII.GetString(buf, 0, n));
+                Write(term, "\x1b[>4;0m");
+                Assert.Equal(0, GhosttyNative.rvt_modify_other_keys_state_2(term));
 
                 // Unmapped VK returns -1.
                 Assert.Equal(-1, GhosttyNative.rvt_encode_key(term, 0xFF, 0, GhosttyNative.KeyPress, null, 0, 0, p, (nuint)buf.Length));
@@ -260,6 +271,42 @@ public sealed class NativeShimTests
                 n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseRelease, 1, 0, 20f, 36f, 0, p, (nuint)buf.Length);
                 Assert.True(n > 0);
                 Assert.Equal("\x1b[<0;3;3m", Encoding.ASCII.GetString(buf, 0, n));
+
+                // Button-event motion (DECSET 1002 + 1006): same-cell motion is deduplicated,
+                // moving to a new cell reports the held button once, and SGR-Pixels (1016) still reports every pixel move.
+                Assert.Equal(0, GhosttyNative.MouseMotionButton(0));
+                Assert.Equal(1, GhosttyNative.MouseMotionButton(1u << 1));
+                Assert.Equal(2, GhosttyNative.MouseMotionButton(1u << 2));
+                Assert.Equal(3, GhosttyNative.MouseMotionButton(1u << 3));
+                Assert.Equal(1, GhosttyNative.MouseMotionButton((1u << 1) | (1u << 2)));
+                Assert.Equal(3, GhosttyNative.MouseMotionButton((1u << 2) | (1u << 3)));
+
+                Write(term, "\x1b[?1002h\x1b[?1006h");
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MousePress, 1, 0, 20f, 36f, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[<0;3;3M", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(1u << 1), 0, 21f, 37f, 1, p, (nuint)buf.Length);
+                Assert.Equal(0, n);
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(1u << 1), 0, 28f, 36f, 1, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[<32;4;3M", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(1u << 1), 0, 29f, 36f, 1, p, (nuint)buf.Length);
+                Assert.Equal(0, n);
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(1u << 3), 0, 36f, 36f, 1, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[<33;5;3M", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(1u << 2), 0, 44f, 36f, 1, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[<34;6;3M", Encoding.ASCII.GetString(buf, 0, n));
+
+                // Any-event motion (DECSET 1003 + 1006): hover motion without buttons deduplicates by cell too.
+                Write(term, "\x1b[?1003h\x1b[?1006h");
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(0), 0, 29f, 36f, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[<35;4;3M", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(0), 0, 30f, 36f, 0, p, (nuint)buf.Length);
+                Assert.Equal(0, n);
+
+                Write(term, "\x1b[?1016h");
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, 0, 0, 30f, 36f, 0, p, (nuint)buf.Length);
+                Assert.True(n > 0);
+                n = GhosttyNative.rvt_encode_mouse(term, GhosttyNative.MouseMotion, 0, 0, 31f, 36f, 0, p, (nuint)buf.Length);
+                Assert.True(n > 0);
             }
         }
         finally
@@ -400,6 +447,7 @@ public sealed class NativeShimTests
         Assert.Equal(GhosttyNative.CompressDone, GhosttyNative.rvt_compress(IntPtr.Zero));
         Assert.Equal(0ul, GhosttyNative.rvt_resident_bytes(IntPtr.Zero));
         Assert.Equal(0, GhosttyNative.rvt_kitty_flags(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_modify_other_keys_state_2(IntPtr.Zero));
         Assert.Equal(0, GhosttyNative.rvt_mouse_tracking(IntPtr.Zero));
         Assert.Equal(0, GhosttyNative.rvt_bracketed_paste(IntPtr.Zero));
         Assert.Equal(-1, GhosttyNative.rvt_select(IntPtr.Zero, 0, 0, 0, 0));

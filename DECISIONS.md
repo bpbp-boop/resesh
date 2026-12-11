@@ -3287,3 +3287,23 @@ directly:
      `InputReceived` to `(_backend ?? _outputBackend)?.Write(data)` so `libghostty-vt`'s reply
      reaches `OpenConsole.exe` immediately instead of being dropped (which would otherwise cause
      `OpenConsole.exe` to consume the first child `DA1` reply).
+
+## 2026-12-11 - libghostty-vt 1.1.0, modifyOtherKeys state 2, and mouse last-cell dedup
+- Moved the terminal pin in `eng/ghostty-vt.json` from `1.0.2` to `1.1.0` (`vt-1.1.0`, commit
+  `58deb5fb`) with updated x64 and ARM64 Windows SDK SHA-256 hashes, and bumped `reseshvt` ABI
+  from 12 to 13.
+- `rvt_new` now enables `GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL` on the mouse encoder.
+  Since 1.0.2, `ghostty_mouse_encoder_set_from_terminal` and unchanged `OPT_SIZE` updates
+  preserve the remembered cell (and SGR-Pixels ignores it), so same-cell motion events are
+  deduplicated instead of flooding tracking programs over SSH.
+- `NativeTerminalSurface.OnPointerMoved` now passes `GhosttyNative.MouseMotionButton(_buttonsDown)`
+  instead of `0` while dragging. Previously `libghostty-vt`'s button-event mode (`DECSET 1002`)
+  dropped drag motion with no button id, and any-event mode (`DECSET 1003`) reported drags as
+  buttonless hover (`35`) instead of dragging the held button (`32`–`34`).
+- Added `rvt_modify_other_keys_state_2` backed by 1.1.0's
+  `GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2`. `NativeTerminalSurface.OnKeyDown` now
+  skips its legacy `Shift+Enter -> ESC CR` rewrite when either Kitty keyboard flags or
+  `modifyOtherKeys` state 2 is active, letting `rvt_encode_key` emit `CSI 27;2;13~` instead.
+- `win32-input-mode` (mode 9001 / `GhosttyKeyEventWin32`) is deliberately deferred to a
+  separate change so the library bump stays low-risk and ConPTY key-up/IME/dead-key routing
+  can be verified on its own.

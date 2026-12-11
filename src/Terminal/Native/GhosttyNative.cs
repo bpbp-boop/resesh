@@ -44,7 +44,7 @@ internal static unsafe partial class GhosttyNative
 {
     public const int CompressDone = 0, CompressPending = 1, CompressWait = 2;
     private const string Library = "reseshvt";
-    private const int ExpectedAbi = 12;
+    private const int ExpectedAbi = 13;
 
     private static readonly Lazy<string?> LoadError = new(Load);
 
@@ -96,6 +96,7 @@ internal static unsafe partial class GhosttyNative
     public static partial int rvt_encode_key(IntPtr term, int virtualKey, int mods, int action, byte* utf8, nuint utf8Length,
         uint unshifted, byte* output, nuint capacity);
     [LibraryImport(Library)] public static partial int rvt_kitty_flags(IntPtr term);
+    [LibraryImport(Library)] public static partial int rvt_modify_other_keys_state_2(IntPtr term);
     [LibraryImport(Library)] public static partial int rvt_focus(IntPtr term, int focused, byte* output, nuint capacity);
     [LibraryImport(Library)] public static partial int rvt_mouse_tracking(IntPtr term);
     [LibraryImport(Library)]
@@ -127,6 +128,13 @@ internal static unsafe partial class GhosttyNative
     public const int ModShift = 1, ModCtrl = 2, ModAlt = 4, ModSuper = 8;
     public const int KeyRelease = 0, KeyPress = 1, KeyRepeat = 2;
     public const int MousePress = 0, MouseRelease = 1, MouseMotion = 2;
+
+    /// <summary>Held button to report on a mouse motion event (1 left, 3 middle, 2 right; 0 when none).</summary>
+    public static int MouseMotionButton(uint buttonsDown) =>
+        (buttonsDown & (1u << 1)) != 0 ? 1
+        : (buttonsDown & (1u << 3)) != 0 ? 3
+        : (buttonsDown & (1u << 2)) != 0 ? 2
+        : 0;
     /// <summary>GHOSTTY_MOUSE_SHAPE_TEXT: what a terminal reports until a program sends OSC 22.</summary>
     public const byte MouseShapeText = 8;
 }
