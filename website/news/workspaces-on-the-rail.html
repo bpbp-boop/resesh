@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>workspaces on the rail, tab zoom and background connections — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/workspaces-on-the-rail">
+<meta name="description" content="Saved workspaces sit on the left rail and stay connected in the background when you switch, alongside tab zoom, Crimson themed tabs, monochrome icons and scrollback compression.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/workspaces-on-the-rail">
+<meta property="og:title" content="workspaces on the rail, tab zoom and background connections — resesh">
+<meta property="og:description" content="One-click workspace switching on the left rail without disconnecting tabs, Ctrl+Shift+Z tab zoom, Crimson tabs, a unified icon picker and 100+ fps output rendering.">
+<meta property="og:image" content="https://resesh.net/assets/workspace.png">
+<meta property="article:published_time" content="2026-10-29">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-10-29</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-10-29">29 october 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.24.0">v0.21.0 – v0.25.0</a>
+    <span>workspaces · zoom · icons</span>
+  </div>
+  <h1 class="post-title">workspaces on the rail, tab zoom and background connections</h1>
+  <p class="page-head__lede">switching between a change window, a peering review and a lab no longer tears down your connections — each saved workspace now lives on the left rail and stays live in the background.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>workspaces on the left rail</h2>
+    <p>in <span class="key">v0.24.0</span> every saved workspace became a button on the left rail, with <strong>Home</strong> holding tabs outside any workspace. click a button or press <span class="key">Ctrl+Shift+1</span>–<span class="key">9</span> to switch, and the workspace you leave stays connected in the background rather than closing its sessions.</p>
+    <p>a dot on a background workspace button lets you know when it has unseen output, a dropped connection, or a coding agent waiting for you; hovering the button shows its name, shortcut and state at once, and middle-clicking closes it. saving is now explicit too — a tab opened in passing never overwrites your saved layout until you choose <strong>Save workspace</strong>, and unsaved changes survive restarts until you save or revert them.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">workspaces — four saved workspaces on the rail beside a three-pane change window</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-workspace-shot" aria-label="Enlarge the workspaces screenshot">
+          <img src="../assets/workspace.png" alt="Workspaces pane and left rail with four saved workspaces beside three split terminals: syd-pe-01, syd-pe-02 and syd-bastion-01" width="1906" height="1073">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-workspace-shot" popover aria-label="Enlarged workspaces screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-workspace-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/workspace.png" alt="Workspaces pane and left rail with four saved workspaces beside three split terminals: syd-pe-01, syd-pe-02 and syd-bastion-01" width="1906" height="1073">
+      </div>
+      <figcaption class="frame__caption">switch between saved split layouts without dropping ssh sessions; the active workspace reopens at startup</figcaption>
+    </figure>
+
+    <h2>tab zoom, themed tabs and smoother panes</h2>
+    <p>across <span class="key">v0.21.0</span>–<span class="key">v0.23.0</span> we also reworked how split panes, tabs and fonts behave day to day:</p>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> <strong>tab zoom</strong> (<span class="key">Ctrl+Shift+Z</span>): expand one split pane to fill the whole window, then press it again to put every tab back in its pane at the exact sizes and selections it had</li>
+      <li><span class="bullets__mark">·</span> <strong>move tabs between panes</strong>: <span class="key">Alt+Shift+Arrow</span> moves the active tab into the neighbouring split group; terminals no longer flash black for a frame when panes resize</li>
+      <li><span class="bullets__mark">·</span> <strong>themed tabs and Crimson</strong>: a session's theme override colours its tab as well as its terminal — including a new deep wine-red Crimson theme designed for production hosts</li>
+      <li><span class="bullets__mark">·</span> <strong>font picker &amp; fallbacks</strong>: Settings splits terminal font and fallback fonts (so choosing a font keeps your Nerd Font fallbacks intact), with a drop-down showing each installed monospaced font in its own typeface</li>
+      <li><span class="bullets__mark">·</span> <strong>unified monochrome icons</strong>: workspaces and sessions share one searchable icon picker with brand icons for databases, containers, clouds and network gear plus 23 generic hardware icons (switches, patch panels, console servers, UPSes, VPN concentrators)</li>
+    </ul>
+
+    <h2>scrollback compression and faster output floods</h2>
+    <p><span class="key">v0.22.0</span> introduced background scrollback compression (20,000 lines of coloured log output dropped from ~21 MB to under 1 MB) alongside Kitty clipboard write support and faster parsing. in <span class="key">v0.25.0</span>, rendering moved off the UI thread, highlight ruler indexing moved to the background, and colour emoji started drawing from a cache — taking full-screen log floods from single digits to well over 100 fps while typing and resizing stay responsive.</p>
+
+    <div class="post-callout">
+      <strong>full changelogs</strong>
+      <span>see the GitHub releases for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.21.0">v0.21.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.22.0">v0.22.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.23.0">v0.23.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.24.0">v0.24.0</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.25.0">v0.25.0</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="jump-hosts-tunnels-and-native-aot.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">jump hosts, port forwarding and a quarter-second launch</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="serial-consoles-safe-paste-and-ssh-algorithms.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">serial consoles, safe paste and ssh algorithm controls</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

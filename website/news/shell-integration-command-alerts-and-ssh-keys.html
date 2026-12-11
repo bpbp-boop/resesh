@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shell integration, finished-command alerts and shared ssh keys — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/shell-integration-command-alerts-and-ssh-keys">
+<meta name="description" content="Opt-in shell integration for bash, zsh, fish and PowerShell, explicit finished-command notifications, shared SSH key imports from SecureCRT, PuTTY and OpenSSH, and vendor favicons.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/shell-integration-command-alerts-and-ssh-keys">
+<meta property="og:title" content="shell integration, finished-command alerts and shared ssh keys — resesh">
+<meta property="og:description" content="Arm a one-shot bell for a running command, import shared SSH keys across SecureCRT, PuTTY and OpenSSH, and manage persistent remote shells cleanly.">
+<meta property="og:image" content="https://resesh.net/assets/notify.png">
+<meta property="article:published_time" content="2026-09-17">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-09-17</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-09-17">17 september 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.12.0">v0.11.0 – v0.13.0</a>
+    <span>shell integration · alerts · ssh keys</span>
+  </div>
+  <h1 class="post-title">shell integration, finished-command alerts and shared ssh keys</h1>
+  <p class="page-head__lede">three September releases made long-running commands easier to watch, brought shared SSH key imports across SecureCRT, PuTTY and OpenSSH, and tightened persistent remote shell management.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>optional shell integration and the one-shot bell</h2>
+    <p>rather than guessing when a build or Ansible playbook finishes — or silently injecting scripts into network routers — shell integration in resesh is strictly opt-in per local profile or SSH session. when turned on for bash, zsh, fish or PowerShell, bundled hooks emit <span class="key">OSC 133</span> command marks, exit codes and current-directory updates without editing your dotfiles.</p>
+    <p>paired with that is an explicit <strong>command completion bell</strong>. click the bell beside a running tab (or trigger it from the command palette) to arm one notification for that single command. if you switch away, Windows notifies you when it ends and clicking the toast jumps straight back to that command's output. later commands never arm automatically, so you only get alerted when you asked for it.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">command alert — bell armed while deploy.sh runs on lab-automation-01</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-notify-shot" aria-label="Enlarge the command completion alert screenshot">
+          <img src="../assets/notify.png" alt="deploy.sh running on lab-automation-01 with the blue bell button enabled beside the tab" width="650" height="208">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-notify-shot" popover aria-label="Enlarged command completion alert screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-notify-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/notify.png" alt="deploy.sh running on lab-automation-01 with the blue bell button enabled beside the tab" width="650" height="208">
+      </div>
+      <figcaption class="frame__caption">one-shot notification per running command; foreground completions stay quiet with a result tooltip</figcaption>
+    </figure>
+
+    <h2>shared ssh keys and cleaner imports</h2>
+    <p>private keys are managed as named shared entries in resesh, complete with SHA-256 fingerprints, path repair and Credential Manager passphrase storage. in <span class="key">v0.11.0</span> the importers learned to pull private key references from SecureCRT (including global and personal key settings), PuTTY and OpenSSH <span class="key">~/.ssh/config</span>, linking imported sessions to shared key entries and flagging any missing key files in the review tree before anything is added.</p>
+
+    <div class="post-figure--pair">
+      <div class="frame">
+        <div class="frame__bar">ssh keys — named key registry with fingerprints</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-keys-shot" aria-label="Enlarge the SSH key registry screenshot">
+          <img src="../assets/keys.png" alt="SSH key registry listing a named private key with its path and SHA-256 fingerprint" width="624" height="284" loading="lazy">
+        </button>
+      </div>
+      <div class="frame">
+        <div class="frame__bar">import review — securecrt sessions in a folder tree</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-import-shot" aria-label="Enlarge the SecureCRT import review screenshot">
+          <img src="../assets/import.png" alt="Import from SecureCRT previewing five SSH and telnet sessions grouped in folders before import" width="916" height="560" loading="lazy">
+        </button>
+      </div>
+    </div>
+    <div class="screenshot-popover" id="post-keys-shot" popover aria-label="Enlarged SSH key registry screenshot">
+      <button class="screenshot-popover__close" type="button" popovertarget="post-keys-shot" popovertargetaction="hide">close</button>
+      <img src="../assets/keys.png" alt="SSH key registry listing a named private key with its path and SHA-256 fingerprint" width="624" height="284">
+    </div>
+    <div class="screenshot-popover" id="post-import-shot" popover aria-label="Enlarged SecureCRT import review screenshot">
+      <button class="screenshot-popover__close" type="button" popovertarget="post-import-shot" popovertargetaction="hide">close</button>
+      <img src="../assets/import.png" alt="Import from SecureCRT previewing five SSH and telnet sessions grouped in folders before import" width="916" height="560">
+    </div>
+
+    <h2>persistent shell policy and crisp vendor icons</h2>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> <strong>"When earlier shells are running"</strong> (<span class="key">v0.13.0</span>): choose per connection whether to resume or ask, always start a fresh shell, or end detached shells first — paired with a Remote Sessions manager showing each shell's folder and running program</li>
+      <li><span class="bullets__mark">·</span> <strong>incremental highlighting</strong> (<span class="key">v0.12.0</span>): highlight rules track rows as scrollback trims instead of rebuilding unchanged decorations on every line of <span class="key">journalctl -f</span></li>
+      <li><span class="bullets__mark">·</span> <strong>sharp network vendor icons</strong>: Nokia, Juniper and Cisco wordmarks that blurred at tree size were replaced with compact vendor favicons, and Arista and VyOS gained their own icons</li>
+    </ul>
+
+    <div class="post-callout">
+      <strong>full changelogs</strong>
+      <span>see the GitHub releases for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.11.0">v0.11.0</a>, <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.12.0">v0.12.0</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.13.0">v0.13.0</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="introducing-resesh-recording-rewind-and-sftp.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">introducing resesh: split panes, highlighting, sftp and instant rewind</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="telnet-consoles-shortcuts-and-coding-agents.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">telnet consoles, keyboard shortcuts and coding agents over ssh</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>
