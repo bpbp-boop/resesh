@@ -63,16 +63,16 @@ public sealed class Win32KeyInputTests
     public void PressedKeys_ReleasesOnlyRecordedKeysAndDrainsOnFocusLoss()
     {
         var input = new Win32KeyInput();
-        Assert.False(input.TryRelease('A', out _));
+        Assert.False(input.TryRelease('A', 0x1E, false, out _));
 
         var keyA = new Win32PressedKey('A', 0x1E, false, true, 'a', "a", 'a');
         var keyShift = new Win32PressedKey(0x10, 0x2A, false, true, 0, "", 0);
         input.RecordPress(keyA);
         input.RecordPress(keyShift);
 
-        Assert.True(input.TryRelease('A', out var released));
+        Assert.True(input.TryRelease('A', 0x1E, false, out var released));
         Assert.Equal(keyA, released);
-        Assert.False(input.TryRelease('A', out _));
+        Assert.False(input.TryRelease('A', 0x1E, false, out _));
 
         // Focus loss drains still-held keys and resets dead-key state.
         input.NoteDeadKey();
@@ -81,6 +81,38 @@ public sealed class Win32KeyInputTests
         Assert.Equal([keyShift], held);
         Assert.False(input.PendingDeadKey);
         Assert.Empty(input.DrainAll());
+    }
+
+    [Fact]
+    public void PressedKeys_TracksMainAndKeypadEnterAndLeftRightModifiersSeparately()
+    {
+        var input = new Win32KeyInput();
+        var mainEnter = new Win32PressedKey(0x0D, 0x1C, false, true, '\r', "", '\r');
+        var keypadEnter = new Win32PressedKey(0x0D, 0x1C, true, true, '\r', "", '\r');
+        input.RecordPress(mainEnter);
+        input.RecordPress(keypadEnter);
+
+        Assert.True(input.TryRelease(0x0D, 0x1C, false, out var releasedMain));
+        Assert.Equal(mainEnter, releasedMain);
+        Assert.False(input.TryRelease(0x0D, 0x1C, false, out _));
+        Assert.True(input.TryRelease(0x0D, 0x1C, true, out var releasedKeypad));
+        Assert.Equal(keypadEnter, releasedKeypad);
+
+        var leftShift = new Win32PressedKey(0x10, 0x2A, false, true, 0, "", 0);
+        var rightShift = new Win32PressedKey(0x10, 0x36, false, true, 0, "", 0);
+        input.RecordPress(leftShift);
+        input.RecordPress(rightShift);
+
+        Assert.True(input.TryRelease(0x10, 0x2A, false, out var releasedLeft));
+        Assert.Equal(leftShift, releasedLeft);
+        Assert.True(input.TryRelease(0x10, 0x36, false, out var releasedRight));
+        Assert.Equal(rightShift, releasedRight);
+
+        // Synthetic release with scanCode 0 matches by (VK, Extended).
+        input.RecordPress(keypadEnter);
+        Assert.False(input.TryRelease(0x0D, 0, false, out _));
+        Assert.True(input.TryRelease(0x0D, 0, true, out var synthetic));
+        Assert.Equal(keypadEnter, synthetic);
     }
 
     [Fact]
@@ -99,6 +131,6 @@ public sealed class Win32KeyInputTests
         input.RecordPress(new Win32PressedKey('X', 0x2D, false, true, 'x', "x", 'x'));
         input.Clear();
         Assert.False(input.PendingDeadKey);
-        Assert.False(input.TryRelease('X', out _));
+        Assert.False(input.TryRelease('X', 0x2D, false, out _));
     }
 }

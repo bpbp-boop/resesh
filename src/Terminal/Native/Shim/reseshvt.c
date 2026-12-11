@@ -1079,10 +1079,13 @@ static GhosttyKey key_from_vk_ex(int vk, uint16_t scan_code, bool extended) {
   }
 }
 
-static bool win32_input_active_locked(RvtTerm* t) {
+static bool win32_mode_enabled_locked(RvtTerm* t) {
   GhosttyTerminalModeConfig mode = { GHOSTTY_MODE_WIN32_INPUT, false };
-  if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODE, &mode) != GHOSTTY_SUCCESS || !mode.value)
-    return false;
+  return ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODE, &mode) == GHOSTTY_SUCCESS && mode.value;
+}
+
+static bool win32_input_active_locked(RvtTerm* t) {
+  if (!win32_mode_enabled_locked(t)) return false;
   uint8_t kitty = 0;
   ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty);
   if (kitty != 0) return false;
@@ -1115,25 +1118,39 @@ RVT_API int rvt_encode_key(RvtTerm* t, int vk, int mods, int action, const char*
   return r == GHOSTTY_SUCCESS ? (int)written : 0;
 }
 
-// Encodes a key event with Windows key metadata (GhosttyKeyEventWin32). When win32-input-mode
-// (mode 9001) is active without Kitty keyboard flags or modifyOtherKeys state 2, encodes as
-// win32-input-mode (CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _); otherwise falls back to standard
-// terminal key encoding. Returns bytes written, 0 when the key produces nothing, or -1 for an
-// unmapped key outside win32-input-mode.
+// Encodes a key event with Windows key metadata (GhosttyKeyEventWin32). When force_win32 is 0,
+// uses win32-input-mode only when mode 9001 is set and neither Kitty flags nor modifyOtherKeys
+// state 2 have taken precedence, otherwise falling back to standard encoding. When force_win32
+// is non-zero (used to pair releases with presses made before Kitty/modifyOtherKeys activated),
+// encodes as win32-input-mode whenever mode 9001 is still set on the terminal, or returns 0
+// when mode 9001 has been disabled. When used_win32 is non-null, writes 1 if win32-input-mode
+// was used and 0 otherwise.
 RVT_API int rvt_encode_key_win32(RvtTerm* t, int vk, uint16_t scan_code, int extended, int mods,
                                  int action, const char* utf8, size_t utf8_len, uint32_t unshifted,
-                                 int has_unicode_char, uint16_t unicode_char, uint8_t* out, size_t cap) {
+                                 int has_unicode_char, uint16_t unicode_char, int force_win32,
+                                 int* used_win32, uint8_t* out, size_t cap) {
+  if (used_win32) *used_win32 = 0;
   if (!t || !out || cap == 0) return 0;
   GhosttyKey key = key_from_vk_ex(vk, scan_code, extended != 0);
   size_t written = 0;
   lock(t);
-  bool win32_mode = win32_input_active_locked(t);
+  bool win32_mode = force_win32 != 0 ? win32_mode_enabled_locked(t) : win32_input_active_locked(t);
+  if (force_win32 != 0 && !win32_mode) {
+    unlock(t);
+    return 0;
+  }
   if (!win32_mode && key == GHOSTTY_KEY_UNIDENTIFIED) {
     unlock(t);
     return -1;
   }
   ghostty_key_encoder_set_from_terminal(t->keys, t->term);
   if (win32_mode) {
+    if (force_win32 != 0) {
+      GhosttyKittyKeyFlags no_kitty = GHOSTTY_KITTY_KEY_DISABLED;
+      bool no_mok2 = false;
+      ghostty_key_encoder_set(t->keys, GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS, &no_kitty);
+      ghostty_key_encoder_set(t->keys, GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2, &no_mok2);
+    }
     bool enabled = true;
     ghostty_key_encoder_set(t->keys, GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &enabled);
   }
@@ -1158,6 +1175,7 @@ RVT_API int rvt_encode_key_win32(RvtTerm* t, int vk, uint16_t scan_code, int ext
   ghostty_key_event_set_utf8(t->key, (GhosttyString){ NULL, 0 });
   ghostty_key_event_set_win32(t->key, (GhosttyKeyEventWin32){ 0 });
   unlock(t);
+  if (used_win32 && r == GHOSTTY_SUCCESS && win32_mode) *used_win32 = 1;
   return r == GHOSTTY_SUCCESS ? (int)written : 0;
 }
 

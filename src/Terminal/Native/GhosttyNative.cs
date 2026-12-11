@@ -98,7 +98,7 @@ internal static unsafe partial class GhosttyNative
     [LibraryImport(Library)]
     public static partial int rvt_encode_key_win32(IntPtr term, int virtualKey, ushort scanCode, int extended, int mods,
         int action, byte* utf8, nuint utf8Length, uint unshifted, int hasUnicodeChar, ushort unicodeChar,
-        byte* output, nuint capacity);
+        int forceWin32, int* usedWin32, byte* output, nuint capacity);
     [LibraryImport(Library)] public static partial int rvt_kitty_flags(IntPtr term);
     [LibraryImport(Library)] public static partial int rvt_modify_other_keys_state_2(IntPtr term);
     [LibraryImport(Library)] public static partial int rvt_win32_input(IntPtr term);

@@ -11,15 +11,20 @@ internal readonly record struct Win32PressedKey(
     string Utf8,
     uint UnshiftedCodepoint);
 
+/// <summary>Physical key identity for win32-input-mode press/release pairing: distinguishes
+/// keys that share a virtual key code, such as main vs keypad Enter (Extended) and left vs
+/// right Shift (ScanCode).</summary>
+internal readonly record struct Win32KeyId(ushort VirtualKey, ushort ScanCode, bool Extended);
+
 /// <summary>
-/// Tracks live win32-input-mode (mode 9001) key state for one terminal surface: which virtual
+/// Tracks live win32-input-mode (mode 9001) key state for one terminal surface: which physical
 /// keys were sent as presses (so KeyUp only releases keys the terminal actually received, never
-/// app shortcuts or focus-switch keys) and whether a dead key is pending composition through the
-/// hidden TextBox.
+/// app shortcuts, consumed Escape cancellations, or focus-switch keys) and whether a dead key
+/// is pending composition through the hidden TextBox.
 /// </summary>
 internal sealed class Win32KeyInput
 {
-    private readonly Dictionary<ushort, Win32PressedKey> _pressed = [];
+    private readonly Dictionary<Win32KeyId, Win32PressedKey> _pressed = [];
 
     public bool PendingDeadKey { get; private set; }
 
@@ -33,10 +38,25 @@ internal sealed class Win32KeyInput
         return true;
     }
 
-    public void RecordPress(Win32PressedKey key) => _pressed[key.VirtualKey] = key;
+    public void RecordPress(Win32PressedKey key) =>
+        _pressed[new Win32KeyId(key.VirtualKey, key.ScanCode, key.Extended)] = key;
 
-    public bool TryRelease(ushort virtualKey, out Win32PressedKey key) =>
-        _pressed.Remove(virtualKey, out key);
+    public bool TryRelease(ushort virtualKey, ushort scanCode, bool extended, out Win32PressedKey key)
+    {
+        if (_pressed.Remove(new Win32KeyId(virtualKey, scanCode, extended), out key))
+            return true;
+        // Synthetic KeyUp events may omit the scan code; fall back to the same (VK, Extended) pair.
+        if (scanCode == 0)
+        {
+            foreach (var id in _pressed.Keys)
+            {
+                if (id.VirtualKey == virtualKey && id.Extended == extended)
+                    return _pressed.Remove(id, out key);
+            }
+        }
+        key = default;
+        return false;
+    }
 
     /// <summary>Returns every key still held down and clears all state (focus loss, input lock).</summary>
     public Win32PressedKey[] DrainAll()

@@ -129,6 +129,12 @@ test("Shift+Enter still sends ESC CR on the normal buffer", () => {
   assert.ok(ghostty.includes("SendUserInput([0x1B, 0x0D]);"));
 });
 
+test("paced-paste cancellation recognizes Escape semantically and skips unmatched Win32 releases", () => {
+  const paste = read("src", "App", "Terminal", "TerminalTabView.Paste.cs");
+  assert.match(paste, /StopsPacedPaste\(byte\[\] data, bool isEscape\)[\s\S]*return isEscape \|\| data is \[0x1B\];/);
+  assert.match(ghostty, /if \(SendUserInput\([^\r\n]*isEscape: isEscape\) && usedWin32Key != 0\)\s*_win32Input\.RecordPress\(/);
+});
+
 test("the app hands the table to the terminals and runs forwarded shortcuts", () => {
   assert.match(read("src", "App", "App.xaml.cs"), /Resesh\.Terminal\.TerminalSurface\.Shortcuts = AppShortcuts\.ForTerminals\(\);/);
   assert.match(read("src", "App", "Terminal", "TerminalTabView.cs"), /_terminal\.ShortcutRequested \+= \(id, chord\) =>/);
