@@ -143,12 +143,12 @@ public sealed partial class TerminalTabView
 
     /// <summary>The surface's typed-input filter: a key stops a slow paste, and a lone Esc
     /// only stops it and is not sent.</summary>
-    private bool StopsPacedPaste(byte[] data)
+    private bool StopsPacedPaste(byte[] data, bool isEscape)
     {
         if (_pacedPaste is null)
             return false;
         CancelPacedPaste();
-        return data is [0x1B];
+        return isEscape || data is [0x1B];
     }
 
     private void CancelPacedPaste()
