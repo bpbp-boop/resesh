@@ -3307,3 +3307,35 @@ directly:
 - `win32-input-mode` (mode 9001 / `GhosttyKeyEventWin32`) is deliberately deferred to a
   separate change so the library bump stays low-risk and ConPTY key-up/IME/dead-key routing
   can be verified on its own.
+
+## 2026-12-11 - win32-input-mode (mode 9001) keyboard path
+- Sideloaded `OpenConsole.exe` (and remote Windows OpenSSH ConPTY sessions) emit `CSI ? 9001 h`
+  on startup and expect Windows `KEY_EVENT_RECORD` sequences (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`)
+  so PowerShell/PSReadLine and native Windows console apps receive lossless chords
+  (`Shift+Enter`, `Ctrl+Enter`, `Ctrl+Backspace`, `Ctrl+Space`, `Shift+Arrow`, `AltGr`, and
+  key-up events).
+- **Precedence (`reseshvt` ABI 14):** `rvt_win32_input` and `rvt_encode_key_win32` enable
+  `GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT` only when mode 9001 is set and neither Kitty keyboard
+  flags (`rvt_kitty_flags != 0`) nor `modifyOtherKeys` state 2 (`rvt_modify_other_keys_state_2 != 0`)
+  are active. Because ConPTY keeps mode 9001 on for the life of the console, programs running
+  inside it that opt into Kitty or `modifyOtherKeys` state 2 still receive those sequences
+  verbatim. Linux/macOS/network SSH, Telnet, and Serial sessions never enable mode 9001 and stay
+  on the existing input path.
+- **WinUI keyboard routing (`Win32KeyInput` + `NativeTerminalSurface`):**
+  - App shortcuts (`TryHandleShortcut`) still win before encoding.
+  - `PreviewKeyUp` (replacing bubbling `KeyUp`, which `TextBox` can swallow) sends releases only
+    for keys recorded as pressed in `Win32KeyInput`, repeating the press's character/scan code
+    to match conhost. Focus loss, input lock, and unload drain held keys with synthetic
+    lock-only releases so `Alt+Tab` or opening Find never leaves a modifier stuck in ConPTY.
+  - Plain `Alt` chords use `TextFor(vk, scan, shift)` for `unicode_char` because `ToUnicodeEx`
+    with `VK_MENU` down returns empty while Windows `WM_SYSCHAR` carries the shifted character;
+    C0 control bytes and DEL stay in `unicode_char` but are kept out of `utf8` per `key/event.h`.
+  - Dead keys (`ToUnicodeEx` returning `< 0`), IME compositions (`_composing` / `VK_PROCESSKEY`),
+    emoji panel, dictation, and UIA `SetValue` continue through `_textInput` and arrive as plain
+    UTF-8, which ConPTY accepts alongside mode-9001 records.
+  - `FlushTextInput()` now runs before `_suppressedKey.KeyDown` and `_suppressedKey.KeyUp` so
+    rapid typing / 2-key rollover and quick taps never let a pending `WM_CHAR` escape
+    suppression and double-type.
+- `TerminalModeReset` now also sends `CSI ? 9001 l` so disconnects and manual resets never leave
+  stale win32-input-mode enabled. Verified end-to-end against sideloaded `OpenConsole.exe` via
+  `ReadConsoleInputW` in `LocalTerminalSessionTests`.

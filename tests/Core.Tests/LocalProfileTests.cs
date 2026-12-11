@@ -683,4 +683,144 @@ public class LocalTerminalSessionTests
             try { File.Delete(scriptPath); } catch { }
         }
     }
+
+    [Fact]
+    public async Task Start_SideloadedOpenConsole_EmitsMode9001AndDeliversWin32KeyRecords()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var scriptPath = Path.Combine(Path.GetTempPath(), $"resesh-win32-input-{Guid.NewGuid():N}.ps1");
+        var resultPath = Path.Combine(Path.GetTempPath(), $"resesh-win32-input-{Guid.NewGuid():N}.txt");
+        try
+        {
+            File.WriteAllText(scriptPath, """
+                param([string]$OutPath)
+                Add-Type -TypeDefinition @"
+                using System;
+                using System.Collections.Generic;
+                using System.IO;
+                using System.Runtime.InteropServices;
+
+                public static class Win32InputProbe
+                {
+                    [StructLayout(LayoutKind.Explicit)]
+                    struct INPUT_RECORD
+                    {
+                        [FieldOffset(0)] public ushort EventType;
+                        [FieldOffset(4)] public int bKeyDown;
+                        [FieldOffset(8)] public ushort wRepeatCount;
+                        [FieldOffset(10)] public ushort wVirtualKeyCode;
+                        [FieldOffset(12)] public ushort wVirtualScanCode;
+                        [FieldOffset(14)] public ushort UnicodeChar;
+                        [FieldOffset(16)] public uint dwControlKeyState;
+                    }
+
+                    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int nStdHandle);
+                    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
+                    [DllImport("kernel32.dll")] static extern bool ReadConsoleInputW(IntPtr h, [Out] INPUT_RECORD[] buf, uint len, out uint read);
+                    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+
+                    public static void Run(string outPath)
+                    {
+                        var hIn = GetStdHandle(-10);
+                        SetConsoleMode(hIn, 0x0080u); // ENABLE_EXTENDED_FLAGS (no VT input: raw Win32 KEY_EVENT_RECORDs)
+                        Console.WriteLine("WIN32_READY");
+                        Console.Out.Flush();
+                        var lines = new List<string>();
+                        var buf = new INPUT_RECORD[16];
+                        var deadline = Environment.TickCount + 8000;
+                        while (Environment.TickCount < deadline && lines.Count < 4)
+                        {
+                            if (WaitForSingleObject(hIn, 200) != 0)
+                                continue;
+                            uint count;
+                            if (!ReadConsoleInputW(hIn, buf, (uint)buf.Length, out count))
+                                break;
+                            for (uint i = 0; i < count; i++)
+                            {
+                                if (buf[i].EventType != 1) // KEY_EVENT
+                                    continue;
+                                lines.Add(string.Format("{0};{1};{2};{3};{4}",
+                                    buf[i].wVirtualKeyCode,
+                                    buf[i].wVirtualScanCode,
+                                    buf[i].UnicodeChar,
+                                    buf[i].bKeyDown != 0 ? 1 : 0,
+                                    buf[i].dwControlKeyState));
+                            }
+                        }
+                        File.WriteAllLines(outPath, lines);
+                    }
+                }
+                "@
+                [Win32InputProbe]::Run($OutPath)
+                """, Encoding.UTF8);
+
+            var session = new Session
+            {
+                Kind = SessionKind.Local,
+                Name = "openconsole-win32-input",
+                ShellIntegration = ShellIntegrationMode.Disabled,
+                Local = new LocalTarget
+                {
+                    Executable = @"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    Arguments = ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, resultPath],
+                },
+            };
+
+            using var local = new LocalTerminalSession();
+            var output = new StringBuilder();
+            var answeredStartupDa1 = 0;
+            var sentKeys = 0;
+            var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            local.OutputReceived += data =>
+            {
+                string snapshot;
+                lock (output)
+                {
+                    output.Append(Encoding.UTF8.GetString(data));
+                    snapshot = output.ToString();
+                }
+
+                var preChild = snapshot.Split("WIN32_READY", 2)[0];
+                if (preChild.Contains("\x1b[c", StringComparison.Ordinal) &&
+                    Interlocked.Exchange(ref answeredStartupDa1, 1) == 0)
+                {
+                    local.Write(Encoding.UTF8.GetBytes("\x1b[?62;22c"));
+                }
+
+                if (snapshot.Contains("WIN32_READY", StringComparison.Ordinal) &&
+                    Interlocked.Exchange(ref sentKeys, 1) == 0)
+                {
+                    // Shift+Enter press+release and Ctrl+Backspace press+release as libghostty-vt encodes them.
+                    local.Write(Encoding.ASCII.GetBytes(
+                        "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" +
+                        "\x1b[8;14;127;1;8;1_\x1b[8;14;127;0;8;1_"));
+                }
+            };
+            local.Exited += code => exited.TrySetResult(code);
+
+            local.Start(session, 80, 24);
+            Assert.True(local.UsingSideloadedConPty);
+            Assert.Equal(0, await exited.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+
+            string capturedOutbound;
+            lock (output)
+                capturedOutbound = output.ToString();
+            Assert.Contains("\x1b[?9001h", capturedOutbound, StringComparison.Ordinal);
+
+            Assert.True(File.Exists(resultPath), "Probe child did not write its received KEY_EVENT_RECORDs.");
+            var records = File.ReadAllLines(resultPath);
+            Assert.Contains("13;28;13;1;16", records);
+            Assert.Contains("13;28;13;0;16", records);
+            Assert.Contains("8;14;127;1;8", records);
+            Assert.Contains("8;14;127;0;8", records);
+        }
+        finally
+        {
+            try { File.Delete(resultPath); } catch { }
+            try { File.Delete(scriptPath); } catch { }
+        }
+    }
 }

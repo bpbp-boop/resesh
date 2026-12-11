@@ -44,7 +44,7 @@ internal static unsafe partial class GhosttyNative
 {
     public const int CompressDone = 0, CompressPending = 1, CompressWait = 2;
     private const string Library = "reseshvt";
-    private const int ExpectedAbi = 13;
+    private const int ExpectedAbi = 14;
 
     private static readonly Lazy<string?> LoadError = new(Load);
 
@@ -95,8 +95,13 @@ internal static unsafe partial class GhosttyNative
     [LibraryImport(Library)]
     public static partial int rvt_encode_key(IntPtr term, int virtualKey, int mods, int action, byte* utf8, nuint utf8Length,
         uint unshifted, byte* output, nuint capacity);
+    [LibraryImport(Library)]
+    public static partial int rvt_encode_key_win32(IntPtr term, int virtualKey, ushort scanCode, int extended, int mods,
+        int action, byte* utf8, nuint utf8Length, uint unshifted, int hasUnicodeChar, ushort unicodeChar,
+        byte* output, nuint capacity);
     [LibraryImport(Library)] public static partial int rvt_kitty_flags(IntPtr term);
     [LibraryImport(Library)] public static partial int rvt_modify_other_keys_state_2(IntPtr term);
+    [LibraryImport(Library)] public static partial int rvt_win32_input(IntPtr term);
     [LibraryImport(Library)] public static partial int rvt_focus(IntPtr term, int focused, byte* output, nuint capacity);
     [LibraryImport(Library)] public static partial int rvt_mouse_tracking(IntPtr term);
     [LibraryImport(Library)]
@@ -125,7 +130,9 @@ internal static unsafe partial class GhosttyNative
     [LibraryImport(Library)] public static partial int rvt_bracketed_paste(IntPtr term);
 
     public const int ScrollTop = 0, ScrollBottom = 1, ScrollDelta = 2, ScrollRow = 3;
-    public const int ModShift = 1, ModCtrl = 2, ModAlt = 4, ModSuper = 8;
+    public const int ModShift = 1, ModCtrl = 2, ModAlt = 4, ModSuper = 8,
+        ModCapsLock = 16, ModNumLock = 32,
+        ModShiftSide = 64, ModCtrlSide = 128, ModAltSide = 256, ModSuperSide = 512;
     public const int KeyRelease = 0, KeyPress = 1, KeyRepeat = 2;
     public const int MousePress = 0, MouseRelease = 1, MouseMotion = 2;
 

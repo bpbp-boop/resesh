@@ -112,6 +112,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private bool _isSplit;
     private GhosttyFrameInfo _lastInfo = new() { MouseShape = GhosttyNative.MouseShapeText };
     private readonly KeyCharacterSuppression _suppressedKey = new();
+    private readonly Win32KeyInput _win32Input = new();
     private float _fontScale;
 
     // Rewind keyframes (guarded by _termGate): same cadence as terminal.html.
@@ -275,6 +276,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             _loaded = false;
             SyncBlinkTimer();
             CancelPointerGesture();
+            ReleaseHeldWin32Keys();
             AttachSwapChain(detach: true);
             lock (_renderGate)
                 _renderer.Trim();
@@ -310,7 +312,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         });
 
         PreviewKeyDown += OnKeyDown;
-        KeyUp += OnKeyUp;
+        PreviewKeyUp += OnKeyUp;
         GotFocus += (_, _) => SetFocused(true);
         LostFocus += (_, _) => SetFocused(false);
         PointerPressed += OnPointerPressed;
@@ -558,6 +560,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         if (_disposed)
             return;
         _suppressedKey.Clear();
+        _win32Input.Clear();
         _buttonsDown = 0;
         EndSelectionGesture(null);
         SetAutoscroll(0);
@@ -1088,7 +1091,12 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReportFocus);
         _cursorBlinkOn = true;
         SyncBlinkTimer();
-        if (!focused) _suppressedKey.Clear();
+        if (!focused)
+        {
+            FlushTextInput();
+            _suppressedKey.Clear();
+            ReleaseHeldWin32Keys();
+        }
         else if (EffectiveFocused && !_renderingPaused && _visible) PlaceTextInput();
         MarkCursorDirty();
         RequestFrame();
@@ -1115,7 +1123,10 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         IsHitTestVisible = enabled;
         // No release would arrive while disabled: end a drag or held button now.
         if (!enabled)
+        {
             CancelPointerGesture();
+            ReleaseHeldWin32Keys();
+        }
     }
 
     public override void SetRulerPresentation(bool isSplit, bool isGroupFocused)
@@ -1134,6 +1145,16 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         uint flags, IntPtr layout);
 
     private static bool Down(int virtualKey) => (GetKeyState(virtualKey) & 0x8000) != 0;
+    private static bool Toggled(int virtualKey) => (GetKeyState(virtualKey) & 1) != 0;
+
+    private static int CurrentKeyMods(bool shift, bool control, bool alt) =>
+        Win32KeyInput.BuildMods(
+            shift, rightShift: Down(0xA1) && !Down(0xA0),
+            control, rightControl: Down(0xA3) && !Down(0xA2),
+            alt, rightAlt: Down(0xA5) && !Down(0xA4),
+            super: Down(0x5B) || Down(0x5C), rightSuper: Down(0x5C) && !Down(0x5B),
+            capsLock: Toggled(0x14),
+            numLock: Toggled(0x90));
 
     private static bool IsModifierKey(VirtualKey key) => key is VirtualKey.Shift or VirtualKey.Control or VirtualKey.Menu
         or VirtualKey.LeftShift or VirtualKey.RightShift or VirtualKey.LeftControl or VirtualKey.RightControl
@@ -1187,15 +1208,20 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             return;
         var virtualKey = (ushort)args.Key;
         var scanCode = args.KeyStatus.ScanCode;
+        var extended = args.KeyStatus.IsExtendedKey;
+        // Flush before moving suppression to the new key so a WM_CHAR from the previous key
+        // (fast typing / key rollover) is still filtered by that key's suppression.
+        FlushTextInput();
         _suppressedKey.KeyDown(virtualKey);
-        FlushTextInput(); // text typed before this key goes first
         if (TryHandleShortcut(virtualKey))
         {
             SuppressCharactersOf(virtualKey, scanCode);
             args.Handled = true;
             return;
         }
-        if (IsModifierKey(args.Key))
+        var isModifier = IsModifierKey(args.Key);
+        var win32Input = _connection.IsLive && GhosttyNative.rvt_win32_input(_term) != 0;
+        if (isModifier && !win32Input)
             return;
         if (!_connection.IsLive)
         {
@@ -1211,6 +1237,13 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         var control = Down(0x11);
         var alt = Down(0x12);
         var altGr = control && alt && Down(0xA5);
+
+        if (win32Input)
+        {
+            HandleWin32KeyDown(args, virtualKey, scanCode, extended, isModifier, shift, control, alt, altGr);
+            return;
+        }
+
         var text = TextFor(virtualKey, scanCode, shift);
         var printable = text.Length > 0 && !char.IsControl(text[0]);
         // Plain and AltGr text reaches the text box, which knows dead keys, layouts and IMEs.
@@ -1232,7 +1265,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             return;
         }
 
-        var mods = (shift ? GhosttyNative.ModShift : 0) | (control ? GhosttyNative.ModCtrl : 0) | (alt ? GhosttyNative.ModAlt : 0);
+        var mods = CurrentKeyMods(shift, control, alt);
         var unshiftedText = TextFor(virtualKey, scanCode, shift: false);
         var unshifted = unshiftedText.Length > 0 ? (uint)char.ConvertToUtf32(unshiftedText, 0) : 0;
         var utf8 = printable ? Encoding.UTF8.GetBytes(text) : [];
@@ -1257,9 +1290,113 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             SendUserInput(new ReadOnlySpan<byte>(output, written).ToArray());
     }
 
+    private void HandleWin32KeyDown(KeyRoutedEventArgs args, ushort virtualKey, uint scanCode, bool extended,
+        bool isModifier, bool shift, bool control, bool alt, bool altGr)
+    {
+        var scan = (ushort)Math.Min(scanCode, ushort.MaxValue);
+        var action = args.KeyStatus.WasKeyDown ? GhosttyNative.KeyRepeat : GhosttyNative.KeyPress;
+        var mods = CurrentKeyMods(shift, control, alt);
+
+        if (isModifier)
+        {
+            // Keep dead-key composition undisturbed (e.g. ' then Shift+E -> É) and leave
+            // args.Handled false so Windows still processes Alt/Win and lock-key toggles.
+            if (_win32Input.PendingDeadKey)
+                return;
+            var modOutput = stackalloc byte[128];
+            var modWritten = GhosttyNative.rvt_encode_key_win32(_term, virtualKey, scan, extended ? 1 : 0, mods,
+                action, null, 0, 0, 1, 0, modOutput, 128);
+            if (modWritten > 0)
+            {
+                _win32Input.RecordPress(new Win32PressedKey(virtualKey, scan, extended, true, 0, "", 0));
+                if (!_readOnly)
+                    InputReceived?.Invoke(new ReadOnlySpan<byte>(modOutput, modWritten).ToArray());
+            }
+            return;
+        }
+
+        var typed = CharactersTypedBy(virtualKey, scanCode);
+        if (typed is null)
+        {
+            // Dead key: let TranslateMessage + _textInput compose it and flush UTF-8 to ConPTY.
+            _win32Input.NoteDeadKey();
+            return;
+        }
+        if (_win32Input.ConsumePendingDeadKey() && (!control && !alt || altGr)
+            && typed.Length > 0 && !char.IsControl(typed[0]))
+            return;
+
+        var shiftOnlyText = TextFor(virtualKey, scanCode, shift);
+        var unshiftedText = TextFor(virtualKey, scanCode, shift: false);
+        var unshifted = unshiftedText.Length > 0 ? (uint)char.ConvertToUtf32(unshiftedText, 0) : 0;
+        var (hasUnicode, unicodeChar, utf8Text) = Win32KeyInput.ResolveUnicodeChar(typed, shiftOnlyText, control, alt);
+        var utf8 = utf8Text.Length > 0 ? Encoding.UTF8.GetBytes(utf8Text) : [];
+        var output = stackalloc byte[128];
+        int written;
+        fixed (byte* u = utf8)
+        {
+            written = GhosttyNative.rvt_encode_key_win32(_term, virtualKey, scan, extended ? 1 : 0, mods,
+                action, u, (nuint)utf8.Length, unshifted, hasUnicode ? 1 : 0, unicodeChar, output, 128);
+        }
+        if (written < 0)
+            return;
+        if (args.Key == VirtualKey.Enter && !shift && !alt && !control)
+            RefreshCommands()?.NotifyEnter();
+        args.Handled = true;
+        _suppressedKey.Suppress(virtualKey, typed);
+        if (written > 0)
+        {
+            _win32Input.RecordPress(new Win32PressedKey(virtualKey, scan, extended, hasUnicode, unicodeChar, utf8Text, unshifted));
+            SendUserInput(new ReadOnlySpan<byte>(output, written).ToArray());
+        }
+    }
+
     private void OnKeyUp(object sender, KeyRoutedEventArgs args)
     {
-        _suppressedKey.KeyUp((ushort)args.Key);
+        if (_disposed)
+            return;
+        var virtualKey = (ushort)args.Key;
+        // Flush before clearing suppression so a WM_CHAR posted on KeyDown is still filtered
+        // if KeyUp arrives before the queued FlushTextInput runs.
+        FlushTextInput();
+        _suppressedKey.KeyUp(virtualKey);
+        if (!_inputEnabled || _term == IntPtr.Zero || !_connection.IsLive || !FromTerminal(args))
+            return;
+        if (!_win32Input.TryRelease(virtualKey, out var pressed))
+            return;
+        if (GhosttyNative.rvt_win32_input(_term) == 0)
+            return;
+        var scan = args.KeyStatus.ScanCode != 0 ? (ushort)Math.Min(args.KeyStatus.ScanCode, ushort.MaxValue) : pressed.ScanCode;
+        SendWin32KeyRelease(pressed, scan, args.KeyStatus.IsExtendedKey, CurrentKeyMods(Down(0x10), Down(0x11), Down(0x12)));
+    }
+
+    private void ReleaseHeldWin32Keys()
+    {
+        var held = _win32Input.DrainAll();
+        if (held.Length == 0 || _disposed || _readOnly || _term == IntPtr.Zero || !_connection.IsLive
+            || GhosttyNative.rvt_win32_input(_term) == 0)
+            return;
+        var lockMods = Win32KeyInput.BuildMods(false, false, false, false, false, false, false, false,
+            capsLock: Toggled(0x14), numLock: Toggled(0x90));
+        foreach (var pressed in held)
+            SendWin32KeyRelease(pressed, pressed.ScanCode, pressed.Extended, lockMods);
+    }
+
+    private void SendWin32KeyRelease(Win32PressedKey pressed, ushort scanCode, bool extended, int mods)
+    {
+        if (_readOnly)
+            return;
+        var utf8 = pressed.Utf8.Length > 0 ? Encoding.UTF8.GetBytes(pressed.Utf8) : [];
+        var output = stackalloc byte[128];
+        int written;
+        fixed (byte* u = utf8)
+        {
+            written = GhosttyNative.rvt_encode_key_win32(_term, pressed.VirtualKey, scanCode, extended ? 1 : 0, mods,
+                GhosttyNative.KeyRelease, u, (nuint)utf8.Length, pressed.UnshiftedCodepoint,
+                pressed.HasUnicodeChar ? 1 : 0, pressed.UnicodeChar, output, 128);
+        }
+        if (written > 0)
+            InputReceived?.Invoke(new ReadOnlySpan<byte>(output, written).ToArray());
     }
 
     /// <summary>Sends input and scrolls to the bottom. <paramref name="typed"/> is false

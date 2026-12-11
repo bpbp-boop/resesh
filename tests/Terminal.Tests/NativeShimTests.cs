@@ -250,6 +250,79 @@ public sealed class NativeShimTests
                 Write(term, "\x1b[>4;0m");
                 Assert.Equal(0, GhosttyNative.rvt_modify_other_keys_state_2(term));
 
+                // win32-input-mode (DECSET 9001): precedence, Windows key records, releases, and mode reset.
+                Assert.Equal(0, GhosttyNative.rvt_win32_input(term));
+                Assert.Equal(-1, GhosttyNative.rvt_encode_key_win32(term, 0xDF, 0, 0, 0, GhosttyNative.KeyPress, null, 0, 0, 1, 0, p, (nuint)buf.Length));
+
+                Write(term, "\x1b[?9001h");
+                Assert.Equal(1, GhosttyNative.rvt_win32_input(term));
+
+                // Plain 'a' press and release.
+                var aBytes = "a"u8.ToArray();
+                fixed (byte* aPtr = aBytes)
+                {
+                    n = GhosttyNative.rvt_encode_key_win32(term, 'A', 0x1E, 0, 0, GhosttyNative.KeyPress, aPtr, 1, 'a', 1, 'a', p, (nuint)buf.Length);
+                    Assert.Equal("\x1b[65;30;97;1;0;1_", Encoding.ASCII.GetString(buf, 0, n));
+                    n = GhosttyNative.rvt_encode_key_win32(term, 'A', 0x1E, 0, 0, GhosttyNative.KeyRelease, aPtr, 1, 'a', 1, 'a', p, (nuint)buf.Length);
+                    Assert.Equal("\x1b[65;30;97;0;0;1_", Encoding.ASCII.GetString(buf, 0, n));
+                }
+
+                // Shift+Enter, Ctrl+Enter, Ctrl+Backspace, Alt+a, AltGr+e (€), extended ArrowUp, Shift modifier, and unidentified VK.
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x0D, 0x1C, 0, GhosttyNative.ModShift, GhosttyNative.KeyPress, null, 0, '\r', 1, '\r', p, (nuint)buf.Length);
+                Assert.Equal("\x1b[13;28;13;1;16;1_", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x0D, 0x1C, 0, GhosttyNative.ModCtrl, GhosttyNative.KeyPress, null, 0, '\r', 1, '\n', p, (nuint)buf.Length);
+                Assert.Equal("\x1b[13;28;10;1;8;1_", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x08, 0x0E, 0, GhosttyNative.ModCtrl, GhosttyNative.KeyPress, null, 0, '\b', 1, 0x7F, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[8;14;127;1;8;1_", Encoding.ASCII.GetString(buf, 0, n));
+                fixed (byte* aPtr = aBytes)
+                {
+                    n = GhosttyNative.rvt_encode_key_win32(term, 'A', 0x1E, 0, GhosttyNative.ModAlt, GhosttyNative.KeyPress, aPtr, 1, 'a', 1, 'a', p, (nuint)buf.Length);
+                    Assert.Equal("\x1b[65;30;97;1;2;1_", Encoding.ASCII.GetString(buf, 0, n));
+                }
+                var euroBytes = Encoding.UTF8.GetBytes("€");
+                fixed (byte* euroPtr = euroBytes)
+                {
+                    var altGrMods = GhosttyNative.ModCtrl | GhosttyNative.ModAlt | GhosttyNative.ModAltSide;
+                    n = GhosttyNative.rvt_encode_key_win32(term, 'E', 0x12, 0, altGrMods, GhosttyNative.KeyPress, euroPtr, (nuint)euroBytes.Length, 'e', 1, '€', p, (nuint)buf.Length);
+                    Assert.Equal("\x1b[69;18;8364;1;9;1_", Encoding.ASCII.GetString(buf, 0, n));
+                }
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x26, 0x48, 1, 0, GhosttyNative.KeyPress, null, 0, 0, 1, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[38;72;0;1;256;1_", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x10, 0x2A, 0, GhosttyNative.ModShift, GhosttyNative.KeyPress, null, 0, 0, 1, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[16;42;0;1;16;1_", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x10, 0x2A, 0, 0, GhosttyNative.KeyRelease, null, 0, 0, 1, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[16;42;0;0;0;1_", Encoding.ASCII.GetString(buf, 0, n));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0xDF, 0x29, 0, 0, GhosttyNative.KeyPress, null, 0, 0, 1, 0, p, (nuint)buf.Length);
+                Assert.Equal("\x1b[223;41;0;1;0;1_", Encoding.ASCII.GetString(buf, 0, n));
+
+                // Surrogate pair produces two UTF-16 win32 records.
+                const string grin = "\U0001F600";
+                var grinBytes = Encoding.UTF8.GetBytes(grin);
+                fixed (byte* grinPtr = grinBytes)
+                {
+                    n = GhosttyNative.rvt_encode_key_win32(term, 'G', 0x22, 0, 0, GhosttyNative.KeyPress, grinPtr, (nuint)grinBytes.Length, 'g', 1, grin[0], p, (nuint)buf.Length);
+                    Assert.Equal($"\x1b[71;34;{(int)grin[0]};1;0;1_\x1b[71;34;{(int)grin[1]};1;0;1_", Encoding.ASCII.GetString(buf, 0, n));
+                }
+
+                // Kitty flags and modifyOtherKeys state 2 take precedence over mode 9001.
+                Write(term, "\x1b[>1u");
+                Assert.Equal(0, GhosttyNative.rvt_win32_input(term));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x0D, 0x1C, 0, GhosttyNative.ModShift, GhosttyNative.KeyPress, null, 0, '\r', 1, '\r', p, (nuint)buf.Length);
+                Assert.Equal("\x1b[13;2u", Encoding.ASCII.GetString(buf, 0, n));
+                Write(term, "\x1b[<u");
+                Assert.Equal(1, GhosttyNative.rvt_win32_input(term));
+
+                Write(term, "\x1b[>4;2m");
+                Assert.Equal(0, GhosttyNative.rvt_win32_input(term));
+                n = GhosttyNative.rvt_encode_key_win32(term, 0x0D, 0x1C, 0, GhosttyNative.ModShift, GhosttyNative.KeyPress, null, 0, '\r', 1, '\r', p, (nuint)buf.Length);
+                Assert.Equal("\x1b[27;2;13~", Encoding.ASCII.GetString(buf, 0, n));
+                Write(term, "\x1b[>4;0m");
+                Assert.Equal(1, GhosttyNative.rvt_win32_input(term));
+
+                // TerminalModeReset clears mode 9001.
+                TerminalModeReset.Apply(term);
+                Assert.Equal(0, GhosttyNative.rvt_win32_input(term));
+
                 // Unmapped VK returns -1.
                 Assert.Equal(-1, GhosttyNative.rvt_encode_key(term, 0xFF, 0, GhosttyNative.KeyPress, null, 0, 0, p, (nuint)buf.Length));
 
@@ -448,6 +521,8 @@ public sealed class NativeShimTests
         Assert.Equal(0ul, GhosttyNative.rvt_resident_bytes(IntPtr.Zero));
         Assert.Equal(0, GhosttyNative.rvt_kitty_flags(IntPtr.Zero));
         Assert.Equal(0, GhosttyNative.rvt_modify_other_keys_state_2(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_win32_input(IntPtr.Zero));
+        Assert.Equal(0, GhosttyNative.rvt_encode_key_win32(IntPtr.Zero, 'A', 0, 0, 0, GhosttyNative.KeyPress, null, 0, 0, 0, 0, null, 0));
         Assert.Equal(0, GhosttyNative.rvt_mouse_tracking(IntPtr.Zero));
         Assert.Equal(0, GhosttyNative.rvt_bracketed_paste(IntPtr.Zero));
         Assert.Equal(-1, GhosttyNative.rvt_select(IntPtr.Zero, 0, 0, 0, 0));

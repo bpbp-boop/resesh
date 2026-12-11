@@ -22,7 +22,7 @@ __declspec(dllimport) uint64_t __stdcall GetTickCount64(void);
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(int64_t* count);
 __declspec(dllimport) int __stdcall QueryPerformanceFrequency(int64_t* frequency);
 
-#define RVT_ABI_VERSION 13
+#define RVT_ABI_VERSION 14
 
 // ---- events -------------------------------------------------------------------------------
 
@@ -1018,15 +1018,21 @@ RVT_API void rvt_reset(RvtTerm* t) {
 
 // ---- keyboard -----------------------------------------------------------------------------
 
-static GhosttyKey key_from_vk(int vk) {
+static GhosttyKey key_from_vk_ex(int vk, uint16_t scan_code, bool extended) {
   if (vk >= 'A' && vk <= 'Z') return (GhosttyKey)(GHOSTTY_KEY_A + (vk - 'A'));
   if (vk >= '0' && vk <= '9') return (GhosttyKey)(GHOSTTY_KEY_DIGIT_0 + (vk - '0'));
   if (vk >= 0x60 && vk <= 0x69) return (GhosttyKey)(GHOSTTY_KEY_NUMPAD_0 + (vk - 0x60));
-  if (vk >= 0x70 && vk <= 0x7B) return (GhosttyKey)(GHOSTTY_KEY_F1 + (vk - 0x70));
+  if (vk >= 0x70 && vk <= 0x87) return (GhosttyKey)(GHOSTTY_KEY_F1 + (vk - 0x70));
   switch (vk) {
     case 0x08: return GHOSTTY_KEY_BACKSPACE;
     case 0x09: return GHOSTTY_KEY_TAB;
-    case 0x0D: return GHOSTTY_KEY_ENTER;
+    case 0x0C: return GHOSTTY_KEY_NUMPAD_CLEAR;
+    case 0x0D: return extended ? GHOSTTY_KEY_NUMPAD_ENTER : GHOSTTY_KEY_ENTER;
+    case 0x10: return scan_code == 0x36 ? GHOSTTY_KEY_SHIFT_RIGHT : GHOSTTY_KEY_SHIFT_LEFT;
+    case 0x11: return extended ? GHOSTTY_KEY_CONTROL_RIGHT : GHOSTTY_KEY_CONTROL_LEFT;
+    case 0x12: return extended ? GHOSTTY_KEY_ALT_RIGHT : GHOSTTY_KEY_ALT_LEFT;
+    case 0x13: return GHOSTTY_KEY_PAUSE;
+    case 0x14: return GHOSTTY_KEY_CAPS_LOCK;
     case 0x1B: return GHOSTTY_KEY_ESCAPE;
     case 0x20: return GHOSTTY_KEY_SPACE;
     case 0x21: return GHOSTTY_KEY_PAGE_UP;
@@ -1037,8 +1043,11 @@ static GhosttyKey key_from_vk(int vk) {
     case 0x26: return GHOSTTY_KEY_ARROW_UP;
     case 0x27: return GHOSTTY_KEY_ARROW_RIGHT;
     case 0x28: return GHOSTTY_KEY_ARROW_DOWN;
+    case 0x2C: return GHOSTTY_KEY_PRINT_SCREEN;
     case 0x2D: return GHOSTTY_KEY_INSERT;
     case 0x2E: return GHOSTTY_KEY_DELETE;
+    case 0x5B: return GHOSTTY_KEY_META_LEFT;
+    case 0x5C: return GHOSTTY_KEY_META_RIGHT;
     case 0x5D: return GHOSTTY_KEY_CONTEXT_MENU;
     case 0x6A: return GHOSTTY_KEY_NUMPAD_MULTIPLY;
     case 0x6B: return GHOSTTY_KEY_NUMPAD_ADD;
@@ -1046,6 +1055,14 @@ static GhosttyKey key_from_vk(int vk) {
     case 0x6D: return GHOSTTY_KEY_NUMPAD_SUBTRACT;
     case 0x6E: return GHOSTTY_KEY_NUMPAD_DECIMAL;
     case 0x6F: return GHOSTTY_KEY_NUMPAD_DIVIDE;
+    case 0x90: return GHOSTTY_KEY_NUM_LOCK;
+    case 0x91: return GHOSTTY_KEY_SCROLL_LOCK;
+    case 0xA0: return GHOSTTY_KEY_SHIFT_LEFT;
+    case 0xA1: return GHOSTTY_KEY_SHIFT_RIGHT;
+    case 0xA2: return GHOSTTY_KEY_CONTROL_LEFT;
+    case 0xA3: return GHOSTTY_KEY_CONTROL_RIGHT;
+    case 0xA4: return GHOSTTY_KEY_ALT_LEFT;
+    case 0xA5: return GHOSTTY_KEY_ALT_RIGHT;
     case 0xBA: return GHOSTTY_KEY_SEMICOLON;
     case 0xBB: return GHOSTTY_KEY_EQUAL;
     case 0xBC: return GHOSTTY_KEY_COMMA;
@@ -1062,13 +1079,25 @@ static GhosttyKey key_from_vk(int vk) {
   }
 }
 
-// mods: bit 0 shift, 1 ctrl, 2 alt, 3 super (same as GHOSTTY_MODS_*). action: 0 release,
-// 1 press, 2 repeat. utf8 is the text the key produces without ctrl/alt (may be empty).
-// Returns bytes written to out (0 when the key produces nothing), or -1 for an unmapped key.
+static bool win32_input_active_locked(RvtTerm* t) {
+  GhosttyTerminalModeConfig mode = { GHOSTTY_MODE_WIN32_INPUT, false };
+  if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODE, &mode) != GHOSTTY_SUCCESS || !mode.value)
+    return false;
+  uint8_t kitty = 0;
+  ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty);
+  if (kitty != 0) return false;
+  bool mok2 = false;
+  ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2, &mok2);
+  return !mok2;
+}
+
+// mods: GHOSTTY_MODS_* bitmask. action: 0 release, 1 press, 2 repeat. utf8 is the text the key
+// produces without ctrl/alt (may be empty). Returns bytes written to out (0 when the key produces
+// nothing), or -1 for an unmapped key.
 RVT_API int rvt_encode_key(RvtTerm* t, int vk, int mods, int action, const char* utf8, size_t utf8_len,
                            uint32_t unshifted, uint8_t* out, size_t cap) {
   if (!t || !out || cap == 0) return 0;
-  GhosttyKey key = key_from_vk(vk);
+  GhosttyKey key = key_from_vk_ex(vk, 0, false);
   if (key == GHOSTTY_KEY_UNIDENTIFIED) return -1;
   size_t written = 0;
   lock(t);
@@ -1079,7 +1108,55 @@ RVT_API int rvt_encode_key(RvtTerm* t, int vk, int mods, int action, const char*
   ghostty_key_event_set_consumed_mods(t->key, 0);
   ghostty_key_event_set_utf8(t->key, (GhosttyString){ (const uint8_t*)utf8, utf8_len });
   ghostty_key_event_set_unshifted_codepoint(t->key, unshifted);
+  ghostty_key_event_set_win32(t->key, (GhosttyKeyEventWin32){ 0 });
   GhosttyResult r = ghostty_key_encoder_encode(t->keys, t->key, out, cap, &written);
+  ghostty_key_event_set_utf8(t->key, (GhosttyString){ NULL, 0 });
+  unlock(t);
+  return r == GHOSTTY_SUCCESS ? (int)written : 0;
+}
+
+// Encodes a key event with Windows key metadata (GhosttyKeyEventWin32). When win32-input-mode
+// (mode 9001) is active without Kitty keyboard flags or modifyOtherKeys state 2, encodes as
+// win32-input-mode (CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _); otherwise falls back to standard
+// terminal key encoding. Returns bytes written, 0 when the key produces nothing, or -1 for an
+// unmapped key outside win32-input-mode.
+RVT_API int rvt_encode_key_win32(RvtTerm* t, int vk, uint16_t scan_code, int extended, int mods,
+                                 int action, const char* utf8, size_t utf8_len, uint32_t unshifted,
+                                 int has_unicode_char, uint16_t unicode_char, uint8_t* out, size_t cap) {
+  if (!t || !out || cap == 0) return 0;
+  GhosttyKey key = key_from_vk_ex(vk, scan_code, extended != 0);
+  size_t written = 0;
+  lock(t);
+  bool win32_mode = win32_input_active_locked(t);
+  if (!win32_mode && key == GHOSTTY_KEY_UNIDENTIFIED) {
+    unlock(t);
+    return -1;
+  }
+  ghostty_key_encoder_set_from_terminal(t->keys, t->term);
+  if (win32_mode) {
+    bool enabled = true;
+    ghostty_key_encoder_set(t->keys, GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &enabled);
+  }
+  ghostty_key_event_set_action(t->key, (GhosttyKeyAction)action);
+  ghostty_key_event_set_key(t->key, key);
+  ghostty_key_event_set_mods(t->key, (GhosttyMods)mods);
+  ghostty_key_event_set_consumed_mods(t->key, 0);
+  ghostty_key_event_set_utf8(t->key, (GhosttyString){ (const uint8_t*)utf8, utf8_len });
+  ghostty_key_event_set_unshifted_codepoint(t->key, unshifted);
+  GhosttyKeyEventWin32 w32 = { 0 };
+  if (win32_mode && vk > 0 && vk <= 0xFF) {
+    w32.virtual_key = (uint16_t)vk;
+    if (scan_code <= 0xFF) {
+      w32.scan_code = scan_code;
+      w32.extended = extended != 0;
+    }
+    w32.has_unicode_char = has_unicode_char != 0;
+    w32.unicode_char = unicode_char;
+  }
+  ghostty_key_event_set_win32(t->key, w32);
+  GhosttyResult r = ghostty_key_encoder_encode(t->keys, t->key, out, cap, &written);
+  ghostty_key_event_set_utf8(t->key, (GhosttyString){ NULL, 0 });
+  ghostty_key_event_set_win32(t->key, (GhosttyKeyEventWin32){ 0 });
   unlock(t);
   return r == GHOSTTY_SUCCESS ? (int)written : 0;
 }
@@ -1102,6 +1179,16 @@ RVT_API int rvt_modify_other_keys_state_2(RvtTerm* t) {
   ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2, &enabled);
   unlock(t);
   return enabled ? 1 : 0;
+}
+
+// 1 when mode 9001 (win32-input-mode) is set and neither Kitty keyboard flags nor
+// modifyOtherKeys state 2 have taken precedence.
+RVT_API int rvt_win32_input(RvtTerm* t) {
+  if (!t) return 0;
+  lock(t);
+  bool active = win32_input_active_locked(t);
+  unlock(t);
+  return active ? 1 : 0;
 }
 
 // Focus in/out report (CSI I / CSI O) when the program enabled mode 1004; 0 otherwise.
