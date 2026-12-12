@@ -265,8 +265,15 @@ class Junos(Persona):
             else:
                 self.write("## Last changed: 2026-09-27 08:41:13 AEST\nversion 23.4R2-S3.9;\n")
         elif words[0] == "commit":
-            await asyncio.sleep(1.2)
-            self.write("re0:\nconfiguration check succeeds\nre1:\ncommit complete\nre0:\ncommit complete\n")
+            await asyncio.sleep(0.6)
+            if "confirmed" in words:
+                idx = words.index("confirmed")
+                mins = int(words[idx + 1]) if idx + 1 < len(words) and words[idx + 1].isdigit() else 10
+                self.write(f"re0:\nconfiguration check succeeds\nre1:\ncommit complete\nre0:\n"
+                           f"commit confirmed will be automatically rolled back in {mins} minutes unless confirmed\n"
+                           "commit complete\n")
+            else:
+                self.write("re0:\nconfiguration check succeeds\nre1:\ncommit complete\nre0:\ncommit complete\n")
         elif words[0] in ("set", "delete", "deactivate", "activate"):
             pass
         else:
