@@ -113,32 +113,108 @@ public sealed class ProcessEfficiencyModeTests
     public void Failed_Apply_Does_Not_Advance_Cached_State()
     {
         var allow = false;
-        var mode = new ProcessEfficiencyMode(_ => allow);
+        var prioritySets = new List<uint>();
+        var mode = new ProcessEfficiencyMode(
+            _ => allow,
+            () => 0x20u,
+            p => { prioritySets.Add(p); return true; });
 
         mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
         Assert.False(mode.IsEnabled);
+        Assert.Empty(prioritySets);
 
         allow = true;
         mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
         Assert.True(mode.IsEnabled);
+        Assert.Equal([ProcessEfficiencyMode.IdlePriorityClass], prioritySets);
     }
 
     [Fact]
-    public void ApplyToCurrentProcess_RoundTrips_EcoQoS_On_Windows()
+    public void Priority_Class_Drops_To_Idle_And_Restores_Prior_Class()
+    {
+        const uint AboveNormal = 0x8000;
+        var priority = AboveNormal;
+        var setHistory = new List<uint>();
+        var mode = new ProcessEfficiencyMode(
+            _ => true,
+            () => priority,
+            p =>
+            {
+                priority = p;
+                setHistory.Add(p);
+                return true;
+            });
+
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.True(mode.IsEnabled);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+
+        // Restoring returns the exact prior priority class, not a hardcoded Normal.
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.False(mode.IsEnabled);
+        Assert.Equal(AboveNormal, priority);
+        Assert.Equal([ProcessEfficiencyMode.IdlePriorityClass, AboveNormal], setHistory);
+    }
+
+    [Fact]
+    public void Priority_Class_Respects_PreExisting_Idle_And_Manual_Overrides()
+    {
+        const uint Normal = 0x20;
+        const uint High = 0x80;
+
+        // Already at IDLE_PRIORITY_CLASS before hiding -> never bump it up on restore.
+        var idlePriority = ProcessEfficiencyMode.IdlePriorityClass;
+        var idleSets = new List<uint>();
+        var alreadyIdle = new ProcessEfficiencyMode(
+            _ => true,
+            () => idlePriority,
+            p => { idlePriority = p; idleSets.Add(p); return true; });
+
+        alreadyIdle.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        alreadyIdle.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.Empty(idleSets);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, idlePriority);
+
+        // User manually raised priority while hidden -> restore leaves the user's priority intact.
+        var overriddenPriority = Normal;
+        var overrideSets = new List<uint>();
+        var overridden = new ProcessEfficiencyMode(
+            _ => true,
+            () => overriddenPriority,
+            p => { overriddenPriority = p; overrideSets.Add(p); return true; });
+
+        overridden.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, overriddenPriority);
+        overriddenPriority = High;
+        overridden.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.Equal(High, overriddenPriority);
+        Assert.Equal([ProcessEfficiencyMode.IdlePriorityClass], overrideSets);
+    }
+
+    [Fact]
+    public void ApplyToCurrentProcess_RoundTrips_EcoQoS_And_PriorityClass_On_Windows()
     {
         if (!OperatingSystem.IsWindows())
             return;
 
+        var originalPriority = ProcessEfficiencyMode.GetCurrentPriorityClass();
+        Assert.NotEqual(0u, originalPriority);
+        var mode = new ProcessEfficiencyMode();
+
         try
         {
-            Assert.True(ProcessEfficiencyMode.ApplyToCurrentProcess(true));
+            mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+            Assert.True(mode.IsEnabled);
+            Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, ProcessEfficiencyMode.GetCurrentPriorityClass());
             if (TryQueryCurrentProcessPowerThrottling(out var enabledState))
             {
                 Assert.Equal(1u, enabledState.ControlMask);
                 Assert.Equal(1u, enabledState.StateMask);
             }
 
-            Assert.True(ProcessEfficiencyMode.ApplyToCurrentProcess(false));
+            mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+            Assert.False(mode.IsEnabled);
+            Assert.Equal(originalPriority, ProcessEfficiencyMode.GetCurrentPriorityClass());
             if (TryQueryCurrentProcessPowerThrottling(out var defaultState))
             {
                 Assert.Equal(0u, defaultState.ControlMask);
@@ -147,6 +223,7 @@ public sealed class ProcessEfficiencyModeTests
         }
         finally
         {
+            ProcessEfficiencyMode.SetCurrentPriorityClass(originalPriority);
             ProcessEfficiencyMode.ApplyToCurrentProcess(false);
         }
     }

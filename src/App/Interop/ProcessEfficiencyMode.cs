@@ -4,30 +4,44 @@ using System.Runtime.InteropServices;
 namespace Resesh.App.Interop;
 
 /// <summary>
-/// Opts the process into Windows EcoQoS ("Efficiency mode" in Task Manager) while every open
-/// window is hidden (minimized, display-off, locked, or suspended) and no file transfer is
-/// running, steering background terminal parsing and keepalives onto efficiency cores. Leaves
-/// process priority unchanged so host load never starves SSH keepalives or ConPTY pipes, and
-/// hands control back to default OS QoS as soon as any window becomes visible again.
+/// Opts the process into Windows Efficiency Mode (EcoQoS + <c>IDLE_PRIORITY_CLASS</c>, matching
+/// Task Manager's green-leaf Efficiency Mode) while every open window is hidden (minimized,
+/// display-off, locked, or suspended) and no file transfer or launch is running. Saves and
+/// restores the prior process priority class and hands QoS control back to Windows as soon as
+/// any window becomes visible again, a transfer starts, or the last window closes.
 /// </summary>
 internal sealed class ProcessEfficiencyMode
 {
     private const int ProcessPowerThrottling = 4;
     private const uint CurrentVersion = 1;
     private const uint ExecutionSpeed = 0x1;
+    internal const uint IdlePriorityClass = 0x00000040;
 
-    private readonly Func<bool, bool> _apply;
+    private readonly Func<bool, bool> _applyEcoQoS;
+    private readonly Func<uint> _getPriorityClass;
+    private readonly Func<uint, bool> _setPriorityClass;
     private bool _enabled;
+    private uint _savedPriorityClass;
     private int _inhibitors;
 
     public ProcessEfficiencyMode()
-        : this(ApplyToCurrentProcess)
+        : this(ApplyToCurrentProcess, GetCurrentPriorityClass, SetCurrentPriorityClass)
     {
     }
 
-    internal ProcessEfficiencyMode(Func<bool, bool> apply)
+    internal ProcessEfficiencyMode(Func<bool, bool> applyEcoQoS)
+        : this(applyEcoQoS, static () => 0, static _ => false)
     {
-        _apply = apply;
+    }
+
+    internal ProcessEfficiencyMode(
+        Func<bool, bool> applyEcoQoS,
+        Func<uint> getPriorityClass,
+        Func<uint, bool> setPriorityClass)
+    {
+        _applyEcoQoS = applyEcoQoS;
+        _getPriorityClass = getPriorityClass;
+        _setPriorityClass = setPriorityClass;
     }
 
     public bool IsEnabled => _enabled;
@@ -40,26 +54,55 @@ internal sealed class ProcessEfficiencyMode
     public static bool ShouldEnable(int openWindowCount, int hiddenWindowCount, int activeInhibitors) =>
         openWindowCount > 0 && hiddenWindowCount == openWindowCount && activeInhibitors <= 0;
 
-    /// <summary>Re-evaluates and applies EcoQoS from the current window counts.</summary>
+    /// <summary>Re-evaluates and applies Efficiency Mode from the current window counts.</summary>
     public void Update(int openWindowCount, int hiddenWindowCount)
     {
         var desired = ShouldEnable(openWindowCount, hiddenWindowCount, _inhibitors);
         if (desired == _enabled)
             return;
-        if (_apply(desired))
-            _enabled = desired;
+        ApplyState(desired);
     }
 
     /// <summary>
     /// Temporarily keeps the process out of efficiency mode (for example during an SFTP
-    /// transfer) and re-evaluates once disposed.
+    /// transfer or redirected launch) and re-evaluates once disposed.
     /// </summary>
     public IDisposable Inhibit(Action onReleased)
     {
         _inhibitors++;
-        if (_enabled && _apply(false))
-            _enabled = false;
+        if (_enabled)
+            ApplyState(false);
         return new InhibitorScope(this, onReleased);
+    }
+
+    private void ApplyState(bool enable)
+    {
+        if (enable)
+        {
+            if (!_applyEcoQoS(true))
+                return;
+            // Task Manager only marks a process with the green Efficiency Mode leaf when both
+            // EcoQoS and IDLE_PRIORITY_CLASS are active. Save the prior class so restore puts
+            // back whatever priority the process had (and leaves pre-existing idle alone).
+            var current = _getPriorityClass();
+            if (current != 0 && current != IdlePriorityClass && _setPriorityClass(IdlePriorityClass))
+                _savedPriorityClass = current;
+            _enabled = true;
+            return;
+        }
+
+        // Restore priority first so cleanup/restore work immediately runs unthrottled, unless
+        // the user manually raised priority while the process was hidden.
+        if (_savedPriorityClass != 0)
+        {
+            var saved = _savedPriorityClass;
+            var current = _getPriorityClass();
+            if (current is IdlePriorityClass or 0)
+                _setPriorityClass(saved);
+            _savedPriorityClass = 0;
+        }
+        if (_applyEcoQoS(false))
+            _enabled = false;
     }
 
     private void ReleaseInhibitor(Action onReleased)
@@ -106,6 +149,12 @@ internal sealed class ProcessEfficiencyMode
         }
     }
 
+    internal static uint GetCurrentPriorityClass() =>
+        OperatingSystem.IsWindows() ? GetPriorityClass(GetCurrentProcess()) : 0;
+
+    internal static bool SetCurrentPriorityClass(uint priorityClass) =>
+        OperatingSystem.IsWindows() && SetPriorityClass(GetCurrentProcess(), priorityClass);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct PROCESS_POWER_THROTTLING_STATE
     {
@@ -116,6 +165,13 @@ internal sealed class ProcessEfficiencyMode
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetPriorityClass(IntPtr hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetPriorityClass(IntPtr hProcess, uint dwPriorityClass);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

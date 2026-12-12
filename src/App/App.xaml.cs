@@ -350,6 +350,9 @@ public partial class App : Application
     {
         _dispatcherQueue?.TryPost(() =>
         {
+            // Leave efficiency mode before opening sessions so child local shells launched
+            // from a jump list while minimized never inherit IDLE_PRIORITY_CLASS.
+            using var efficiencyInhibitor = InhibitProcessEfficiencyMode();
             var request = LaunchRequest.Parse(commandLine);
             if (!request.OpensSomething || _lastActiveWindow is not { } window || !_windows.Contains(window))
                 window = CreateWindowCore();

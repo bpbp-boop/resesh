@@ -103,4 +103,29 @@ public static class WindowLayout
     /// narrow window is squeezing it to; only a chosen width is worth remembering.</summary>
     public static bool IsChosenWidth(double actualWidth, double maxWidth) =>
         actualWidth >= MinimumPaneWidth && actualWidth < maxWidth - 0.5;
+
+    /// <summary>The draggable caption strip across the title bar, excluding the left and right
+    /// system insets where the window caption buttons live, or null when nothing remains.</summary>
+    public static PixelRect? TitleBarCaption(int width, int height, int leftInset, int rightInset)
+    {
+        if (width <= 0 || height <= 0)
+            return null;
+        var left = Math.Clamp(leftInset, 0, width);
+        var right = Math.Clamp(width - Math.Max(0, rightInset), left, width);
+        return right > left ? new PixelRect(left, 0, right - left, height) : null;
+    }
+
+    /// <summary>Clips an interactive title-bar control's rectangle to the span between the
+    /// left and right system insets so a passthrough rect can never punch a dead hole over
+    /// Close, Maximize, or Minimize. Returns null when nothing remains inside that span.</summary>
+    public static PixelRect? ClipTitleBarPassthrough(PixelRect rect, int titleBarWidth, int leftInset, int rightInset)
+    {
+        if (rect.Width <= 0 || rect.Height <= 0 || titleBarWidth <= 0)
+            return null;
+        var minX = Math.Clamp(leftInset, 0, titleBarWidth);
+        var maxX = Math.Clamp(titleBarWidth - Math.Max(0, rightInset), minX, titleBarWidth);
+        var left = Math.Max(rect.X, minX);
+        var right = Math.Min(rect.X + rect.Width, maxX);
+        return right > left ? new PixelRect(left, rect.Y, right - left, rect.Height) : null;
+    }
 }
