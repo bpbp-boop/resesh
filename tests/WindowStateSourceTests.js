@@ -123,3 +123,16 @@ test("the jump list follows identity changes, whose usernames its descriptions s
   const handler = app.match(/Identities\.Changed \+= \(\) => RunOnUiThread\(\(\) =>\s*\{[\s\S]*?\}\);/)?.[0] ?? "";
   assert.match(handler, /RefreshJumpList\(\);/);
 });
+
+test("process efficiency mode tracks window visibility, lifecycle, and active file transfers", () => {
+  const hidden = member(windowCode, "private void UpdateWindowHidden\\(bool forceSync\\)");
+  assert.match(hidden, /if \(hiddenChanged\)\s*App\.RefreshProcessEfficiencyMode\(\);/);
+
+  const create = member(app, "private MainWindow CreateWindowCore");
+  assert.match(create, /_windows\.Remove\(window\);[\s\S]*?RefreshProcessEfficiencyMode\(\);/);
+  assert.match(create, /RefreshWindowTitles\(\);\s*RefreshProcessEfficiencyMode\(\);/);
+
+  const filePane = read("src", "App", "Controls", "FilePaneView.cs");
+  const op = member(filePane, "private async Task RunOperationAsync");
+  assert.match(op, /using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
+});

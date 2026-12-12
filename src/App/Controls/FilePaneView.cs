@@ -641,6 +641,7 @@ public sealed partial class FilePaneView : UserControl, IDisposable
             return;
         }
         _opCts = new CancellationTokenSource();
+        using var efficiencyInhibitor = App.InhibitProcessEfficiencyMode();
         _transferProgress.Start();
         _transferTimer.Start();
         try
