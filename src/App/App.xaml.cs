@@ -444,13 +444,17 @@ public partial class App : Application
     {
         if (Current is not App app)
             return;
+        var open = 0;
         var hidden = 0;
         foreach (var window in app._windows)
         {
+            if (window.IsWindowClosed)
+                continue;
+            open++;
             if (window.IsWindowHidden)
                 hidden++;
         }
-        app._efficiencyMode.Update(app._windows.Count, hidden);
+        app._efficiencyMode.Update(open, hidden);
     }
 
     /// <summary>Keeps the process out of efficiency mode while high-throughput background work

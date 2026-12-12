@@ -128,6 +128,11 @@ test("process efficiency mode tracks window visibility, lifecycle, and active fi
   const hidden = member(windowCode, "private void UpdateWindowHidden\\(bool forceSync\\)");
   assert.match(hidden, /if \(hiddenChanged\)\s*App\.RefreshProcessEfficiencyMode\(\);/);
 
+  assert.match(windowCode, /_windowClosed = true;\s*using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
+
+  const refresh = member(app, "internal static void RefreshProcessEfficiencyMode");
+  assert.match(refresh, /if \(window\.IsWindowClosed\)\s*continue;/);
+
   const create = member(app, "private MainWindow CreateWindowCore");
   assert.match(create, /_windows\.Remove\(window\);[\s\S]*?RefreshProcessEfficiencyMode\(\);/);
   assert.match(create, /RefreshWindowTitles\(\);\s*RefreshProcessEfficiencyMode\(\);/);

@@ -132,14 +132,18 @@ public sealed class ProcessEfficiencyModeTests
         try
         {
             Assert.True(ProcessEfficiencyMode.ApplyToCurrentProcess(true));
-            var enabledState = QueryCurrentProcessPowerThrottling();
-            Assert.Equal(1u, enabledState.ControlMask);
-            Assert.Equal(1u, enabledState.StateMask);
+            if (TryQueryCurrentProcessPowerThrottling(out var enabledState))
+            {
+                Assert.Equal(1u, enabledState.ControlMask);
+                Assert.Equal(1u, enabledState.StateMask);
+            }
 
             Assert.True(ProcessEfficiencyMode.ApplyToCurrentProcess(false));
-            var defaultState = QueryCurrentProcessPowerThrottling();
-            Assert.Equal(0u, defaultState.ControlMask);
-            Assert.Equal(0u, defaultState.StateMask);
+            if (TryQueryCurrentProcessPowerThrottling(out var defaultState))
+            {
+                Assert.Equal(0u, defaultState.ControlMask);
+                Assert.Equal(0u, defaultState.StateMask);
+            }
         }
         finally
         {
@@ -147,15 +151,32 @@ public sealed class ProcessEfficiencyModeTests
         }
     }
 
-    private static PROCESS_POWER_THROTTLING_STATE QueryCurrentProcessPowerThrottling()
+    private static bool TryQueryCurrentProcessPowerThrottling(out PROCESS_POWER_THROTTLING_STATE state)
     {
-        var state = new PROCESS_POWER_THROTTLING_STATE { Version = 1 };
-        Assert.True(GetProcessInformation(
+        const int ErrorNotSupported = 50;
+        const int ErrorInvalidParameter = 87;
+
+        state = new PROCESS_POWER_THROTTLING_STATE { Version = 1 };
+        if (GetProcessInformation(
             GetCurrentProcess(),
             4,
             ref state,
-            (uint)Unsafe.SizeOf<PROCESS_POWER_THROTTLING_STATE>()));
-        return state;
+            (uint)Unsafe.SizeOf<PROCESS_POWER_THROTTLING_STATE>()))
+        {
+            return true;
+        }
+
+        var error = Marshal.GetLastPInvokeError();
+        // Windows 10 and Server 2022 support SetProcessInformation(ProcessPowerThrottling)
+        // but reject GetProcessInformation for that class with ERROR_INVALID_PARAMETER.
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+            && error is ErrorInvalidParameter or ErrorNotSupported)
+        {
+            return false;
+        }
+
+        Assert.Fail($"GetProcessInformation(ProcessPowerThrottling) failed with Win32 error {error}.");
+        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]
