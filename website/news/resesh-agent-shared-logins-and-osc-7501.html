@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>the resesh agent, shared logins and osc 7501 status — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/resesh-agent-shared-logins-and-osc-7501">
+<meta name="description" content="Keep remote shells alive without tmux stripping escape sequences via the resesh agent, share logins across folders with Identities, edit sessions in bulk, and show OSC 7501 status badges.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/resesh-agent-shared-logins-and-osc-7501">
+<meta property="og:title" content="the resesh agent, shared logins and osc 7501 status — resesh">
+<meta property="og:description" content="A small static Linux persistence agent built on zmx and libghostty-vt, folder-inherited identities, bulk session editing, OSC 7501 program status and seamless box drawing.">
+<meta property="og:image" content="https://resesh.net/assets/identities.png">
+<meta property="article:published_time" content="2026-10-14">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-10-14</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-10-14">14 october 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.19.0">v0.19.0</a>
+    <span>resesh agent · identities · osc 7501</span>
+  </div>
+  <h1 class="post-title">the resesh agent, shared logins and osc 7501 status</h1>
+  <p class="page-head__lede">v0.19.0 lands four major additions at once: a transparent remote session agent to replace tmux, folder-inherited logins, a bulk session editor, and native OSC 7501 program status badges.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>the resesh agent: persistent shells without tmux in the stream</h2>
+    <p>tmux keeps a remote shell alive across Wi-Fi drops, but it acts as a second terminal emulator sitting in the middle — rewriting output, swallowing escape sequences it does not recognise, and answering terminal queries itself. our new <strong>resesh agent</strong> (built on <a href="https://github.com/neurosnap/zmx">zmx</a> and <span class="key">libghostty-vt</span>) takes tmux out of the stream.</p>
+    <p>when you choose the agent under <strong>Kept alive by</strong>, resesh uploads a ~2 MB static musl binary for x86_64 or ARM64 Linux straight into <span class="key">~/.local/share/resesh</span> over your existing SSH session and verifies its hash. nothing needs installing on the host, and nothing is downloaded from the internet. live bytes pass straight through untouched; on reconnect, the agent sends back the screen, up to 10,000 lines of scrollback, hyperlinks, prompt marks and program status — without duplicating entries in your command history.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">remote sessions — four persistent shells on syd-bastion-01</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-persistent-shot" aria-label="Enlarge the remote sessions manager screenshot">
+          <img src="../assets/persistent.png" alt="Remote Sessions dialog for syd-bastion-01 listing four persistent shells with folder, program, detached status and Resume or End controls" width="647" height="642">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-persistent-shot" popover aria-label="Enlarged remote sessions manager screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-persistent-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/persistent.png" alt="Remote Sessions dialog for syd-bastion-01 listing four persistent shells with folder, program, detached status and Resume or End controls" width="647" height="642">
+      </div>
+      <figcaption class="frame__caption">shells open in another tab stay protected; detached ones can be resumed or ended individually or all at once</figcaption>
+    </figure>
+
+    <h2>shared logins (identities)</h2>
+    <p>managing hundreds of routers and servers should not mean updating a rotated TACACS password session by session. an <strong>identity</strong> bundles a username with one way to sign in: a password saved in Windows Credential Manager, a registered SSH key, or a password asked once per app run and kept only in memory.</p>
+    <p>attach an identity to any folder — or to the tree root as a default — and every session inside inherits it automatically. if a host rejects a rotated password, resesh offers to update that identity once for every session that uses it. the importer also scans repeated logins and proposes identities in a new tabbed review screen.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">settings › identities &amp; keys — shared logins across folders</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-identities-shot" aria-label="Enlarge the identities screenshot">
+          <img src="../assets/identities.png" alt="Settings Identities and Keys showing Lab, Network operations and Systems identities with the folders and session counts using each" width="1072" height="530" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-identities-shot" popover aria-label="Enlarged identities screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-identities-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/identities.png" alt="Settings Identities and Keys showing Lab, Network operations and Systems identities with the folders and session counts using each" width="1072" height="530">
+      </div>
+      <figcaption class="frame__caption">one network operations identity covering 116 sessions across four site folders</figcaption>
+    </figure>
+
+    <h2>manage sessions in bulk</h2>
+    <p>Settings gains a <strong>Sessions</strong> table listing every saved SSH, telnet and local session in one sortable, filterable view. select any rows with Ctrl or Shift to edit ports, themes, icons or persistence together, move them to a folder, assign an identity, duplicate them or delete them in one atomic write. in the session tree you can also select multiple sessions and open them straight into split panes.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">settings › sessions — sortable bulk editor with five rows selected</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-manage-shot" aria-label="Enlarge the bulk session editor screenshot">
+          <img src="../assets/manage.png" alt="Settings Sessions sortable table filtered to syd- with five rows selected and bulk Edit, Move to, Set identity, Duplicate and Delete buttons" width="1256" height="842" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-manage-shot" popover aria-label="Enlarged bulk session editor screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-manage-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/manage.png" alt="Settings Sessions sortable table filtered to syd- with five rows selected and bulk Edit, Move to, Set identity, Duplicate and Delete buttons" width="1256" height="842">
+      </div>
+      <figcaption class="frame__caption">filter, sort and edit dozens of sessions at once; every batch lands as a single atomic save</figcaption>
+    </figure>
+
+    <h2>osc 7501 program status and seamless box drawing</h2>
+    <p>programs can now report <span class="key">idle</span>, <span class="key">working</span>, <span class="key">blocked</span>, <span class="key">done</span> or <span class="key">error</span> through <span class="key">OSC 7501</span>, driving tab badges and progress bars with nothing installed on the server. a <span class="key">done</span> or <span class="key">error</span> badge stays on the tab until you look at it or type in it, and when tmux is still used, our Codex, Claude Code and shell-wrapper adapters pass status through a tmux pane option.</p>
+    <p>on the rendering side, box drawing, block elements, braille and Powerline separators are now drawn directly by the terminal as crisp pixel shapes with no seams at any zoom level, a bundled Symbols Nerd Font fills in prompt icons without a patched font, and background or minimized tabs stop drawing completely while still parsing output for history and alerts.</p>
+
+    <div class="post-callout">
+      <strong>full changelog</strong>
+      <span>see the GitHub release for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.19.0">v0.19.0</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="native-terminal-on-libghostty-vt.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">a native terminal on libghostty-vt and direct2d</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="jump-hosts-tunnels-and-native-aot.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">jump hosts, port forwarding and a quarter-second launch</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>

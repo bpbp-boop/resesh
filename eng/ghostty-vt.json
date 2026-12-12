@@ -1,12 +1,12 @@
 {
   "ghostty": {
     "repository": "https://github.com/ghostty-org/ghostty",
-    "commit": "4e09d42384dfb538e2700ac31d9ba8568dfc7bc5",
-    "version": "1.0.2",
+    "commit": "58deb5fb92503433c9da25047f9e7932b0ef1a2c",
+    "version": "1.1.0",
     "license": "MIT",
     "sha256": {
-      "x86_64-windows-gnu": "f16ec4c167631e7feb24b9793d1f4b8e9b922e959c900dee984b111bb94a8fa8",
-      "aarch64-windows-gnu": "463f092cd94540580b1e4d3b3e57661b60eceafbf9f74f53ecb2db5eb05cbdd9"
+      "x86_64-windows-gnu": "60682358c929102311e06f73581359bbf2f14deeb6aa146ceb56d013755a2d7c",
+      "aarch64-windows-gnu": "23186ef7ae9984d3a490f576694b24f8519144fefc88b4dc56192356e7e04d3e"
     }
   },
   "zig": {
@@ -16,6 +16,6 @@
     }
   },
   "abi": {
-    "reseshvt": 12
+    "reseshvt": 14
   }
 }

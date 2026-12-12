@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>commit confirmed countdowns, tagged pane frames and terminal reset — resesh</title>
+<link rel="canonical" href="https://resesh.net/news/commit-confirmed-and-pane-safety">
+<meta name="description" content="Confirmed commits on Junos, IOS XR and Nokia MD-CLI count down on the tab, colour-tagged sessions outline the focused pane without shifting text, and stuck terminal modes reset cleanly.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://resesh.net/news/commit-confirmed-and-pane-safety">
+<meta property="og:title" content="commit confirmed countdowns, tagged pane frames and terminal reset — resesh">
+<meta property="og:description" content="Rollback countdowns on router tabs, steady colour-tagged pane outlines, bulk folder tagging, Reset Terminal and a shared terminal render thread.">
+<meta property="og:image" content="https://resesh.net/assets/commit-confirmed.png">
+<meta property="article:published_time" content="2026-11-23">
+<link rel="icon" href="../assets/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("resesh-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+<script src="../theme.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="logo" href="../index.html">
+    <span class="logo__tile">./</span>
+    <span class="logo__word">resesh</span>
+  </a>
+  <nav class="nav">
+    <a class="nav__link" href="../features.html">features</a>
+    <a class="nav__link" href="../compare.html">compare</a>
+    <a class="nav__link nav__link--current" href="../news.html">news</a>
+    <a class="nav__link" href="https://github.com/bpbp-boop/resesh">github</a>
+    <button class="theme-toggle" type="button" data-theme-toggle>light</button>
+    <a class="btn-fill btn-fill--sm" href="https://github.com/bpbp-boop/resesh/releases">download</a>
+  </nav>
+</header>
+
+<section class="container post-head">
+  <div class="breadcrumb"><a href="../index.html">./resesh</a> <span class="breadcrumb__sep">/</span> <a href="../news.html">news</a> <span class="breadcrumb__sep">/</span> 2026-11-23</div>
+  <div class="post-meta">
+    <time class="news-date" datetime="2026-11-23">23 november 2026</time>
+    <a class="news-tag" href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.0">v0.32.0 – v0.32.1</a>
+    <span>network cli · safety · rendering</span>
+  </div>
+  <h1 class="post-title">commit confirmed countdowns, tagged pane frames and terminal reset</h1>
+  <p class="page-head__lede">using resesh on production routers during change windows highlighted two easy mistakes: losing track of a pending rollback timer, and typing into the wrong split pane. v0.32 addresses both.</p>
+</section>
+
+<section class="section section--alt">
+  <article class="container post-body">
+    <h2>commit confirmed countdowns on router tabs</h2>
+    <p>when you run <span class="key">commit confirmed</span> on Junos, Cisco IOS XR or Nokia SR OS MD-CLI, the clock starts ticking toward an automatic rollback — and if you jump to another tab to verify BGP or traffic graphs, it is easy to forget how many minutes are left.</p>
+    <p>a new <span class="key">CommitConfirmedWatcher</span> passively watches each connection's output for the device's echo of commit commands and Junos's own confirmation messages (nothing is ever sent to the router). once the device returns to its prompt without an error, the tab begins counting down to rollback, turns red in the final minute, and clears automatically as soon as the commit is confirmed.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">commit confirmed — amber 4:35 countdown on syd-pe-01, red last-minute 0:45 on syd-p-01</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-commit-shot" aria-label="Enlarge the commit confirmed countdown screenshot">
+          <img src="../assets/commit-confirmed.png" alt="syd-pe-01 showing Junos commit confirmed 5 output with an amber 4:35 rollback countdown badge on the tab, beside syd-p-01 with a red 0:45 last-minute countdown badge" width="745" height="444">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-commit-shot" popover aria-label="Enlarged commit confirmed countdown screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-commit-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/commit-confirmed.png" alt="syd-pe-01 showing Junos commit confirmed 5 output with an amber 4:35 rollback countdown badge on the tab, beside syd-p-01 with a red 0:45 last-minute countdown badge" width="745" height="444">
+      </div>
+      <figcaption class="frame__caption">pending rollbacks count down on every router tab and turn red in the final minute</figcaption>
+    </figure>
+
+    <h2>colour-tagged pane frames that never reflow text</h2>
+    <p>previously, a session's colour tag only appeared on its tab header. now, when a tagged session is focused, a 2-pixel border in its tag colour frames the whole pane, while inactive tabs drop to a subtle hairline so the active target is obvious at a glance. every pane reserves steady space for the frame, so moving focus or switching between tagged and untagged tabs never shifts or reflows terminal text.</p>
+
+    <figure class="post-figure">
+      <div class="frame">
+        <div class="frame__bar">colour-tagged pane frame — red outline on focused syd-pe-01 beside unfocused hairlines</div>
+        <button class="screenshot-trigger" type="button" popovertarget="post-paneframe-shot" aria-label="Enlarge the colour-tagged pane frame screenshot">
+          <img src="../assets/pane-frame.png" alt="Split view with the session tree on the left, syd-pe-01 framed in its 2-pixel red colour tag with a 4:35 countdown, syd-p-01 with a subtle blue hairline and red 0:45 countdown, and mel-bng-01 unfocused with a subtle amber hairline" width="1706" height="793" loading="lazy">
+        </button>
+      </div>
+      <div class="screenshot-popover" id="post-paneframe-shot" popover aria-label="Enlarged colour-tagged pane frame screenshot">
+        <button class="screenshot-popover__close" type="button" popovertarget="post-paneframe-shot" popovertargetaction="hide">close</button>
+        <img src="../assets/pane-frame.png" alt="Split view with the session tree on the left, syd-pe-01 framed in its 2-pixel red colour tag with a 4:35 countdown, syd-p-01 with a subtle blue hairline and red 0:45 countdown, and mel-bng-01 unfocused with a subtle amber hairline" width="1706" height="793">
+      </div>
+      <figcaption class="frame__caption">the focused pane carries a 2-pixel border in its session's tag colour while inactive tagged tabs drop to a hairline</figcaption>
+    </figure>
+
+    <p>also in <span class="key">v0.32.0</span>:</p>
+    <ul class="bullets">
+      <li><span class="bullets__mark">·</span> folders and multi-selections in the session tree gain <strong>Edit Sessions…</strong> and a <strong>Color tag</strong> submenu</li>
+      <li><span class="bullets__mark">·</span> tabs running an inner <span class="key">ssh</span> command show the destination (<span class="key">ssh alice@web1</span>) in the tab subtitle and command-completion alerts instead of bare <span class="key">ssh</span></li>
+      <li><span class="bullets__mark">·</span> workspace icons on the left rail can be set to show always, only while a workspace is open, or never</li>
+    </ul>
+
+    <h2>resetting stuck terminal modes and sharing the render thread</h2>
+    <p>if a remote TUI or inner SSH hop died mid-session, it could leave SGR mouse tracking, Kitty keyboard mode, alternate screen, bracketed paste or synchronized output turned on — turning mouse movements into escape-code garbage on the prompt. in <span class="key">v0.32.1</span>, disconnecting or reconnecting automatically resets terminal modes without clearing your scrollback (and records the reset in recordings and rewind). for an inner hop that drops while the outer connection stays live, <strong>Reset Terminal</strong> is now in the Session menu and command palette.</p>
+    <p><span class="key">v0.32.1</span> also moved all terminal tabs onto one shared render thread and shared emoji atlas, trimmed hidden offscreen GPU targets while backgrounded or minimized, batched background and decoration draws into contiguous spans, and hardened serial port close/reopen so an immediate Disconnect → Reconnect never hits an "in use" error.</p>
+
+    <div class="post-callout">
+      <strong>full changelogs</strong>
+      <span>see the GitHub releases for <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.0">v0.32.0</a> and <a href="https://github.com/bpbp-boop/resesh/releases/tag/v0.32.1">v0.32.1</a>.</span>
+    </div>
+  </article>
+</section>
+
+<section class="section">
+  <nav class="container post-pager" aria-label="Post navigation">
+    <a class="post-pager__link" href="nine-hundred-themes-and-ligatures.html">
+      <span class="post-pager__dir">← older</span>
+      <span class="post-pager__name">900 bundled themes, programming ligatures and login tidy-up</span>
+    </a>
+    <a class="post-pager__all" href="../news.html">all news</a>
+    <a class="post-pager__link post-pager__link--next" href="sideloaded-conpty-and-lower-idle-cpu.html">
+      <span class="post-pager__dir">newer →</span>
+      <span class="post-pager__name">native osc 7501 for local shells and quieter idle tabs</span>
+    </a>
+  </nav>
+</section>
+
+<footer class="site-footer">
+  <div class="site-footer__brand">
+    <span class="logo__tile logo__tile--sm">./</span>
+    <span>resesh · beta · windows</span>
+  </div>
+  <div class="site-footer__links">
+    <a href="../features.html">features</a>
+    <a href="../compare.html">compare</a>
+    <a href="../news.html">news</a>
+    <a href="../osc.html">osc sequences</a>
+    <a href="../shortcuts.html">shortcuts</a>
+    <a href="https://github.com/bpbp-boop/resesh">github</a>
+    <a href="https://github.com/bpbp-boop/resesh/issues">issues</a>
+  </div>
+</footer>
+
+</body>
+</html>
