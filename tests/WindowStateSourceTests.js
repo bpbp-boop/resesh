@@ -140,6 +140,9 @@ test("process efficiency mode tracks window visibility, lifecycle, and active fi
   const redirected = member(app, "internal void HandleRedirectedActivation");
   assert.match(redirected, /using var \w+ = InhibitProcessEfficiencyMode\(\);[\s\S]*?ApplyLaunchRequest\(/);
 
+  const localSession = read("src", "Core", "Local", "LocalTerminalSession.cs");
+  assert.match(localSession, /CREATE_SUSPENDED\s*\|\s*NORMAL_PRIORITY_CLASS/);
+
   const filePane = read("src", "App", "Controls", "FilePaneView.cs");
   const op = member(filePane, "private async Task RunOperationAsync");
   assert.match(op, /using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);

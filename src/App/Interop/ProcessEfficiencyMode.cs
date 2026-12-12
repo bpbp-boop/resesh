@@ -18,9 +18,10 @@ internal sealed class ProcessEfficiencyMode
     internal const uint IdlePriorityClass = 0x00000040;
 
     private readonly Func<bool, bool> _applyEcoQoS;
-    private readonly Func<uint> _getPriorityClass;
-    private readonly Func<uint, bool> _setPriorityClass;
-    private bool _enabled;
+    private readonly Func<uint>? _getPriorityClass;
+    private readonly Func<uint, bool>? _setPriorityClass;
+    private bool _ecoQoSEnabled;
+    private bool _priorityApplied;
     private uint _savedPriorityClass;
     private int _inhibitors;
 
@@ -30,8 +31,8 @@ internal sealed class ProcessEfficiencyMode
     }
 
     internal ProcessEfficiencyMode(Func<bool, bool> applyEcoQoS)
-        : this(applyEcoQoS, static () => 0, static _ => false)
     {
+        _applyEcoQoS = applyEcoQoS;
     }
 
     internal ProcessEfficiencyMode(
@@ -44,7 +45,7 @@ internal sealed class ProcessEfficiencyMode
         _setPriorityClass = setPriorityClass;
     }
 
-    public bool IsEnabled => _enabled;
+    public bool IsEnabled => _ecoQoSEnabled;
 
     /// <summary>
     /// Efficiency mode applies only while at least one window exists, every open window is
@@ -58,8 +59,6 @@ internal sealed class ProcessEfficiencyMode
     public void Update(int openWindowCount, int hiddenWindowCount)
     {
         var desired = ShouldEnable(openWindowCount, hiddenWindowCount, _inhibitors);
-        if (desired == _enabled)
-            return;
         ApplyState(desired);
     }
 
@@ -70,7 +69,7 @@ internal sealed class ProcessEfficiencyMode
     public IDisposable Inhibit(Action onReleased)
     {
         _inhibitors++;
-        if (_enabled)
+        if (_ecoQoSEnabled || _savedPriorityClass != 0)
             ApplyState(false);
         return new InhibitorScope(this, onReleased);
     }
@@ -79,30 +78,59 @@ internal sealed class ProcessEfficiencyMode
     {
         if (enable)
         {
-            if (!_applyEcoQoS(true))
+            if (!_ecoQoSEnabled)
+            {
+                if (!_applyEcoQoS(true))
+                    return;
+                _ecoQoSEnabled = true;
+            }
+
+            if (_getPriorityClass is null || _setPriorityClass is null || _priorityApplied)
                 return;
+
             // Task Manager only marks a process with the green Efficiency Mode leaf when both
             // EcoQoS and IDLE_PRIORITY_CLASS are active. Save the prior class so restore puts
             // back whatever priority the process had (and leaves pre-existing idle alone).
             var current = _getPriorityClass();
-            if (current != 0 && current != IdlePriorityClass && _setPriorityClass(IdlePriorityClass))
+            if (current == 0)
+                return;
+            if (current == IdlePriorityClass)
+            {
+                _priorityApplied = true;
+                return;
+            }
+            if (_setPriorityClass(IdlePriorityClass))
+            {
                 _savedPriorityClass = current;
-            _enabled = true;
+                _priorityApplied = true;
+            }
             return;
         }
 
         // Restore priority first so cleanup/restore work immediately runs unthrottled, unless
-        // the user manually raised priority while the process was hidden.
-        if (_savedPriorityClass != 0)
+        // the user manually raised priority while the process was hidden. Retain the saved
+        // value if SetPriorityClass fails so a later Update or Inhibit can retry restoration.
+        if (_savedPriorityClass != 0 && _getPriorityClass is not null && _setPriorityClass is not null)
         {
-            var saved = _savedPriorityClass;
             var current = _getPriorityClass();
-            if (current is IdlePriorityClass or 0)
-                _setPriorityClass(saved);
-            _savedPriorityClass = 0;
+            if (current != 0 && current != IdlePriorityClass)
+            {
+                _savedPriorityClass = 0;
+                _priorityApplied = false;
+            }
+            else if (_setPriorityClass(_savedPriorityClass))
+            {
+                _savedPriorityClass = 0;
+                _priorityApplied = false;
+            }
         }
-        if (_applyEcoQoS(false))
-            _enabled = false;
+        else
+        {
+            _priorityApplied = false;
+        }
+
+        if (_ecoQoSEnabled && _applyEcoQoS(false))
+            _ecoQoSEnabled = false;
     }
 
     private void ReleaseInhibitor(Action onReleased)

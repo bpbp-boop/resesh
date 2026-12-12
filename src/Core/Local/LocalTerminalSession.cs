@@ -167,7 +167,9 @@ public sealed class LocalTerminalSession : ITerminalBackend
                 commandLine.Append(' ').Append(Quote(argument));
 
             // Suspended so the whole tree is inside the kill-on-close job before it runs.
-            var flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+            // NORMAL_PRIORITY_CLASS keeps shells from inheriting IDLE_PRIORITY_CLASS if the
+            // host enters Windows Efficiency Mode before this background worker runs.
+            var flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | NORMAL_PRIORITY_CLASS;
             if (!CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, flags,
                     environment, directory, ref startup, out var process))
             {
@@ -843,6 +845,7 @@ public sealed class LocalTerminalSession : ITerminalBackend
     private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     private const uint CREATE_SUSPENDED = 0x00000004;
+    private const uint NORMAL_PRIORITY_CLASS = 0x00000020;
     private const int STARTF_USESTDHANDLES = 0x00000100;
     private const int JobObjectExtendedLimitInformation = 9;
     private const int JobObjectAssociateCompletionPortInformation = 7;

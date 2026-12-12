@@ -3375,9 +3375,11 @@ Two live-testing findings from Efficiency Mode testing on Windows 11:
   show the green Efficiency Mode leaf. `ProcessEfficiencyMode` now also saves the current
   priority class via `GetPriorityClass`, drops to `IDLE_PRIORITY_CLASS` when entering Efficiency
   Mode, and restores the saved priority class when leaving (skipping pre-existing idle priority
-  and manual user priority overrides while hidden). `App.HandleRedirectedActivation` holds an
-  efficiency-mode inhibitor before `ApplyLaunchRequest` so jump-list local shells never inherit
-  `IDLE_PRIORITY_CLASS`.
+  and manual user priority overrides while hidden, and tracking EcoQoS/priority transitions
+  independently so partial failures retry cleanly). `LocalTerminalSession` passes
+  `NORMAL_PRIORITY_CLASS` to `CreateProcessW` and `App.HandleRedirectedActivation` holds an
+  efficiency-mode inhibitor so local shells never inherit `IDLE_PRIORITY_CLASS` even if a window
+  is minimized before the worker thread spawns the shell.
 - **Title-bar `Passthrough` dead zone over Close/Maximize after minimize + restore**: While
   minimized, `AppWindow.TitleBar.RightInset` drops to `0`. `Activated` (`Deactivated`) invoked
   `UpdateTitleBarRegions()`, collapsing `TitleBarRightPadding.Width` to `0` and shifting

@@ -192,6 +192,134 @@ public sealed class ProcessEfficiencyModeTests
     }
 
     [Fact]
+    public void Partial_Enable_Failure_Retries_Priority_Without_Reapplying_EcoQoS()
+    {
+        const uint Normal = 0x20;
+        var ecoCalls = new List<bool>();
+        var priority = Normal;
+        var allowRead = false;
+        var allowSet = false;
+        var mode = new ProcessEfficiencyMode(
+            enable => { ecoCalls.Add(enable); return true; },
+            () => allowRead ? priority : 0u,
+            p =>
+            {
+                if (!allowSet)
+                    return false;
+                priority = p;
+                return true;
+            });
+
+        // EcoQoS succeeds while GetPriorityClass fails.
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.True(mode.IsEnabled);
+        Assert.Equal(Normal, priority);
+        Assert.Equal([true], ecoCalls);
+
+        // Next update retries priority (now read succeeds, SetPriorityClass fails).
+        allowRead = true;
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.Equal(Normal, priority);
+        Assert.Equal([true], ecoCalls);
+
+        // Once SetPriorityClass succeeds, priority reaches Idle and later updates are no-ops.
+        allowSet = true;
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.Equal([true], ecoCalls);
+
+        // Restore puts back Normal and clears EcoQoS.
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.False(mode.IsEnabled);
+        Assert.Equal(Normal, priority);
+        Assert.Equal([true, false], ecoCalls);
+    }
+
+    [Fact]
+    public void Partial_Disable_Failure_Retains_Saved_Priority_And_Retries_Failed_Component()
+    {
+        const uint Normal = 0x20;
+        var ecoCalls = new List<bool>();
+        var allowEcoDisable = true;
+        var allowPriorityRestore = false;
+        var priority = Normal;
+        var mode = new ProcessEfficiencyMode(
+            enable =>
+            {
+                ecoCalls.Add(enable);
+                return enable || allowEcoDisable;
+            },
+            () => priority,
+            p =>
+            {
+                if (p != ProcessEfficiencyMode.IdlePriorityClass && !allowPriorityRestore)
+                    return false;
+                priority = p;
+                return true;
+            });
+
+        // 1) Priority restore fails while EcoQoS-off succeeds: saved priority is retained even
+        // across an intervening hide/show cycle, and retried until restoration succeeds.
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.False(mode.IsEnabled);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+
+        // Retrying while still visible does not duplicate EcoQoS-off while priority restore fails.
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+        Assert.Equal([true, false], ecoCalls);
+
+        // Intervening hide must not discard the saved Normal priority as "pre-existing idle".
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.True(mode.IsEnabled);
+
+        allowPriorityRestore = true;
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.False(mode.IsEnabled);
+        Assert.Equal(Normal, priority);
+
+        // If priority restore fails on disable and an inhibitor starts while visible, Inhibit
+        // also retries the pending priority restore once it can succeed.
+        allowPriorityRestore = false;
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.False(mode.IsEnabled);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+        allowPriorityRestore = true;
+        using (mode.Inhibit(() => mode.Update(openWindowCount: 1, hiddenWindowCount: 0)))
+            Assert.Equal(Normal, priority);
+
+        // 2) Priority restore succeeds while EcoQoS-off fails, and the window hides again before
+        // another disable attempt: re-hiding re-lowers priority without re-sending EcoQoS-on,
+        // and the next disable clears both.
+        ecoCalls.Clear();
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+
+        allowEcoDisable = false;
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.True(mode.IsEnabled);
+        Assert.Equal(Normal, priority);
+
+        // Hiding again re-lowers priority without duplicating EcoQoS-on.
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 1);
+        Assert.True(mode.IsEnabled);
+        Assert.Equal(ProcessEfficiencyMode.IdlePriorityClass, priority);
+        Assert.Equal([true, false], ecoCalls);
+
+        // Next disable restores Normal and clears EcoQoS.
+        allowEcoDisable = true;
+        mode.Update(openWindowCount: 1, hiddenWindowCount: 0);
+        Assert.False(mode.IsEnabled);
+        Assert.Equal(Normal, priority);
+        Assert.Equal([true, false, false], ecoCalls);
+    }
+
+    [Fact]
     public void ApplyToCurrentProcess_RoundTrips_EcoQoS_And_PriorityClass_On_Windows()
     {
         if (!OperatingSystem.IsWindows())
