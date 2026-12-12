@@ -116,8 +116,10 @@ public abstract partial class TerminalSurface : Grid, IDisposable
     public Func<string, bool>? PasteInterceptor { get; set; }
 
     /// <summary>Sees bytes typed on the keyboard before they are sent (not pastes, mouse or
-    /// focus reports, or the terminal's answers to the program). Returning true drops them.</summary>
-    public Func<byte[], bool>? TypedInputFilter { get; set; }
+    /// focus reports, or the terminal's answers to the program). The second argument is true
+    /// when the bytes came from a bare Escape key press, regardless of active key-encoding
+    /// protocol. Returning true drops them.</summary>
+    public Func<byte[], bool, bool>? TypedInputFilter { get; set; }
 
     /// <summary>True while the program has bracketed paste (mode 2004) on, so a pasted line
     /// break reaches it as text rather than as Enter.</summary>

@@ -29,7 +29,8 @@ internal static unsafe class TerminalModeReset
     //   (?1005/?1006/?1015/?1016), alt scroll (?1007), keypad/alt (?1035/?1036/?1039),
     //   bracketed paste (?2004), synchronized output (?2026, releases any render hold),
     //   grapheme clustering (?2027, enabled by default in rvt_new), color scheme (?2031),
-    //   visibility (?2033), in-band size reports (?2048), kitty paste events (?5522).
+    //   visibility (?2033), in-band size reports (?2048), kitty paste events (?5522),
+    //   win32-input-mode (?9001).
     // - OSC 8 (close hyperlink), OSC 22 (reset pointer shape to text), OSC 110/111/112
     //   (reset dynamic foreground/background/cursor color overrides).
     private const string ResetPrimaryModes =
@@ -39,7 +40,7 @@ internal static unsafe class TerminalModeReset
         + "\u001b[?4l\u001b[?5l\u001b[?8l\u001b[?9l\u001b[?12l\u001b[?40l\u001b[?67l"
         + "\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1004l\u001b[?1005l\u001b[?1006l\u001b[?1007h"
         + "\u001b[?1015l\u001b[?1016l\u001b[?1035h\u001b[?1036h\u001b[?1039l"
-        + "\u001b[?2004l\u001b[?2026l\u001b[?2027h\u001b[?2031l\u001b[?2033l\u001b[?2048l\u001b[?5522l"
+        + "\u001b[?2004l\u001b[?2026l\u001b[?2027h\u001b[?2031l\u001b[?2033l\u001b[?2048l\u001b[?5522l\u001b[?9001l"
         + "\u001b]8;;\u001b\\"
         + "\u001b]22;\u001b\\"
         + "\u001b]110\u001b\\\u001b]111\u001b\\\u001b]112\u001b\\";
