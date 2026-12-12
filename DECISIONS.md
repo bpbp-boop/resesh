@@ -3307,3 +3307,8 @@ session-locked, or suspended), and no `FilePaneView` SFTP operation is active.
 - **Shutdown and SFTP transfers stay unthrottled**: Closing the last window (`openWindowCount == 0`)
   clears EcoQoS so store saves and cleanup finish promptly, and `FilePaneView.RunOperationAsync`
   holds an inhibitor scope so minimized SFTP uploads/downloads run at full speed.
+- **No render-thread wakeups for paused/hidden tabs**: `NativeTerminalSurface.WriteToTerminal`
+  and `RequestFrame` skip waking the shared render thread while `_renderingPaused || !_visible`,
+  coalescing command-tracking annotation passes through `_pausedAnnotationQueued` (cleared when
+  `RunAnnotationsCore` runs) so noisy background tabs wake the UI dispatcher at most once per
+  100 ms annotation interval instead of on every output chunk.

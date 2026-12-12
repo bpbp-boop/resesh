@@ -520,8 +520,14 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             fixed (byte* p = data)
                 GhosttyNative.rvt_write(_term, p, (nuint)data.Length);
         }
-        if (_renderingPaused)
-            Volatile.Write(ref _outputPendingWhilePaused, 1);
+        // Pair with ForceFull()'s full fence on resume/show so output written concurrently
+        // with becoming visible is never stranded without either a frame or an annotation pass.
+        Thread.MemoryBarrier();
+        if (_renderingPaused || !_visible)
+        {
+            QueuePausedAnnotation();
+            return;
+        }
         RequestFrame();
     }
 
@@ -2000,6 +2006,17 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             _commandBuffer!.Adopt(e.Marker), e.CursorX, command);
     }
 
+    /// <summary>Notifies command tracking for output arriving on a paused or collapsed
+    /// terminal without waking the render thread; coalesces across chunks until the next
+    /// annotation pass runs.</summary>
+    private void QueuePausedAnnotation()
+    {
+        if (_disposed || Interlocked.Exchange(ref _pausedAnnotationQueued, 1) != 0)
+            return;
+        if (!DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, QueueAnnotations))
+            Volatile.Write(ref _pausedAnnotationQueued, 0);
+    }
+
     /// <summary>Coalesces ruler/panel refreshes and the tracker's after-output work to one
     /// pass per dispatcher turn, and at most one per 100 ms: streaming output asks every frame.</summary>
     private void QueueAnnotations()
@@ -2028,7 +2045,10 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private void EnqueueAnnotations()
     {
         if (!DispatcherQueue.TryPost(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, RunAnnotations))
+        {
             _annotationsPending = false;
+            Volatile.Write(ref _pausedAnnotationQueued, 0);
+        }
     }
 
     private void RunAnnotations()
@@ -2046,6 +2066,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private void RunAnnotationsCore()
     {
         _annotationsPending = false;
+        Volatile.Write(ref _pausedAnnotationQueued, 0);
         _lastAnnotationsMs = Environment.TickCount64;
         if (_disposed || RefreshCommands() is not { } commands)
             return;

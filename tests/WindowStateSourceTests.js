@@ -141,3 +141,18 @@ test("process efficiency mode tracks window visibility, lifecycle, and active fi
   const op = member(filePane, "private async Task RunOperationAsync");
   assert.match(op, /using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
 });
+
+test("paused or hidden terminal output skips waking the render thread while coalescing annotations", () => {
+  const surface = read("src", "Terminal", "Native", "NativeTerminalSurface.cs");
+  const rendering = read("src", "Terminal", "Native", "NativeTerminalSurface.Rendering.cs");
+
+  const write = member(surface, "private void WriteToTerminal\\(ReadOnlySpan<byte> data\\)");
+  assert.match(write, /if \(_renderingPaused \|\| !_visible\)\s*\{\s*QueuePausedAnnotation\(\);\s*return;\s*\}/);
+
+  const request = member(rendering, "private void RequestFrame\\(\\)");
+  assert.match(request, /if \(_disposed \|\| _renderingPaused \|\| !_visible\)\s*return;/);
+
+  const queue = member(surface, "private void QueuePausedAnnotation\\(\\)");
+  assert.match(queue, /Interlocked\.Exchange\(ref _pausedAnnotationQueued, 1\) != 0/);
+  assert.match(member(surface, "private void RunAnnotationsCore\\(\\)"), /Volatile\.Write\(ref _pausedAnnotationQueued, 0\);/);
+});
