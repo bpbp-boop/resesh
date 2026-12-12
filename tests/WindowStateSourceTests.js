@@ -123,3 +123,36 @@ test("the jump list follows identity changes, whose usernames its descriptions s
   const handler = app.match(/Identities\.Changed \+= \(\) => RunOnUiThread\(\(\) =>\s*\{[\s\S]*?\}\);/)?.[0] ?? "";
   assert.match(handler, /RefreshJumpList\(\);/);
 });
+
+test("process efficiency mode tracks window visibility, lifecycle, and active file transfers", () => {
+  const hidden = member(windowCode, "private void UpdateWindowHidden\\(bool forceSync\\)");
+  assert.match(hidden, /if \(hiddenChanged\)\s*App\.RefreshProcessEfficiencyMode\(\);/);
+
+  assert.match(windowCode, /_windowClosed = true;\s*using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
+
+  const refresh = member(app, "internal static void RefreshProcessEfficiencyMode");
+  assert.match(refresh, /if \(window\.IsWindowClosed\)\s*continue;/);
+
+  const create = member(app, "private MainWindow CreateWindowCore");
+  assert.match(create, /_windows\.Remove\(window\);[\s\S]*?RefreshProcessEfficiencyMode\(\);/);
+  assert.match(create, /RefreshWindowTitles\(\);\s*RefreshProcessEfficiencyMode\(\);/);
+
+  const filePane = read("src", "App", "Controls", "FilePaneView.cs");
+  const op = member(filePane, "private async Task RunOperationAsync");
+  assert.match(op, /using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
+});
+
+test("paused or hidden terminal output skips waking the render thread while coalescing annotations", () => {
+  const surface = read("src", "Terminal", "Native", "NativeTerminalSurface.cs");
+  const rendering = read("src", "Terminal", "Native", "NativeTerminalSurface.Rendering.cs");
+
+  const write = member(surface, "private void WriteToTerminal\\(ReadOnlySpan<byte> data\\)");
+  assert.match(write, /if \(_renderingPaused \|\| !_visible\)\s*\{\s*QueuePausedAnnotation\(\);\s*return;\s*\}/);
+
+  const request = member(rendering, "private void RequestFrame\\(\\)");
+  assert.match(request, /if \(_disposed \|\| _renderingPaused \|\| !_visible\)\s*return;/);
+
+  const queue = member(surface, "private void QueuePausedAnnotation\\(\\)");
+  assert.match(queue, /Interlocked\.Exchange\(ref _pausedAnnotationQueued, 1\) != 0/);
+  assert.match(member(surface, "private void RunAnnotationsCore\\(\\)"), /Volatile\.Write\(ref _pausedAnnotationQueued, 0\);/);
+});

@@ -3287,3 +3287,28 @@ directly:
      `InputReceived` to `(_backend ?? _outputBackend)?.Write(data)` so `libghostty-vt`'s reply
      reaches `OpenConsole.exe` immediately instead of being dropped (which would otherwise cause
      `OpenConsole.exe` to consume the first child `DA1` reply).
+
+## 2026-12-12 - Automatic Windows Efficiency Mode (EcoQoS) while all windows are hidden
+
+`ProcessEfficiencyMode` opts the process into Windows EcoQoS (`SetProcessInformation` with
+`ProcessPowerThrottling` and `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`) whenever at least one
+window is open, every open window reports `IsWindowHidden` (minimized, hidden, display-off,
+session-locked, or suspended), and no `FilePaneView` SFTP operation is active.
+
+- **EcoQoS only, no `IDLE_PRIORITY_CLASS`**: Task Manager's manual Efficiency Mode toggle drops
+  process priority to `IDLE_PRIORITY_CLASS` alongside EcoQoS, which risks starving SSH keepalives
+  or ConPTY pipe draining when another process saturates the CPU. EcoQoS alone steers active
+  background terminal parsing, SSH traffic, and keepalives onto efficiency cores at lower clocks
+  while preserving normal scheduling priority.
+- **Default QoS on restore (`ControlMask = 0, StateMask = 0`)**: Clearing both masks hands control
+  back to Windows default QoS rather than forcing HighQoS (`ControlMask = 1, StateMask = 0`), and
+  leaving `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` unset avoids `ERROR_INVALID_PARAMETER`
+  on Windows 10 while Windows 11 handles background timer-resolution throttling automatically.
+- **Shutdown and SFTP transfers stay unthrottled**: Closing the last window (`openWindowCount == 0`)
+  clears EcoQoS so store saves and cleanup finish promptly, and `FilePaneView.RunOperationAsync`
+  holds an inhibitor scope so minimized SFTP uploads/downloads run at full speed.
+- **No render-thread wakeups for paused/hidden tabs**: `NativeTerminalSurface.WriteToTerminal`
+  and `RequestFrame` skip waking the shared render thread while `_renderingPaused || !_visible`,
+  coalescing command-tracking annotation passes through `_pausedAnnotationQueued` (cleared when
+  `RunAnnotationsCore` runs) so noisy background tabs wake the UI dispatcher at most once per
+  100 ms annotation interval instead of on every output chunk.

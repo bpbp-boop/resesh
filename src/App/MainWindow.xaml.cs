@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     /// <summary>Set once the window has closed. Flows that awaited a dialog or the network
     /// check it before touching the window's tabs or showing anything.</summary>
     private bool _windowClosed;
+    internal bool IsWindowClosed => _windowClosed;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _filterDebounce;
     private RectInt32? _normalWindowBounds;
     private ThemeVisualPalette _themePalette = ThemeVisualPalette.For(App.CurrentTheme);
@@ -158,6 +159,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         Closed += (_, _) =>
         {
             _windowClosed = true;
+            using var efficiencyInhibitor = App.InhibitProcessEfficiencyMode();
             App.Settings.Changed -= Settings_Changed;
             App.Highlights.Changed -= Highlights_Changed;
             App.Workspaces.Changed -= Workspaces_Changed;

@@ -12,6 +12,7 @@ namespace Resesh.App;
 public partial class App : Application
 {
     private readonly List<MainWindow> _windows = [];
+    private readonly ProcessEfficiencyMode _efficiencyMode = new();
     private MainWindow? _lastActiveWindow;
     private DispatcherQueue? _dispatcherQueue;
 
@@ -437,6 +438,32 @@ public partial class App : Application
             window.RefreshWindowTitle(showContext);
     }
 
+    /// <summary>Enables Windows EcoQoS ("Efficiency mode") when every open window is hidden
+    /// and returns to default OS QoS as soon as any window is visible or the last closes.</summary>
+    internal static void RefreshProcessEfficiencyMode()
+    {
+        if (Current is not App app)
+            return;
+        var open = 0;
+        var hidden = 0;
+        foreach (var window in app._windows)
+        {
+            if (window.IsWindowClosed)
+                continue;
+            open++;
+            if (window.IsWindowHidden)
+                hidden++;
+        }
+        app._efficiencyMode.Update(open, hidden);
+    }
+
+    /// <summary>Keeps the process out of efficiency mode while high-throughput background work
+    /// (such as an SFTP transfer) is running, re-evaluating when disposed.</summary>
+    internal static IDisposable? InhibitProcessEfficiencyMode() =>
+        Current is App app
+            ? app._efficiencyMode.Inhibit(RefreshProcessEfficiencyMode)
+            : null;
+
     /// <summary>Previews an unsaved theme in every window. Welcome previews themes and can be
     /// dragged between windows, so a preview and its cancel must reach them all.</summary>
     internal static void PreviewThemeInAllWindows(string theme)
@@ -513,6 +540,7 @@ public partial class App : Application
                 _lastActiveWindow = _windows.LastOrDefault();
             RefreshWindowTitles();
             RefreshWorkspaceRails(); // its workspaces are no longer open elsewhere
+            RefreshProcessEfficiencyMode();
         };
         if (Program.Profile.IsBackground)
         {
@@ -525,6 +553,7 @@ public partial class App : Application
             window.Activate();
         }
         RefreshWindowTitles();
+        RefreshProcessEfficiencyMode();
         return window;
     }
 

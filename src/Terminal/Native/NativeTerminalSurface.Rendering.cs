@@ -34,7 +34,7 @@ public sealed unsafe partial class NativeTerminalSurface
     // Set from any thread; the next frame takes them.
     private int _forceFull = 1;
     private int _cursorRowDirty;
-    private int _outputPendingWhilePaused;
+    private int _pausedAnnotationQueued;
     private volatile bool _cursorBlinkOn = true;
     private volatile bool _focused;
     private volatile bool _windowActive = true;
@@ -144,10 +144,11 @@ public sealed unsafe partial class NativeTerminalSurface
         s_renderWake.Set();
     }
 
-    /// <summary>Asks for a frame. Safe from any thread; requests before the frame coalesce.</summary>
+    /// <summary>Asks for a frame. Safe from any thread; requests before the frame coalesce,
+    /// and paused or collapsed surfaces skip waking the shared render thread.</summary>
     private void RequestFrame()
     {
-        if (_disposed)
+        if (_disposed || _renderingPaused || !_visible)
             return;
         Interlocked.Exchange(ref _frameRequested, 1);
         s_renderWake.Set();
@@ -387,12 +388,8 @@ public sealed unsafe partial class NativeTerminalSurface
     /// on the render thread or the UI thread; touches no XAML.</summary>
     private FrameEffects RenderFrameLocked()
     {
-        if (_disposed || _term == IntPtr.Zero)
+        if (_disposed || _term == IntPtr.Zero || _renderingPaused)
             return default;
-        if (_renderingPaused)
-            return Interlocked.Exchange(ref _outputPendingWhilePaused, 0) != 0
-                ? new FrameEffects { Annotate = true } // nothing to draw, but command tracking follows the output
-                : default;
         if (!_loaded || _replaying || !_visible || _cells == null)
             return default;
         if (!_renderer.EnsureResources())
