@@ -72,10 +72,13 @@ public sealed partial class MainWindow
         var suspended = _powerMonitor.IsSuspended;
         if (!forceSync && hidden == IsWindowHidden && suspended == _lastSyncedSuspended)
             return;
+        var hiddenChanged = hidden != IsWindowHidden;
         IsWindowHidden = hidden;
         _lastSyncedSuspended = suspended;
         foreach (var groupView in _groupViews.Values)
             groupView.SyncTerminalVisibility();
+        if (hiddenChanged)
+            App.RefreshProcessEfficiencyMode();
     }
 
     public void OpenWelcomeIfNeeded()
