@@ -3,18 +3,6 @@ using System.Text;
 
 namespace Resesh.Terminal.Native;
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct GhosttyBufferInfo
-{
-    public int CursorLine;
-    public int CursorX;
-    public int ViewportTop;
-    public int TotalLines;
-    public int Rows;
-    public int Cols;
-    public int Alternate;
-}
-
 /// <summary>Shell integration step as reseshvt.c captures it (RvtSemanticEvent); the
 /// command line's UTF-8 bytes follow the struct.</summary>
 [StructLayout(LayoutKind.Sequential)]
