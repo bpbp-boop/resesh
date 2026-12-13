@@ -319,6 +319,53 @@ public sealed class TmuxCurrentPathTests
 public sealed class SftpOverwriteTests
 {
     [Fact]
+    public void DuplicateUploadDestinationsFailBeforeAnyTransfer()
+    {
+        Assert.Throws<IOException>(() => RemotePath.ValidateUploadTargets(["/dir/a", "/dir/./a"]));
+        RemotePath.ValidateUploadTargets(["/dir/a", "/dir/A", "/dir/b"]);
+    }
+
+    [Fact]
+    public void ANewlyOccupiedPathIsNeitherTruncatedNorDeleted()
+    {
+        using var local = new MemoryStream([1, 2, 3]);
+        var deleted = false;
+        Assert.Throws<IOException>(() => SftpSession.WriteUpload(local, false, mode =>
+        {
+            Assert.Equal(FileMode.CreateNew, mode);
+            throw new IOException("Already exists");
+        }, () => deleted = true, null, default));
+        Assert.False(deleted);
+        Assert.Equal(0, local.Position);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CancellationCleansUpOnlyFilesWeCreated(bool overwrite)
+    {
+        using var local = new MemoryStream(new byte[1024 * 1024]);
+        using var cancellation = new CancellationTokenSource();
+        var deleted = false;
+        Assert.Throws<OperationCanceledException>(() => SftpSession.WriteUpload(local, overwrite, mode =>
+        {
+            Assert.Equal(overwrite ? FileMode.Create : FileMode.CreateNew, mode);
+            return new MemoryStream();
+        }, () => deleted = true, _ => cancellation.Cancel(), cancellation.Token));
+        Assert.Equal(!overwrite, deleted);
+        Assert.InRange(local.Position, 1, local.Length - 1);
+    }
+
+    [Fact]
+    public void CancelBeforeUploadNeverOpensTheDestination()
+    {
+        using var local = new MemoryStream();
+        Assert.Throws<OperationCanceledException>(() => SftpSession.WriteUpload(local, true,
+            _ => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
+            null, new CancellationToken(true)));
+    }
+
+    [Fact]
     public void ARegularFileWhoseNameResolvesToItselfIsReplacedByRename() =>
         Assert.True(SftpSession.ReplacesByRename(true, false, "/home/u/notes.txt", "/home/u/notes.txt"));
 
