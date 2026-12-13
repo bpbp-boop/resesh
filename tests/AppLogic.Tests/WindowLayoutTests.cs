@@ -99,4 +99,35 @@ public sealed class WindowLayoutTests
     [InlineData(999.6, 1000, false)] // squeezed against the limit by a narrow window
     public void OnlyAWidthTheUserChoseIsRemembered(double actual, double max, bool chosen) =>
         Assert.Equal(chosen, WindowLayout.IsChosenWidth(actual, max));
+
+    [Fact]
+    public void TitleBarCaptionExcludesSystemButtonInsets()
+    {
+        Assert.Equal(new PixelRect(12, 0, 1044, 48), WindowLayout.TitleBarCaption(1200, 48, leftInset: 12, rightInset: 144));
+        Assert.Equal(new PixelRect(0, 0, 1056, 48), WindowLayout.TitleBarCaption(1200, 48, leftInset: -8, rightInset: 144));
+        Assert.Null(WindowLayout.TitleBarCaption(120, 48, leftInset: 0, rightInset: 144));
+        Assert.Null(WindowLayout.TitleBarCaption(0, 48, leftInset: 0, rightInset: 0));
+    }
+
+    [Fact]
+    public void TitleBarPassthroughRectsNeverOverlapSystemCaptionButtons()
+    {
+        // A control cleanly inside the title bar is kept whole.
+        Assert.Equal(
+            new PixelRect(980, 8, 40, 32),
+            WindowLayout.ClipTitleBarPassthrough(new PixelRect(980, 8, 40, 32), titleBarWidth: 1200, leftInset: 0, rightInset: 144));
+
+        // A stale control rect shifted into the right caption buttons (e.g. from a mid-minimize
+        // zero inset) is dropped so it cannot punch a dead hole over Close/Maximize/Minimize.
+        Assert.Null(
+            WindowLayout.ClipTitleBarPassthrough(new PixelRect(1148, 8, 44, 32), titleBarWidth: 1200, leftInset: 0, rightInset: 144));
+
+        // Partial overlap against either inset is clipped to the safe span.
+        Assert.Equal(
+            new PixelRect(1020, 8, 36, 32),
+            WindowLayout.ClipTitleBarPassthrough(new PixelRect(1020, 8, 60, 32), titleBarWidth: 1200, leftInset: 0, rightInset: 144));
+        Assert.Equal(
+            new PixelRect(48, 8, 52, 32),
+            WindowLayout.ClipTitleBarPassthrough(new PixelRect(20, 8, 80, 32), titleBarWidth: 1200, leftInset: 48, rightInset: 144));
+    }
 }

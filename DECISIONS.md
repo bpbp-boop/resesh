@@ -3364,3 +3364,33 @@ session-locked, or suspended), and no `FilePaneView` SFTP operation is active.
   coalescing command-tracking annotation passes through `_pausedAnnotationQueued` (cleared when
   `RunAnnotationsCore` runs) so noisy background tabs wake the UI dispatcher at most once per
   100 ms annotation interval instead of on every output chunk.
+
+## 2026-12-13 - Efficiency Mode `IDLE_PRIORITY_CLASS` and title-bar restore dead zone
+
+Two live-testing findings from Efficiency Mode testing on Windows 11:
+
+- **Task Manager requires both EcoQoS and `IDLE_PRIORITY_CLASS` for the green leaf**: With
+  EcoQoS alone (`ProcessPowerThrottling` + `NORMAL_PRIORITY_CLASS`), the kernel applies EcoQoS
+  (`GetProcessInformation` reports `ControlMask = 1, StateMask = 1`) but Task Manager does not
+  show the green Efficiency Mode leaf. `ProcessEfficiencyMode` now also saves the current
+  priority class via `GetPriorityClass`, drops to `IDLE_PRIORITY_CLASS` when entering Efficiency
+  Mode, and restores the saved priority class when leaving (skipping pre-existing idle priority
+  and manual user priority overrides while hidden, and tracking EcoQoS/priority transitions
+  independently so partial failures retry cleanly). `LocalTerminalSession` passes
+  `NORMAL_PRIORITY_CLASS` to `CreateProcessW` and `App.HandleRedirectedActivation` holds an
+  efficiency-mode inhibitor so local shells never inherit `IDLE_PRIORITY_CLASS` even if a window
+  is minimized before the worker thread spawns the shell.
+- **Title-bar `Passthrough` dead zone over Close/Maximize after minimize + restore**: While
+  minimized, `AppWindow.TitleBar.RightInset` drops to `0`. `Activated` (`Deactivated`) invoked
+  `UpdateTitleBarRegions()`, collapsing `TitleBarRightPadding.Width` to `0` and shifting
+  `TitleBarButtons` (`PinButton`) into the system caption-button span. On restore,
+  `UpdateTitleBarRegions()` restored `TitleBarRightPadding.Width` (queueing layout) and read
+  `TitleBarButtons.TransformToVisual(null)` synchronously before layout ran — punching a stale
+  `NonClientRegionKind.Passthrough` hole over Close and the right edge of Maximize
+  (`ReunionWindowingCaptionControls` returns `HTTRANSPARENT`), while `TitleBarButtons.SizeChanged`
+  never fired because its own dimensions did not change. `UpdateTitleBarRegions()` now skips
+  minimized/hidden/closed windows, calls `AppTitleBar.UpdateLayout()` under a re-entrancy guard
+  whenever either inset changes before measuring bounds, excludes `LeftInset`/`RightInset` from
+  the `Caption` strip, and clips every `Passthrough` rect away from the caption-button insets
+  (`WindowLayout.TitleBarCaption` / `WindowLayout.ClipTitleBarPassthrough`). `UpdateWindowHidden`
+  also re-runs `UpdateTitleBarRegions()` when a window transitions back to visible.

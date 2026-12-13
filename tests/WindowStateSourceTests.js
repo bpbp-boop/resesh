@@ -126,7 +126,7 @@ test("the jump list follows identity changes, whose usernames its descriptions s
 
 test("process efficiency mode tracks window visibility, lifecycle, and active file transfers", () => {
   const hidden = member(windowCode, "private void UpdateWindowHidden\\(bool forceSync\\)");
-  assert.match(hidden, /if \(hiddenChanged\)\s*App\.RefreshProcessEfficiencyMode\(\);/);
+  assert.match(hidden, /if \(hiddenChanged\)\s*\{[\s\S]*?App\.RefreshProcessEfficiencyMode\(\);[\s\S]*?if \(!hidden\)\s*UpdateTitleBarRegions\(\);/);
 
   assert.match(windowCode, /_windowClosed = true;\s*using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
 
@@ -137,9 +137,23 @@ test("process efficiency mode tracks window visibility, lifecycle, and active fi
   assert.match(create, /_windows\.Remove\(window\);[\s\S]*?RefreshProcessEfficiencyMode\(\);/);
   assert.match(create, /RefreshWindowTitles\(\);\s*RefreshProcessEfficiencyMode\(\);/);
 
+  const redirected = member(app, "internal void HandleRedirectedActivation");
+  assert.match(redirected, /using var \w+ = InhibitProcessEfficiencyMode\(\);[\s\S]*?ApplyLaunchRequest\(/);
+
+  const localSession = read("src", "Core", "Local", "LocalTerminalSession.cs");
+  assert.match(localSession, /CREATE_SUSPENDED\s*\|\s*NORMAL_PRIORITY_CLASS/);
+
   const filePane = read("src", "App", "Controls", "FilePaneView.cs");
   const op = member(filePane, "private async Task RunOperationAsync");
   assert.match(op, /using var \w+ = App\.InhibitProcessEfficiencyMode\(\);/);
+});
+
+test("title-bar input regions skip minimized windows, flush inset layout, and clip away from caption buttons", () => {
+  const update = member(windowCode, "private void UpdateTitleBarRegions\\(\\)");
+  assert.match(update, /OverlappedPresenterState\.Minimized/);
+  assert.match(update, /AppTitleBar\.UpdateLayout\(\)/);
+  assert.match(update, /WindowLayout\.ClipTitleBarPassthrough\(/);
+  assert.match(update, /WindowLayout\.TitleBarCaption\(/);
 });
 
 test("paused or hidden terminal output skips waking the render thread while coalescing annotations", () => {

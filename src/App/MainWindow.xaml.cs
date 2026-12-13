@@ -999,37 +999,70 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
         tb.ButtonPressedForegroundColor = fg;
     }
 
+    private bool _updatingTitleBarRegions;
+
     private void UpdateTitleBarRegions()
     {
-        if (AppTitleBar.XamlRoot is null || !AppWindow.TitleBar.ExtendsContentIntoTitleBar)
+        if (_updatingTitleBarRegions
+            || _windowClosed
+            || AppTitleBar.XamlRoot is null
+            || !AppWindow.TitleBar.ExtendsContentIntoTitleBar
+            || !AppWindow.IsVisible
+            || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
             return;
         var scale = AppTitleBar.XamlRoot.RasterizationScale;
         if (!double.IsFinite(scale) || scale <= 0)
             return;
-        TitleBarLeftPadding.Width = new GridLength(TitleBarInset(AppWindow.TitleBar.LeftInset, scale));
-        TitleBarRightPadding.Width = new GridLength(TitleBarInset(AppWindow.TitleBar.RightInset, scale));
 
-        var rects = new List<Windows.Graphics.RectInt32>();
-        foreach (var el in new FrameworkElement[] { TitleBarMenus, QuickConnectHost, TitleBarButtons })
+        _updatingTitleBarRegions = true;
+        try
         {
-            if (el.ActualWidth == 0 || el.ActualHeight == 0)
-                continue;
-            var bounds = el.TransformToVisual(null)
-                .TransformBounds(new Windows.Foundation.Rect(0, 0, el.ActualWidth, el.ActualHeight));
-            rects.Add(new Windows.Graphics.RectInt32(
-                (int)Math.Round(bounds.X * scale),
-                (int)Math.Round(bounds.Y * scale),
-                (int)Math.Round(bounds.Width * scale),
-                (int)Math.Round(bounds.Height * scale)));
+            var leftInset = Math.Max(0, AppWindow.TitleBar.LeftInset);
+            var rightInset = Math.Max(0, AppWindow.TitleBar.RightInset);
+            var leftDip = TitleBarInset(leftInset, scale);
+            var rightDip = TitleBarInset(rightInset, scale);
+            // Changing either inset shifts right-aligned title-bar controls horizontally without
+            // changing their own size (so SizeChanged never fires). Flush layout first so
+            // TransformToVisual reads their new slots instead of stale positions over the
+            // system caption buttons.
+            if (Math.Abs(TitleBarLeftPadding.Width.Value - leftDip) > 0.01
+                || Math.Abs(TitleBarRightPadding.Width.Value - rightDip) > 0.01)
+            {
+                TitleBarLeftPadding.Width = new GridLength(leftDip);
+                TitleBarRightPadding.Width = new GridLength(rightDip);
+                AppTitleBar.UpdateLayout();
+            }
+
+            var titleBarWidth = (int)Math.Round(AppTitleBar.ActualWidth * scale);
+            var titleBarHeight = (int)Math.Round(AppTitleBar.ActualHeight * scale);
+            var rects = new List<Windows.Graphics.RectInt32>();
+            foreach (var el in new FrameworkElement[] { TitleBarMenus, QuickConnectHost, TitleBarButtons })
+            {
+                if (el.ActualWidth == 0 || el.ActualHeight == 0)
+                    continue;
+                var bounds = el.TransformToVisual(null)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, el.ActualWidth, el.ActualHeight));
+                var physical = new PixelRect(
+                    (int)Math.Round(bounds.X * scale),
+                    (int)Math.Round(bounds.Y * scale),
+                    (int)Math.Round(bounds.Width * scale),
+                    (int)Math.Round(bounds.Height * scale));
+                if (WindowLayout.ClipTitleBarPassthrough(physical, titleBarWidth, leftInset, rightInset) is { } clipped)
+                    rects.Add(Rect(clipped));
+            }
+            var source = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            // Explicit caption strip: don't rely on the framework's fallback drag region,
+            // which proved flaky right after layout changes. Passthrough wins where they overlap.
+            if (WindowLayout.TitleBarCaption(titleBarWidth, titleBarHeight, leftInset, rightInset) is { } caption)
+                source.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption, [Rect(caption)]);
+            else
+                source.ClearRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption);
+            source.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [.. rects]);
         }
-        var source = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-        // Explicit caption strip: don't rely on the framework's fallback drag region,
-        // which proved flaky right after layout changes. Passthrough wins where they overlap.
-        source.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption,
-            [new Windows.Graphics.RectInt32(0, 0,
-                (int)Math.Round(AppTitleBar.ActualWidth * scale),
-                (int)Math.Round(AppTitleBar.ActualHeight * scale))]);
-        source.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [.. rects]);
+        finally
+        {
+            _updatingTitleBarRegions = false;
+        }
     }
 
     /// <summary>Caption insets can be transiently negative mid-DPI change (moving between

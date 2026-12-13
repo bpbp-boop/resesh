@@ -78,7 +78,11 @@ public sealed partial class MainWindow
         foreach (var groupView in _groupViews.Values)
             groupView.SyncTerminalVisibility();
         if (hiddenChanged)
+        {
             App.RefreshProcessEfficiencyMode();
+            if (!hidden)
+                UpdateTitleBarRegions();
+        }
     }
 
     public void OpenWelcomeIfNeeded()
