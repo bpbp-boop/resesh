@@ -88,7 +88,8 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 - **CLI mode on the tab:** see at a glance which tab is sitting in Junos `configure`, Cisco
   `config-if` or Nokia MD-CLI `private*` before you type into it.
 - **Commit confirmed countdown:** after `commit confirmed` on Junos, IOS XR or Nokia MD-CLI the tab counts
-  down to the rollback, turns red in the last minute, and clears when the commit is confirmed.
+  down to the rollback even when another tab is selected, turns red in the last minute,
+  and clears when the commit is confirmed.
 - **Safe paste:** a paste that would press Enter shows you the lines and the target session first.
 - **Slow paste** per line or per character for devices with tiny input buffers, with progress and Esc to stop.
 
@@ -103,7 +104,7 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 - Put a command back at the prompt, or reopen the session it ran in.
 - **Compare runs:** diff two runs of `show bgp summary` from yesterday and today, with changed words marked.
   Timestamps and counters can be ignored so only the real change is left.
-- Off by default, local only, never in backups. Deletes are overwritten on disk.
+- Off by default, local only, never in backups. Clearing history also discards queued writes.
 
 ### Rewind and recording
 
@@ -168,7 +169,9 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 - Passwords and passphrases live in **Windows Credential Manager**, never in resesh's files.
 - Review changed host keys before accepting them; key fingerprints and named key references.
 - **Backup** everything to one `.reseshbackup` file and restore on another PC. Secrets are left out unless
-  you choose an encrypted backup.
+  you choose an encrypted backup. Full exports include all registered key references.
+  Folder exports include required jump hosts outside the folder and restrict host keys to
+  the exported SSH endpoints. Private-key files stay on the original machine.
 - Session files are written atomically with a backup copy. A file that can't be read is set aside, never saved over.
 
 ## Bring your sessions with you
@@ -291,7 +294,8 @@ Press Ctrl+Shift+H, or use View → Command History, to search it across all ses
   Ctrl+Enter opens its session in a new tab. F3 and Shift+F3 step through matches in the
   output.
 - **Compare runs:** when a command has run more than once on the same host, the detail
-  pane offers "Compare with Previous" and a list of every run with how it differs. The
+  pane offers "Compare with Previous" and up to 50 runs around the selection, each with
+  a summary of changes. New Quick Connect runs match by target across connections. The
   comparison shows added and removed lines with changed words marked, unified or side by
   side. Timestamps are ignored by default; numbers can be ignored too. F7 and Shift+F7 step
   between changes. Runs that went through a pager (`--More--`) or were cut at 64 KB are
@@ -302,8 +306,9 @@ Press Ctrl+Shift+H, or use View → Command History, to search it across all ses
 - History is off by default because output can contain secrets. A saved session can turn
   it off in its options. Entries older than the retention period (90 days by default)
   are deleted at startup; Settings can clear all history, and the view deletes single
-  entries. Deleted history is overwritten on disk, not just unlinked. History is local
-  only and is not included in backups.
+  entries. Individual deletions and pruning use SQLite secure deletion. Clear History
+  removes the database files and discards queued writes. Neither operation guarantees
+  physical erasure. History stays local and is excluded from backups.
 - Search uses a SQLite full-text index, so history does not have to fit in memory. Words
   of three or more characters use the index; shorter words are matched by a scan.
 
@@ -427,7 +432,7 @@ type is turned off, the connection says so instead of reporting a changed host k
 | Secrets (passwords, key passphrases) | Windows Credential Manager, `Resesh:{session-guid}` |
 | Accepted host keys | `%APPDATA%\Resesh\known_hosts.json` |
 | Exported backups | User-selected `*.reseshbackup` file |
-| Command history (when on) | `%LOCALAPPDATA%\Resesh\history\history.db` (SQLite with a full-text index; deletes overwrite the removed data) |
+| Command history (when on) | `%LOCALAPPDATA%\Resesh\history\history.db` (SQLite with a full-text index) |
 | Crash log | `%LOCALAPPDATA%\Resesh\crash.log` |
 
 Secrets are **never** written to the normal JSON store. They are excluded from backups by

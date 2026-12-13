@@ -60,7 +60,7 @@
   <article class="container post-body">
     <h2>find the command you ran last tuesday</h2>
     <p>turn on command history in Settings and resesh stores each finished command with its output, host, folder, time and exit status in a local SQLite database (<span class="key">history.db</span>) backed by an FTS5 trigram index. press <span class="key">Ctrl+Shift+H</span> from anywhere to search across every session, narrow with <span class="key">host:syd-pe</span>, <span class="key">in:/etc</span> or <span class="key">exit:fail</span>, or pick a day on the calendar.</p>
-    <p>because terminal output can contain sensitive data, history is off until you opt in, individual sessions can opt out, it is excluded from backups, entries older than 90 days are pruned by default, and deleted entries are overwritten on disk with SQLite <span class="key">secure_delete</span>.</p>
+    <p>because terminal output can contain sensitive data, history is off until you opt in, individual sessions can opt out, it is excluded from backups, entries older than 90 days are pruned by default, and individual deletions use SQLite <span class="key">secure_delete</span>. clearing all history removes the database files.</p>
 
     <figure class="post-figure">
       <div class="frame">

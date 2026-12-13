@@ -3394,3 +3394,26 @@ Two live-testing findings from Efficiency Mode testing on Windows 11:
   the `Caption` strip, and clips every `Passthrough` rect away from the caption-button insets
   (`WindowLayout.TitleBarCaption` / `WindowLayout.ClipTitleBarPassthrough`). `UpdateWindowHidden`
   also re-runs `UpdateTitleBarRegions()` when a window transitions back to visible.
+
+## 2026-12-14 - Separate session lifetime from terminal presentation
+
+A visible tab header can outlive both the rendered surface and the connection. The commit
+watcher keeps the deadline across reconnects to the same endpoint. Header visibility
+drives its ticks. A device reminder cancels inferred confirmation at the next prompt.
+
+Workspace restore plans which tabs to reuse before moving anything. An additive open
+leaves the original connections alone. The view model owns tab membership and selection,
+while the window moves the corresponding controls.
+
+Quick Connect creates temporary IDs, so new history entries for unsaved tabs use the
+actual target. Keep old IDs because an orphan could also be a deleted saved session.
+The runs query anchors the index walk on the selected row. Capture the history generation
+before dispatching to the UI so a pending append cannot undo a clear.
+
+For backup conflicts reserve exact IDs before allocating endpoint matches once each.
+Folder archives carry the entire jump chain, including each jump's effective login,
+and only the selected SSH endpoints' known hosts. Full archives retain unused key references.
+
+Upload approval applies only to the paths in the confirmed list. A failed exclusive open
+must never run partial-file cleanup. A refresh carries the preceding operation error as
+its notice so a successful listing cannot immediately erase it.

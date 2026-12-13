@@ -8,6 +8,11 @@ and the git history.
 
 ## Shipped
 
+- **Session reliability** - visible rollback badges keep ticking, even on unselected tabs.
+  Additive workspace restores keep existing tabs in place. History comparison follows
+  older selections and new Quick Connect runs. Folder exports carry required jump routes.
+  Uploads refuse duplicate destinations and protect files created after planning.
+
 - **Commit confirmed countdown** — Junos, IOS XR and Nokia MD-CLI `commit confirmed` counts
   down on the tab to the rollback, read from the device's echo and messages
   (`CommitConfirmedWatcher`). Alongside: the focused pane framed in its session's colour tag,
