@@ -7,7 +7,6 @@ using Resesh.App.ViewModels;
 using Resesh.Core.Agents;
 using Resesh.Core.Backend;
 using Resesh.Core.Credentials;
-using Resesh.Core.History;
 using Resesh.Core.Identities;
 using Resesh.Core.Local;
 using Resesh.Core.Models;
@@ -105,9 +104,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private LiveLogin? _liveLogin;
     private const double DefaultFilePaneWidth = 340;
     private HighlightsStore? _highlightPreview;
-    private string? _historyDirectory;
-    private string? _enterDirectory; // the folder when Enter was last pressed
-    private bool _historyWriteFailed;
+    private readonly TabHistoryRecorder _history;
 
     private Session Session => _tab.Session;
 
@@ -171,6 +168,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         _tab = tab;
         _commits = new TabCommitMonitor(tab);
+        _history = new TabHistoryRecorder(tab, () => _workingDirectory.Known(), DispatcherQueue);
         SubscribeTab((_, change) =>
         {
             if (change.PropertyName == nameof(TabViewModel.IsChromeVisible))
@@ -202,7 +200,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             // without shell integration is only marked once its echo settles, and a quick cd
             // and the next prompt's report may have moved the folder by then.
             if (Array.IndexOf(data, (byte)'\r') >= 0)
-                _enterDirectory = CurrentHistoryDirectory();
+                _history.Enter();
         };
         // Only what the user typed or pasted: the focus report the terminal sends when the tab
         // is selected would otherwise read as an answer and restart a finished agent's badge.
@@ -291,12 +289,16 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         // the time its record arrives, a cd may already have moved the shell. The page sends
         // a finished command's record before it announces the next command, so this still
         // holds the right folder.
-        _terminal.CommandObserved += _ => DispatcherQueue.TryPost(() =>
+        _terminal.CommandObserved += _ => DispatcherQueue.TryPost(_history.Started);
+        _terminal.CommandRecorded += record =>
         {
-            _historyDirectory = _enterDirectory ?? CurrentHistoryDirectory();
-            _enterDirectory = null;
-        });
-        _terminal.CommandRecorded += record => DispatcherQueue.TryPost(() => RecordHistory(record));
+            var generation = App.History.Generation;
+            DispatcherQueue.TryPost(() =>
+            {
+                if (!_disposed)
+                    _history.Record(record, generation);
+            });
+        };
 
         _agent = new AgentTracker(Session.Agent);
         WireAgentSignals();
@@ -1074,6 +1076,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         // first doesn't get latched as this tab's machine.
         _workingDirectory.SetKnownHosts([Session.Host, Session.Local is null ? null : Environment.MachineName]);
         _workingDirectory.Reset();
+        _history.Reset();
         _tab.ApplyReportedWorkingDirectory(null);
         // What the last connection's banner said about the host does not carry over.
         _bannerPlatform = null;
@@ -2248,56 +2251,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             Core.Storage.MouseCaptureModes.Never => Resesh.Terminal.TerminalMouseCapture.Never,
             _ => Resesh.Terminal.TerminalMouseCapture.Scroll,
         };
-
-    // ---- command history ----
-
-    /// <summary>The folder for a history entry: the working-directory policy without the
-    /// backend queries, which cannot run at the moment a command starts.</summary>
-    private string? CurrentHistoryDirectory() => _workingDirectory.Known();
-
-    private void RecordHistory(TerminalCommandRecord record)
-    {
-        if (_disposed || !App.Settings.Current.WithOverrides(Session.Overrides).KeepCommandHistory)
-            return;
-        // Where the command ran: the connection's own target, which an edit to the session
-        // since it connected does not move.
-        var ranOn = _tab.ConnectedSession ?? Session;
-        var entry = new CommandHistoryEntry
-        {
-            SessionId = Session.Id,
-            SessionName = ranOn.Name,
-            Kind = ranOn.Kind,
-            Target = CommandHistoryEntry.TargetOf(ranOn),
-            // The command's own prompt beats the tab's folder, which may have moved on.
-            WorkingDirectory = record.Directory ?? _historyDirectory ?? CurrentHistoryDirectory(),
-            Command = record.CommandLine,
-            ExitCode = record.ExitCode,
-            Exact = record.Exact,
-            StartedAt = DateTimeOffset.FromUnixTimeMilliseconds(record.StartedUnixMs).ToLocalTime(),
-            EndedAt = record.EndedUnixMs is { } ended
-                ? DateTimeOffset.FromUnixTimeMilliseconds(ended).ToLocalTime()
-                : null,
-            Output = record.Output,
-            OutputTruncated = record.OutputTruncated,
-            OutputLost = record.OutputLost,
-        };
-        var dispatcher = DispatcherQueue;
-        _ = Task.Run(() =>
-        {
-            try { App.History.Append(entry); }
-            catch (Exception exception) when (CommandHistoryStore.IsStorageFailure(exception))
-            {
-                // Report once per tab; a full disk would otherwise raise a notice per command.
-                dispatcher.TryPost(() =>
-                {
-                    if (_historyWriteFailed)
-                        return;
-                    _historyWriteFailed = true;
-                    App.ReportRecoverableError(exception);
-                });
-            }
-        });
-    }
 
     /// <summary>Enabled highlight rules for this session (global state + session deltas),
     /// shaped for the page's addon.</summary>

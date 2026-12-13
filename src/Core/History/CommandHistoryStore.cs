@@ -44,6 +44,11 @@ public sealed class CommandHistoryStore
     private readonly Func<DateTimeOffset> _clock;
     private readonly object _gate = new();
     private bool _initialized;
+    private long _generation;
+
+    /// <summary>Capture before dispatching a completed command. Clear invalidates writes
+    /// still queued on either the UI thread or a worker.</summary>
+    public long Generation => Interlocked.Read(ref _generation);
 
     /// <summary>Raised after entries are added, deleted, or cleared. May run on any thread.</summary>
     public event Action? Changed;
@@ -73,7 +78,9 @@ public sealed class CommandHistoryStore
     public static bool IsStorageFailure(Exception exception) =>
         exception is IOException or UnauthorizedAccessException or InvalidDataException or SqliteException;
 
-    public void Append(CommandHistoryEntry entry)
+    public void Append(CommandHistoryEntry entry) => Append(entry, Generation);
+
+    public void Append(CommandHistoryEntry entry, long generation)
     {
         ArgumentNullException.ThrowIfNull(entry);
         entry = entry.Normalized();
@@ -82,6 +89,8 @@ public sealed class CommandHistoryStore
 
         lock (_gate)
         {
+            if (generation != _generation)
+                return;
             using var connection = Open();
             using var command = connection.CreateCommand();
             Insert(command, entry);
@@ -253,8 +262,8 @@ public sealed class CommandHistoryStore
         }
     }
 
-    /// <summary>Every recorded run of this entry's command on its host, most recent first,
-    /// including the entry itself.</summary>
+    /// <summary>A bounded window of runs around the selection, newest first. A saved
+    /// session may have been repointed since this command ran, so also match its target.</summary>
     public IReadOnlyList<CommandHistoryEntry> Runs(CommandHistoryEntry entry, int limit = 50)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -263,12 +272,28 @@ public sealed class CommandHistoryStore
             using var connection = OpenExisting();
             if (connection is null)
                 return [];
+            if (limit <= 0)
+                return [];
             using var command = connection.CreateCommand();
+            // Walk the runs index from the anchor. When there are fewer newer runs
+            // than half a window, start at the newest and fill with older ones.
             command.CommandText = $"""
+                WITH anchor AS (SELECT id FROM entry WHERE uid = $uid)
                 SELECT {EntryColumns("e")} FROM entry e
-                WHERE e.host_key = $host AND e.command_key = $command
+                WHERE e.host_key = $host AND e.command_key = $command AND e.target = $target AND e.kind = $kind
+                  AND EXISTS (SELECT 1 FROM anchor)
+                  AND e.id <= coalesce((
+                      SELECT id FROM entry
+                      WHERE host_key = $host AND command_key = $command AND target = $target AND kind = $kind
+                        AND id >= (SELECT id FROM anchor)
+                      ORDER BY id LIMIT 1 OFFSET $ahead
+                  ), 9223372036854775807)
                 ORDER BY e.id DESC LIMIT $limit
                 """;
+            command.Parameters.AddWithValue("$uid", entry.Id);
+            command.Parameters.AddWithValue("$target", entry.Target);
+            command.Parameters.AddWithValue("$kind", entry.Kind.ToString().ToLowerInvariant());
+            command.Parameters.AddWithValue("$ahead", limit / 2);
             command.Parameters.AddWithValue("$host", entry.HostKey);
             command.Parameters.AddWithValue("$command", entry.CommandKey);
             command.Parameters.AddWithValue("$limit", limit);
@@ -289,12 +314,15 @@ public sealed class CommandHistoryStore
             command.CommandText = $"""
                 SELECT {EntryColumns("e")} FROM entry e
                 WHERE e.host_key = $host AND e.command_key = $command
+                  AND e.target = $target AND e.kind = $kind
                   AND e.id < (SELECT id FROM entry WHERE uid = $uid)
                 ORDER BY e.id DESC LIMIT 1
                 """;
             command.Parameters.AddWithValue("$host", entry.HostKey);
             command.Parameters.AddWithValue("$command", entry.CommandKey);
             command.Parameters.AddWithValue("$uid", entry.Id);
+            command.Parameters.AddWithValue("$target", entry.Target);
+            command.Parameters.AddWithValue("$kind", entry.Kind.ToString().ToLowerInvariant());
             return ReadAll(command).FirstOrDefault();
         }
     }
@@ -346,7 +374,9 @@ public sealed class CommandHistoryStore
     {
         lock (_gate)
         {
-            SqliteConnection.ClearAllPools();
+            Interlocked.Increment(ref _generation);
+            using (var pool = new SqliteConnection(_connectionString))
+                SqliteConnection.ClearPool(pool);
             _initialized = false;
             if (System.IO.Directory.Exists(_directory))
             {

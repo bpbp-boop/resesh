@@ -226,6 +226,21 @@ public sealed class TabStateTests
     }
 
     [Fact]
+    public void SeparateQuickConnectionsCompareByTargetWithoutSavingTemporaryIds()
+    {
+        var store = new Resesh.Core.Storage.SessionStore(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
+        store.Load();
+        TabHistoryContext Open()
+        {
+            Assert.True(QuickConnectTarget.TryParse("ssh lab@edge.example", "lab", out var session));
+            return new TabHistoryContext(new TabViewModel(session, Environment), store);
+        }
+        var first = Open().NewEntry();
+        Assert.Null(first.SessionId);
+        Assert.Equal(first.HostKey, Open().NewEntry().HostKey);
+    }
+
+    [Fact]
     public void VisibleBackgroundHeaderTracksDeadlineAcrossParkingAndReconnects()
     {
         var tab = Local();
