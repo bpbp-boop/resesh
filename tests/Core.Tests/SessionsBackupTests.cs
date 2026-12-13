@@ -193,6 +193,59 @@ public sealed class SessionsBackupTests : IDisposable
         Assert.Equal((SessionKind.Telnet, "Lab/Consoles", 2003), (imported.Kind, imported.FolderPath, imported.Port));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Import_EndpointMatchesAreOneToOneAndExactIdsWin(bool exact)
+    {
+        var target = CreateStores(Path.Combine(_dir.FullName, "same-endpoint"));
+        var existing = Ssh("Existing", "EDGE", "");
+        target.Sessions.Add(existing);
+        var first = Ssh("First", "edge", "Primary");
+        var second = Ssh("Second", "edge", "Backup") with { Id = exact ? existing.Id : Guid.NewGuid() };
+        var package = EmptyPackage() with { Sessions = [first, second] };
+        var conflict = Assert.Single(SessionsBackup.FindConflicts(target.Sessions, package));
+        Assert.Equal(exact ? second.Id : first.Id, conflict.Imported.Id);
+        var result = SessionsBackup.Import(package, target.Directory, target.Sessions, target.Settings,
+            target.KnownHosts, target.Highlights, target.SshKeys, target.Credentials,
+            new Dictionary<Guid, BackupConflictResolution> { [conflict.Imported.Id] = BackupConflictResolution.Replace });
+        Assert.Equal((1, 1), (result.Imported, result.Replaced));
+        Assert.Equal(["First", "Second"], target.Sessions.Sessions.Select(s => s.Name).Order());
+    }
+
+    [Fact]
+    public void ScopedExportIncludesOnlyRequiredHopsAndTrustWhileFullExportIncludesUnusedKeys()
+    {
+        var source = CreateStores(Path.Combine(_dir.FullName, "routes"));
+        var outer = Ssh("First", "first.example", "Shared") with { Port = 2222 };
+        var inner = Ssh("Second", "second.example", "Shared") with { JumpHostId = outer.Id };
+        var device = Ssh("Edge", "edge.example", "Ops") with { JumpHostId = inner.Id };
+        foreach (var session in new[] { device, outer, inner, Ssh("Other", "other.example", "Shared") })
+        {
+            source.Sessions.Add(session);
+            source.KnownHosts.Accept(session.Host, session.Port, "ssh-ed25519", "example");
+        }
+        var unused = source.SshKeys.RegisterExternal(Path.Combine(source.Directory, "unused"), allowMissing: true);
+        var path = Path.Combine(_dir.FullName, "routes.reseshbackup");
+        BackupPackage Export(BackupScope? scope)
+        {
+            SessionsBackup.Export(path, source.Directory, source.Sessions, source.Settings, source.KnownHosts,
+                source.Highlights, source.SshKeys, source.Credentials, new BackupExportOptions { Scope = scope });
+            return SessionsBackup.Read(path);
+        }
+        var scoped = Export(new BackupScope(SessionKind.Ssh, "Ops"));
+        Assert.Equal(3, scoped.Sessions.Count);
+        Assert.Equal(3, scoped.KnownHosts.Count);
+        Assert.Contains("first.example:2222", scoped.KnownHosts.Keys);
+        Assert.DoesNotContain("other.example:22", scoped.KnownHosts.Keys);
+        Assert.Empty(scoped.SshKeys);
+        var target = CreateStores(Path.Combine(_dir.FullName, "route-restore"));
+        SessionsBackup.Import(scoped, target.Directory, target.Sessions, target.Settings, target.KnownHosts,
+            target.Highlights, target.SshKeys, target.Credentials, new Dictionary<Guid, BackupConflictResolution>());
+        Assert.Equal([outer.Id, inner.Id], JumpRoute.Resolve(target.Sessions.Find(device.Id)!, target.Sessions.Find).Select(s => s.Id));
+        Assert.Equal(unused.Id, Assert.Single(Export(null).SshKeys).Id);
+    }
+
     [Fact]
     public void Import_JumpHostsFollowTheSessionTheyWereMergedInto()
     {
