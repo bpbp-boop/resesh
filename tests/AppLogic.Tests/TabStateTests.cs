@@ -241,6 +241,25 @@ public sealed class TabStateTests
     }
 
     [Fact]
+    public void HistoryFollowsTheConnectedTargetUntilReconnect()
+    {
+        var store = new Resesh.Core.Storage.SessionStore(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
+        store.Load();
+        var tab = new TabViewModel(new Session { Name = "old", Host = "old.example", Username = "lab" }, Environment);
+        var history = new TabHistoryContext(tab, store);
+        tab.MarkConnected();
+        tab.Session = tab.Session with { Name = "new", Host = "new.example" };
+        Assert.Equal("lab@old.example", history.NewEntry().Target);
+        Assert.Equal("old", history.NewEntry().SessionName);
+
+        tab.MarkDisconnected();
+        tab.BeginConnecting();
+        tab.MarkConnected();
+        Assert.Equal("lab@new.example", history.NewEntry().Target);
+        Assert.Equal("new", history.NewEntry().SessionName);
+    }
+
+    [Fact]
     public void VisibleBackgroundHeaderTracksDeadlineAcrossParkingAndReconnects()
     {
         var tab = Local();
