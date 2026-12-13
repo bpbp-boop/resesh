@@ -56,6 +56,15 @@ public sealed class CommitConfirmedWatcherTests
     }
 
     [Fact]
+    public void ExplicitReminderOverridesAnInferredConfirmation()
+    {
+        var watcher = Watcher();
+        Feed(watcher, "admin@mx# commit confirmed 5\r\nadmin@mx# ");
+        Feed(watcher, "commit\r\n# commit confirmed will be rolled back in 4 minutes\r\n[edit]\r\nadmin@mx# ");
+        AssertArmed(watcher, TimeSpan.FromMinutes(4));
+    }
+
+    [Fact]
     public void JunosSaysWhenItRolledBack()
     {
         var watcher = Watcher();

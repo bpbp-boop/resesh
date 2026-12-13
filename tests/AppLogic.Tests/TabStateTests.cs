@@ -226,6 +226,37 @@ public sealed class TabStateTests
     }
 
     [Fact]
+    public void VisibleBackgroundHeaderTracksDeadlineAcrossParkingAndReconnects()
+    {
+        var tab = Local();
+        var device = new Session { Host = "edge", Port = 22 };
+        using var old = new CancellationTokenSource();
+        using var next = new CancellationTokenSource();
+        var monitor = new TabCommitMonitor(tab);
+        monitor.Begin(device, old.Token);
+        Assert.True(monitor.Feed("admin@mx# commit confirmed 5\r\nadmin@mx# "u8, old.Token));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow));
+        var deadline = tab.CommitTimer.Deadline!.Value;
+        tab.IsActive = false;
+        Assert.True(monitor.Refresh(deadline.AddSeconds(-45)));
+        Assert.True(tab.CommitCountdown.Urgent);
+        Assert.Equal("0:45", tab.CommitCountdown.Text);
+        tab.IsInBackgroundWorkspace = true;
+        Assert.False(monitor.Refresh(deadline));
+        tab.IsInBackgroundWorkspace = false;
+        tab.IsWindowHidden = true;
+        Assert.False(monitor.Refresh(deadline));
+        tab.IsWindowHidden = false;
+        monitor.Begin(device with { Name = "Renamed" }, next.Token);
+        Assert.False(monitor.Feed("admin@mx# commit\r\nadmin@mx# "u8, old.Token));
+        Assert.True(monitor.Refresh(deadline));
+        Assert.Equal("0:00", tab.CommitCountdown.Text);
+        monitor.Begin(device with { Host = "other" }, next.Token);
+        Assert.False(monitor.Refresh(deadline));
+        Assert.False(tab.CommitCountdown.IsShown);
+    }
+
+    [Fact]
     public void ConfirmingACommitHidesTheCountdownAndItIsNeverNull()
     {
         var tab = Local();

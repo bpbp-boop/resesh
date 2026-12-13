@@ -11,7 +11,6 @@ using Resesh.Core.History;
 using Resesh.Core.Identities;
 using Resesh.Core.Local;
 using Resesh.Core.Models;
-using Resesh.Core.NetworkDevices;
 using Resesh.Core.Recording;
 using Resesh.Core.Sftp;
 using Resesh.Core.Ssh;
@@ -86,13 +85,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private static readonly HashSet<TerminalTabView> s_agentReconcileTabs = [];
     private static Timer? s_agentReconcileTimer;
 
-    // Confirmed commits on network devices, read from the output on the reader thread; the
-    // tab counts down to the rollback. One per tab: the device's timer outlives a reconnect.
-    // A reconnect does not wait for the old reader, so two can be in Feed at once: the lock
-    // serializes them and the old one is turned away inside it.
-    private readonly CommitConfirmedWatcher _commits = new();
-    private readonly Lock _commitsGate = new();
-    private bool _commitsFailed;
+    private readonly TabCommitMonitor _commits;
     private DispatcherQueueTimer? _commitTick;
 
     // Progress from OSC 9;4 and OSC 7501 in the terminal and from file-pane transfers,
@@ -177,6 +170,12 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         SshKeyStore sshKeys, int? resumeTmuxSlot = null)
     {
         _tab = tab;
+        _commits = new TabCommitMonitor(tab);
+        SubscribeTab((_, change) =>
+        {
+            if (change.PropertyName == nameof(TabViewModel.IsChromeVisible))
+                SyncCommitClock();
+        });
         _credentials = credentials;
         _knownHosts = knownHosts;
         _sshKeys = sshKeys;
@@ -990,18 +989,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _terminal.SetRenderingPaused(paused);
         _rewindPlayer?.SetRenderingPaused(paused);
         UpdateLocalAgentReconcileRegistration();
-        if (paused)
+        if (!paused)
         {
-            _commitTick?.Stop();
-        }
-        else
-        {
-            if (_tab.CommitTimer.Status != CommitTimerStatus.None)
-            {
-                _tab.RefreshCommitCountdown(DateTimeOffset.UtcNow);
-                if (_tab.CommitCountdown.IsShown && _commitTick is { IsRunning: false })
-                    _commitTick.Start();
-            }
             if (!_systemSuspended
                 && !_agent.Suppressed
                 && _watchedLocalJob is { IsRunning: true }
@@ -1156,24 +1145,20 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private void FollowOutput(ITerminalBackend backend, TerminalConnectionLifetime connection)
     {
         _outputBackend = backend;
-        lock (_commitsGate)
-            _commits.ResetConnection();
+        _commits.Begin(Session, connection.Token);
+        SyncCommitClock();
         backend.OutputReceived += data =>
         {
             if (connection.Token.IsCancellationRequested) return;
             _terminal.WriteOutput(data);
-            if (WatchCommits(data, connection))
+            try
             {
-                // The latest timer when the post runs, not a snapshot from this reader: an old
-                // reader's post can land after a new one's and must not undo it.
-                DispatcherQueue.TryPost(() =>
-                {
-                    if (_disposed) return;
-                    CommitTimer latest;
-                    lock (_commitsGate)
-                        latest = _commits.Timer;
-                    ShowCommitTimer(latest);
-                });
+                if (_commits.Feed(data, connection.Token))
+                    DispatcherQueue.TryPost(SyncCommitClock);
+            }
+            catch (Exception exception)
+            {
+                DispatcherQueue.TryPost(() => App.ReportRecoverableError(exception));
             }
             // Benign cross-thread reads: worst case is one redundant enqueue.
             if (!_tab.IsActive && !_tab.HasUnseenOutput)
@@ -1184,34 +1169,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         };
     }
 
-    /// <summary>Feeds output to the commit watcher on the reader thread; true when its timer
-    /// changed. A watcher that throws is reported and switched off for the tab: the
-    /// countdown is a convenience, and the reader must never die for it.</summary>
-    private bool WatchCommits(ReadOnlySpan<byte> data, TerminalConnectionLifetime connection)
+    // Tab headers stay visible even while their terminal surface is paused.
+    private void SyncCommitClock()
     {
-        lock (_commitsGate)
-        {
-            if (_commitsFailed || connection.Token.IsCancellationRequested)
-                return false;
-            try
-            {
-                return _commits.Feed(data);
-            }
-            catch (Exception exception)
-            {
-                _commitsFailed = true;
-                DispatcherQueue.TryPost(() => App.ReportRecoverableError(exception)); // it shows UI
-                return false;
-            }
-        }
-    }
-
-    /// <summary>Shows a confirmed-commit timer on the tab and ticks its countdown each second
-    /// until there is nothing left to show.</summary>
-    private void ShowCommitTimer(CommitTimer timer)
-    {
-        _tab.CommitTimer = timer;
-        if (!_tab.CommitCountdown.IsShown)
+        if (_disposed || !_commits.Refresh(DateTimeOffset.UtcNow))
         {
             _commitTick?.Stop();
             return;
@@ -1221,13 +1182,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             _commitTick = DispatcherQueue.CreateTimer();
             _commitTick.Interval = TimeSpan.FromSeconds(1);
             _commitTick.IsRepeating = true;
-            _commitTick.OnTick(() =>
-            {
-                if (!_tab.RefreshCommitCountdown(DateTimeOffset.UtcNow))
-                    _commitTick?.Stop();
-            });
+            _commitTick.OnTick(SyncCommitClock);
         }
-        if (!_renderingPaused && !_commitTick.IsRunning)
+        if (!_commitTick.IsRunning)
             _commitTick.Start();
     }
 
