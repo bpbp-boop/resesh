@@ -18,7 +18,8 @@ public class AgentLocalDetectionTests
         var directory = Path.Combine(Path.GetTempPath(), "sessions-agent-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(directory);
         var fakeAgent = Path.Combine(directory, "claude.exe");
-        File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), fakeAgent);
+        // A nested command interpreter waits for input even on hosts where ICMP is disabled.
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), fakeAgent);
 
         var session = new Session
         {
@@ -44,7 +45,7 @@ public class AgentLocalDetectionTests
 
             var childEvent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Volatile.Write(ref jobEvent, childEvent);
-            local.Write(System.Text.Encoding.UTF8.GetBytes("\"" + fakeAgent + "\" -t 127.0.0.1\r\n"));
+            local.Write(System.Text.Encoding.UTF8.GetBytes("\"" + fakeAgent + "\" /d /k\r\n"));
 
             var deadline = DateTime.UtcNow.AddSeconds(30);
             IReadOnlyList<string> names = [];
