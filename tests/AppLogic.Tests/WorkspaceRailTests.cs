@@ -29,6 +29,52 @@ public sealed class WorkspaceRailTests : IDisposable
         new TabViewModel(new Session { Id = Guid.NewGuid(), Name = "edge" }, Environment).MoveTo(state);
 
     [Fact]
+    public void RestoreReusesEachLiveTabOnceAndRepairsAMissingSelection()
+    {
+        var first = Tab();
+        var unused = Tab();
+        var id = first.Session.Id;
+        var layout = new WorkspaceLayout
+        {
+            Groups = [new WorkspaceGroup
+            {
+                ActiveTabIndex = 1,
+                Tabs = [new() { SessionId = id, Pinned = true }, new() { SessionId = Guid.NewGuid() }, new() { SessionId = id }],
+            }],
+        };
+        Session? Find(Guid key) => key == id ? first.Session : null;
+        var plan = WorkspaceRestorePlan.Create(layout, [first, unused], Find, additive: false);
+        var pane = Assert.Single(plan.Panes);
+        Assert.Equal(1, pane.ActiveIndex);
+        Assert.Single(plan.Missing);
+        Assert.Same(first, pane.Tabs[0].Existing);
+        Assert.True(pane.Tabs[0].Pinned);
+        Assert.Null(pane.Tabs[1].Existing);
+        Assert.Same(unused, Assert.Single(plan.Close));
+
+        var added = WorkspaceRestorePlan.Create(layout, [first, unused], Find, additive: true);
+        Assert.Empty(added.Close);
+        Assert.All(added.Panes[0].Tabs, placement => Assert.Null(placement.Existing));
+    }
+
+    [Fact]
+    public void MovingATabPreservesTheSourceNeighborAndRejectsAnotherWindow()
+    {
+        using var window = Window();
+        using var other = Window();
+        var source = window.FocusedGroup;
+        var first = window.Connect(new Session());
+        var second = window.Connect(new Session());
+        var target = new TabGroupViewModel();
+        window.Groups.Add(target);
+        Assert.Throws<ArgumentException>(() => window.PlaceTab(second, other.FocusedGroup, 0, true));
+        Assert.Same(source, window.PlaceTab(second, target, 0, true));
+        Assert.Same(first, source.SelectedTab);
+        Assert.Same(second, target.SelectedTab);
+        Assert.Same(target, window.GroupOf(second));
+    }
+
+    [Fact]
     public void Summarize_ReportsTheMostUrgentAlert()
     {
         var quiet = Tab();

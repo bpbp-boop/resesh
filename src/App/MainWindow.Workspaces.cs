@@ -307,26 +307,16 @@ public sealed partial class MainWindow
         foreach (var groupView in _groupViews.Values)
             groupView.SuppressTabMotion();
         WorkspaceNotice.IsOpen = false;
-        var sourceGroups = layout.Groups.Count == 0
-            ? [new WorkspaceGroup()]
-            : layout.Groups.ToList();
+        var plan = WorkspaceRestorePlan.Create(layout, ViewModel.ShownTabs, App.Store.Find, additive);
+        if (plan.Panes.Count == 0)
+            return;
         var originalLayout = additive ? CaptureWorkspaceLayout().Layout : null;
         var originalGroups = _groupLayout.Values.ToList();
-        // Only the shown workspace's tabs are adopted or replaced; parked ones stay put.
-        var originalTabs = ViewModel.ShownTabs.ToList();
-        var availableTabs = originalTabs
-            .Where(tab => !tab.IsPlayback)
-            .GroupBy(tab => tab.Session.Id)
-            .ToDictionary(group => group.Key, group => new Queue<TabViewModel>(group));
-        var usedTabs = new HashSet<TabViewModel>();
-        var targetGroups = new List<TabGroupViewModel>(sourceGroups.Count);
-
+        var targetGroups = new List<TabGroupViewModel>(plan.Panes.Count);
         if (additive)
         {
-            if (layout.Groups.Count == 0)
-                return;
             var after = _groupLayout.Values[^1];
-            foreach (var _ in sourceGroups)
+            foreach (var _ in plan.Panes)
             {
                 after = CreateWorkspaceGroupAfter(after);
                 targetGroups.Add(after);
@@ -336,69 +326,36 @@ public sealed partial class MainWindow
         {
             var after = _groupLayout.Values[0];
             targetGroups.Add(after);
-            for (var index = 1; index < sourceGroups.Count; index++)
+            for (var index = 1; index < plan.Panes.Count; index++)
             {
                 after = CreateWorkspaceGroupAfter(after);
                 targetGroups.Add(after);
             }
         }
 
-        var missing = new List<Guid>();
-        for (var groupIndex = 0; groupIndex < sourceGroups.Count; groupIndex++)
+        for (var i = 0; i < plan.Panes.Count; i++)
         {
-            var savedGroup = sourceGroups[groupIndex];
-            var targetGroup = targetGroups[groupIndex];
-            var placed = new List<(TabViewModel Tab, int OriginalIndex)>();
-
-            for (var tabIndex = 0; tabIndex < savedGroup.Tabs.Count; tabIndex++)
+            var pane = plan.Panes[i];
+            var target = targetGroups[i];
+            TabViewModel? active = null;
+            for (var j = 0; j < pane.Tabs.Count; j++)
             {
-                var savedTab = savedGroup.Tabs[tabIndex];
-                if (App.Store.Find(savedTab.SessionId) is not { } session)
-                {
-                    missing.Add(savedTab.SessionId);
-                    continue;
-                }
-
-                TabViewModel tab;
-                if (availableTabs.TryGetValue(savedTab.SessionId, out var candidates)
-                    && candidates.Count > 0)
-                {
-                    tab = candidates.Dequeue();
-                    PlaceTab(tab, targetGroup, placed.Count);
-                }
+                var placement = pane.Tabs[j];
+                var tab = placement.Existing;
+                if (tab is null)
+                    tab = ConnectSession(placement.Session, target, trackRecent: false, userInitiated: false);
                 else
-                {
-                    tab = ConnectSession(session, targetGroup, trackRecent: false, userInitiated: false);
-                }
-
-                tab.IsPinned = savedTab.Pinned;
-                usedTabs.Add(tab);
-                placed.Add((tab, tabIndex));
+                    PlaceTab(tab, target, j);
+                tab.IsPinned = placement.Pinned;
+                if (j == pane.ActiveIndex)
+                    active = tab;
             }
-
-            if (placed.Count > 0)
-            {
-                // Preserve the saved active tab when it survived. If it was deleted, use
-                // its repaired position among survivors (the next tab, or the last at end).
-                var activeIndex = placed.FindIndex(item => item.OriginalIndex == savedGroup.ActiveTabIndex);
-                if (activeIndex < 0)
-                {
-                    activeIndex = Math.Clamp(
-                        placed.Count(item => item.OriginalIndex < savedGroup.ActiveTabIndex),
-                        0,
-                        placed.Count - 1);
-                }
-                targetGroup.SelectedTab = placed[activeIndex].Tab;
-            }
-            else
-            {
-                targetGroup.SelectedTab = null;
-            }
+            target.SelectedTab = active;
         }
 
         if (!additive)
         {
-            foreach (var tab in originalTabs.Where(tab => !usedTabs.Contains(tab)))
+            foreach (var tab in plan.Close)
                 RemoveTabCore(tab, dispose: true, collapseEmptyPane: false);
             foreach (var group in originalGroups.Where(group => !targetGroups.Contains(group)))
                 RemoveWorkspaceGroup(group);
@@ -409,7 +366,7 @@ public sealed partial class MainWindow
                 RemoveWorkspaceGroup(group);
         }
 
-        var savedLayout = layout.Layout ?? CreateColumnWorkspaceLayout(sourceGroups.Count);
+        var savedLayout = layout.Layout ?? CreateColumnWorkspaceLayout(plan.Panes.Count);
         if (additive)
         {
             var targetSet = targetGroups.ToHashSet();
@@ -442,6 +399,7 @@ public sealed partial class MainWindow
         var focused = targetGroups.FirstOrDefault(group => group.Tabs.Count > 0) ?? targetGroups[0];
         FinishLayoutChange(focused, focused.SelectedTab);
 
+        var missing = plan.Missing;
         if (missing.Count > 0)
         {
             var ids = string.Join(", ", missing.Distinct().Select(id => id.ToString()));

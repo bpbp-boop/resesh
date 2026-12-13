@@ -79,7 +79,9 @@ test("keyboard focus only lands in the pane that is focused when it is given", (
 test("tabs move between panes through one primitive", () => {
   assert.doesNotMatch(windowCode, /PlaceZoomTab|PlaceWorkspaceTab|RemoveWorkspaceTab/);
   const place = member(windowCode, "private void PlaceTab");
-  assert.match(place, /source\.RemoveTab\(tab\);/);
+  assert.match(place, /ViewModel\.PlaceTab\(tab, target, index, select\)/);
+  const groups = read("src", "App", "ViewModels", "MainViewModel.Groups.cs");
+  assert.match(member(groups, "internal TabGroupViewModel PlaceTab"), /source\.RemoveTab\(tab\);/);
   assert.match(place, /RemoveTerminal\(view\)[\s\S]*?AddTerminal\(view\)/);
   assert.match(member(windowCode, "public void MoveTabBetweenGroups"), /PlaceTab\(tab, targetGroup, targetIndex, select: true\)/);
   // Outside PlaceTab, nothing takes a tab out of a pane's list by hand.

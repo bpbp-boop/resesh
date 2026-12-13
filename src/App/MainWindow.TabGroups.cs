@@ -736,22 +736,9 @@ public sealed partial class MainWindow
     /// unless <paramref name="select"/> asks for the moved tab.</summary>
     private void PlaceTab(TabViewModel tab, TabGroupViewModel target, int index, bool select = false)
     {
-        var source = ViewModel.GroupOf(tab);
+        var source = ViewModel.PlaceTab(tab, target, index, select);
         if (ReferenceEquals(source, target))
-        {
-            var current = target.Tabs.IndexOf(tab);
-            var destination = Math.Clamp(index, 0, target.Tabs.Count - 1);
-            if (current != destination)
-                target.Tabs.Move(current, destination);
-            if (select)
-                target.SelectedTab = tab;
             return;
-        }
-
-        source.RemoveTab(tab);
-        target.Tabs.Insert(Math.Clamp(index, 0, target.Tabs.Count), tab);
-        if (select)
-            target.SelectedTab = tab;
         if (tab.View is UIElement view)
         {
             _groupViews[source].RemoveTerminal(view);

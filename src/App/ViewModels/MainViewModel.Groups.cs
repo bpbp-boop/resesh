@@ -5,6 +5,31 @@ namespace Resesh.App.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    /// <summary>Move a live tab without closing it. The window moves its visual only
+    /// when the returned source differs from the destination.</summary>
+    internal TabGroupViewModel PlaceTab(TabViewModel tab, TabGroupViewModel target, int index, bool select)
+    {
+        if (target.Window != this)
+            throw new ArgumentException("The target group must belong to this window.", nameof(target));
+        var source = GroupOf(tab);
+        if (ReferenceEquals(source, target))
+        {
+            var current = target.Tabs.IndexOf(tab);
+            var destination = Math.Clamp(index, 0, target.Tabs.Count - 1);
+            if (current != destination)
+                target.Tabs.Move(current, destination);
+            if (select)
+                target.SelectedTab = tab;
+            return source;
+        }
+
+        source.RemoveTab(tab);
+        target.Tabs.Insert(Math.Clamp(index, 0, target.Tabs.Count), tab);
+        if (select)
+            target.SelectedTab = tab;
+        return source;
+    }
+
     internal void ObserveTab(TabViewModel tab)
     {
         tab.PropertyChanged += Tab_PropertyChanged;
