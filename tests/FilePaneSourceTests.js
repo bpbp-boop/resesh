@@ -36,7 +36,9 @@ test("local sessions use the direct filesystem pane and Explorer path", () => {
 });
 
 test("SFTP downloads validate each remote name and keep recursive paths below the selected folder", () => {
-  assert.match(filePaneView, /WindowsDownloadPath\.ValidateName\(entry\.Name\)/);
-  assert.match(filePaneView, /PlanRemoteDirectory\(sftp, entry\.FullPath, localPath, targetDir, files, token\)/);
-  assert.doesNotMatch(filePaneView, /Path\.Combine\(localDir, child\.Name\)/);
+  assert.match(filePaneView, /FileTransferPlan\.Download\(entries, targetDir, sftp\.ListDirectory, token\)/);
+  const plan = fs.readFileSync(path.join(__dirname, "..", "src", "Core", "Sftp", "FileTransferPlan.cs"), "utf8");
+  assert.match(plan, /WindowsDownloadPath\.ValidateName\(entry\.Name\)/);
+  assert.match(plan, /WindowsDownloadPath\.Combine\(targetDir, directory, localName\)/);
+  assert.match(plan, /Visit\(listDirectory\(entry\.FullPath\), path, topLevel: false\)/);
 });

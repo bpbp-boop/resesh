@@ -28,6 +28,7 @@
     <Compile Include="../../src/Terminal/Native/ScrollbackCompressor.cs" Link="Native/ScrollbackCompressor.cs" />
     <Compile Include="../../src/Terminal/Native/NativeSearch.cs" Link="Native/NativeSearch.cs" />
     <Compile Include="../../src/Terminal/Native/TerminalPointer.cs" Link="Native/TerminalPointer.cs" />
+    <Compile Include="../../src/Terminal/Native/CellAppearance.cs" Link="Native/CellAppearance.cs" />
     <Compile Include="../../src/Terminal/Native/GhosttyNative.cs" Link="Native/GhosttyNative.cs" />
     <Compile Include="../../src/Terminal/Native/TerminalCommandBuffer.cs" Link="Native/TerminalCommandBuffer.cs" />
     <Compile Include="../../src/Terminal/Native/OverviewIndex.cs" Link="Native/OverviewIndex.cs" />

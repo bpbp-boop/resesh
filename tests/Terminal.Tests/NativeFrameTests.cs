@@ -7,6 +7,20 @@ namespace Resesh.Terminal.Tests;
 
 public sealed unsafe class NativeFrameTests
 {
+    [Fact]
+    public void SelectionWinsOverFindButNeitherSpillsIntoTheMargin()
+    {
+        var cell = new TerminalCell { Background = 123, Flags = TerminalCell.Match | TerminalCell.MatchCurrent };
+        var current = CellAppearance.BackgroundOf(cell, 42);
+        cell.Flags = TerminalCell.Match;
+        Assert.NotEqual(current, CellAppearance.BackgroundOf(cell, 42));
+        cell.Flags |= TerminalCell.Selected;
+        Assert.Equal(42u, CellAppearance.BackgroundOf(cell, 42));
+        Assert.Equal(123u, CellAppearance.MarginBackgroundOf(cell));
+        cell.Flags |= TerminalCell.DefaultBackground;
+        Assert.Null(CellAppearance.MarginBackgroundOf(cell));
+    }
+
     [WindowsNativeFact]
     public void HyperlinkHoverCoversEverySoftWrappedRow()
     {

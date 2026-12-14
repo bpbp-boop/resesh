@@ -1,3 +1,4 @@
+using static Resesh.Terminal.Native.CellAppearance;
 using System.Runtime.InteropServices;
 using Vortice;
 using Vortice.Direct2D1;

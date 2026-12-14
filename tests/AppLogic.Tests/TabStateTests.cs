@@ -1,4 +1,5 @@
 using Resesh.App.ViewModels;
+using Resesh.Core.Backend;
 using Resesh.Core.Models;
 
 namespace Resesh.AppLogic.Tests;
@@ -36,6 +37,39 @@ public sealed class TabStateTests
 
     private static TabViewModel Local() =>
         new(new Session { Name = "shell", Kind = SessionKind.Local, Local = new LocalTarget() }, Environment);
+
+    private sealed class StartupBackend : ITerminalBackend
+    {
+        public int Resizes { get; private set; }
+        public byte[]? Written { get; private set; }
+        public event TerminalOutputHandler? OutputReceived { add { } remove { } }
+        public void Write(byte[] data) => Written = data;
+        public bool Resize(int columns, int rows, int pixelWidth, int pixelHeight) => ++Resizes > 1;
+        public void Stop() { }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void StartupRepliesReachTheReaderAndFailedResizeIsRetriedOnlyUntilItSucceeds()
+    {
+        using var connection = new TabConnection(Local());
+        using var backend = new StartupBackend();
+        connection.Follow(backend);
+        byte[] reply = [1, 2];
+        connection.Write(reply);
+        Assert.Same(reply, backend.Written);
+        connection.Adopt(backend);
+        var size = (120, 35, 960, 630);
+        connection.Resize(size);
+        Assert.NotEqual(size, connection.Size);
+        connection.Resize(size);
+        connection.Resize(size);
+        Assert.Equal(2, backend.Resizes);
+        Assert.Equal(size, connection.Size);
+        connection.Stop();
+        connection.Write([3]);
+        Assert.Same(reply, backend.Written);
+    }
 
     [Fact]
     public async Task ReconnectRetiresPreviousReaderAndRejectsOverlappingStarts()

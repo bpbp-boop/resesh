@@ -1,3 +1,4 @@
+using static Resesh.Terminal.Native.CellAppearance;
 using System.Numerics;
 using Vortice.Direct2D1;
 using Vortice.Direct3D;
@@ -696,11 +697,6 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
     private static Color4 Rgb(uint c, float alpha = 1f) =>
         new(((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, alpha);
 
-    /// <summary>Draws the rows flagged in <paramref name="dirty"/> (clearing the flags), then
-    /// presents. <paramref name="full"/> also repaints the margin outside the grid.</summary>
-    /// <summary>Find highlight colors (terminal.html's search decorations).</summary>
-    private const uint MatchColor = 0x515C6A, CurrentMatchColor = 0xF2CC60;
-
     private bool _extendedMargin;
 
     /// <summary>The one background the last column carries on every row while the margin is
@@ -708,6 +704,8 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
     /// which sit outside the swap chain.</summary>
     public uint? MarginColor { get; private set; }
 
+    /// <summary>Draws the rows flagged in <paramref name="dirty"/> (clearing the flags), then
+    /// presents. <paramref name="full"/> also repaints the margin outside the grid.</summary>
     public bool Draw(TerminalCell* cells, int cols, int rows, byte* dirty, in GhosttyFrameInfo info,
         bool cursorShown, bool focused, uint selectionColor, uint? selectionForeground, bool full)
     {
@@ -1238,25 +1236,8 @@ internal sealed unsafe partial class TerminalRenderer : IDisposable
         }
     }
 
-    private static bool IsEmojiPresentation(uint codepoint) => codepoint is >= 0x1F000 and <= 0x1FAFF;
-
-    private static uint? BackgroundOf(in TerminalCell c, uint selectionColor) =>
-        (c.Flags & TerminalCell.Selected) != 0 ? selectionColor
-        : (c.Flags & TerminalCell.MatchCurrent) != 0 ? CurrentMatchColor
-        : (c.Flags & TerminalCell.Match) != 0 ? MatchColor
-        : (c.Flags & TerminalCell.DefaultBackground) != 0 ? null
-        : c.Background;
-
-    /// <summary>The background a cell lends to the margin beside it: the app's own color only,
-    /// so a selection or find match at the edge does not spill out of the grid.</summary>
-    private static uint? MarginBackgroundOf(in TerminalCell c) =>
-        (c.Flags & TerminalCell.DefaultBackground) != 0 ? null : c.Background;
-
     private bool IsEmojiCell(in TerminalCell c) =>
         _isEmojiFace[Lookup(c.Codepoint, StyleOf(c.Flags)).Face];
-
-    private static int StyleOf(ushort flags) =>
-        ((flags & TerminalCell.Bold) != 0 ? 1 : 0) | ((flags & TerminalCell.Italic) != 0 ? 2 : 0);
 
     /// <summary>Grapheme clusters and color emoji go through DirectWrite layout, centered on
     /// their cells, so shaping and color fonts work without a glyph-run path for them.</summary>
