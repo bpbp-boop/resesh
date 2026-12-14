@@ -41,4 +41,5 @@ test("SFTP downloads validate each remote name and keep recursive paths below th
   assert.match(plan, /WindowsDownloadPath\.ValidateName\(entry\.Name\)/);
   assert.match(plan, /WindowsDownloadPath\.Combine\(targetDir, directory, localName\)/);
   assert.match(plan, /Visit\(listDirectory\(entry\.FullPath\), path, topLevel: false\)/);
+  assert.doesNotMatch(plan, /\bPath\.Combine/);
 });

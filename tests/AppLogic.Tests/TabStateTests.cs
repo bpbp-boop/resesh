@@ -591,6 +591,45 @@ public sealed class TabStateTests
     }
 
     [Fact]
+    public void LocalSessionIgnoresLeftoverSerialPortWhenTrackingCommitDeadlines()
+    {
+        var tab = Local();
+        var monitor = new TabCommitMonitor(tab);
+        var localWithLeftoverSerial = new Session
+        {
+            Kind = SessionKind.Local,
+            Local = new LocalTarget(),
+            Serial = new SerialTarget { PortName = "COM5" },
+        };
+        var localPlain = new Session { Kind = SessionKind.Local, Local = new LocalTarget() };
+        var serialCom5 = new Session { Kind = SessionKind.Serial, Serial = new SerialTarget { PortName = "COM5" } };
+        var serialCom6 = new Session { Kind = SessionKind.Serial, Serial = new SerialTarget { PortName = "COM6" } };
+        using var first = new CancellationTokenSource();
+        using var next = new CancellationTokenSource();
+
+        monitor.Begin(localWithLeftoverSerial, [], first.Token);
+        Assert.True(monitor.Feed("admin@mx# commit confirmed 5\r\nadmin@mx# "u8, first.Token));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, first.Token));
+        var localDeadline = tab.CommitTimer.Deadline;
+
+        monitor.Begin(localPlain, [], next.Token);
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
+        Assert.Equal(localDeadline, tab.CommitTimer.Deadline);
+
+        monitor.Begin(serialCom5, [], next.Token);
+        Assert.False(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
+        Assert.True(monitor.Feed("admin@mx# commit confirmed 8\r\nadmin@mx# "u8, next.Token));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
+        var serialDeadline = tab.CommitTimer.Deadline;
+
+        monitor.Begin(serialCom6, [], next.Token);
+        Assert.False(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
+        monitor.Begin(serialCom5, [], next.Token);
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
+        Assert.Equal(serialDeadline, tab.CommitTimer.Deadline);
+    }
+
+    [Fact]
     public void ConfirmingACommitHidesTheCountdownAndItIsNeverNull()
     {
         var tab = Local();

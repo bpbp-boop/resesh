@@ -22,7 +22,9 @@ internal sealed class TabCommitMonitor(TabViewModel tab)
     {
         public static Device From(Session target, IReadOnlyList<Session> jumps)
         {
-            if (target.IsSerial || target.IsLocal)
+            if (target.IsLocal)
+                return new(target.Kind, "", 0, null, null);
+            if (target.IsSerial)
                 return new(target.Kind, SerialTarget.NormalizePortName(target.Serial?.PortName) ?? "", 0, null, null);
 
             Hop? via = null;
