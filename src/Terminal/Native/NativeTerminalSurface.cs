@@ -667,8 +667,8 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     // ---- scrollback compression -----------------------------------------------------------
 
-    // Ghostty's own timings (src/renderer/Thread.zig): compress once the scrollback has been
-    // still for 250 ms, then a bounded step every millisecond until it is done.
+    // Short bursts get Ghostty's idle delay. During sustained output the shim also
+    // lets cold pages compress between writes, under the same per-tick budget.
     private const int CompressIdleMilliseconds = 250;
     private const int CompressStepMilliseconds = 1;
     private static readonly TimeSpan CompressSlice = TimeSpan.FromMilliseconds(2);

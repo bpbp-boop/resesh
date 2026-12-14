@@ -75,12 +75,8 @@ internal sealed unsafe partial class TerminalCommandBuffer(Func<IntPtr> terminal
 
     public string? LineText(int line) => Line(line).Text;
 
-    private byte[]? _prefetchText;
-    private int[] _prefetchLengths = [];
-    private byte[] _prefetchWrapped = [];
-
-    /// <summary>Fills the line cache for a run of lines with one native call, which takes the
-    /// terminal lock once: line by line, each read waits behind the parser during a flood.</summary>
+    /// <summary>Batch line reads so each batch waits behind the parser once during a flood.</summary>
+    [System.Runtime.CompilerServices.SkipLocalsInit] // read only the lines and bytes returned by the shim
     public void Prefetch(int first, int count)
     {
         var term = terminal();
@@ -88,28 +84,25 @@ internal sealed unsafe partial class TerminalCommandBuffer(Func<IntPtr> terminal
         count = Math.Min(count, _info.TotalLines - first);
         if (term == IntPtr.Zero || count <= 0)
             return;
-        _prefetchText ??= new byte[256 * 1024];
-        if (_prefetchLengths.Length < count)
-        {
-            _prefetchLengths = new int[count];
-            _prefetchWrapped = new byte[count];
-        }
+        // Each tab has two readers. Keep one batch on the stack during a read
+        // instead of retaining a large byte array for each reader between passes.
+        const int batch = 128;
+        const int capacity = 16384; // same maximum line as Line()
+        var text = stackalloc byte[capacity];
+        var lengths = stackalloc int[batch];
+        var wrapped = stackalloc byte[batch];
         while (count > 0)
         {
-            int done;
-            fixed (byte* text = _prefetchText)
-            fixed (int* lengths = _prefetchLengths)
-            fixed (byte* wrapped = _prefetchWrapped)
-                done = GhosttyNative.rvt_lines_text(term, first, count, text, (nuint)_prefetchText.Length, lengths, wrapped);
+            var done = GhosttyNative.rvt_lines_text(term, first, Math.Min(count, batch), text, capacity, lengths, wrapped);
             if (done <= 0)
                 return;
             var offset = 0;
             for (var i = 0; i < done; i++)
             {
-                var length = _prefetchLengths[i];
+                var length = lengths[i];
                 if (length < 0)
                     continue; // missing or did not fit: Line reads it on its own
-                _lines[first + i] = (Encoding.UTF8.GetString(_prefetchText, offset, length), _prefetchWrapped[i] != 0);
+                _lines[first + i] = (Encoding.UTF8.GetString(text + offset, length), wrapped[i] != 0);
                 offset += length;
             }
             first += done;

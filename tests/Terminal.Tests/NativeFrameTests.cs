@@ -76,6 +76,25 @@ public sealed unsafe class NativeFrameTests
     }
 
     [WindowsNativeFact]
+    public void PrefetchPreservesWideTextAcrossByteAndRowLimits()
+    {
+        using var terminal = new NativeTerminal();
+        GhosttyNative.rvt_resize(terminal.Handle, 240, 36, 8, 16);
+        var rows = Enumerable.Range(0, 320)
+            .Select(i => i % 9 == 0 ? "" : $"{i} " + new string('\u754c', 110))
+            .ToArray();
+        terminal.Write(string.Join("\r\n", rows));
+        var buffer = new TerminalCommandBuffer(() => terminal.Handle);
+        buffer.Refresh();
+        buffer.Prefetch(0, rows.Length);
+        for (var i = 0; i < rows.Length; i++)
+        {
+            Assert.Equal(rows[i], buffer.LineText(i));
+            Assert.False(buffer.IsWrapped(i));
+        }
+    }
+
+    [WindowsNativeFact]
     public void OutputSplitAcrossParseSlicesIsParsedWhole()
     {
         using var terminal = new NativeTerminal();
@@ -295,6 +314,97 @@ public sealed unsafe class NativeFrameTests
 
             Write("next\r\n");
             Assert.Equal(2, Asks());
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(handle);
+            t_events = null;
+        }
+    }
+
+    [WindowsNativeFact]
+    public void ColdPagesShrinkDuringOutputAndAfterReadingHistory()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        var events = t_events = [];
+        var handle = GhosttyNative.rvt_new(120, 36, 10000, &CollectEvent, IntPtr.Zero);
+        Assert.NotEqual(IntPtr.Zero, handle);
+        try
+        {
+            void Write(string text)
+            {
+                var bytes = Encoding.UTF8.GetBytes(text);
+                fixed (byte* data = bytes)
+                    GhosttyNative.rvt_write(handle, data, (nuint)bytes.Length);
+            }
+            int Asks() => events.Count(e => e.Kind == (int)GhosttyEventKind.Compress);
+            void Drain()
+            {
+                for (var i = 0; i < 1000; ++i)
+                    if (GhosttyNative.rvt_compress(handle) == GhosttyNative.CompressDone)
+                        return;
+                Assert.Fail("Compression did not finish");
+            }
+
+            Write("first line\r\n" + string.Concat(Enumerable.Repeat("running\r\n", 8000)));
+            var initial = GhosttyNative.rvt_resident_bytes(handle);
+            // The timer never sees a quiet interval. Each tick has more output.
+            for (var tick = 0; tick < 100; tick++)
+            {
+                Write("still running\r\n");
+                GhosttyNative.rvt_compress(handle);
+            }
+            Assert.True(GhosttyNative.rvt_resident_bytes(handle) < initial / 2);
+            Drain();
+
+            var buffer = new TerminalCommandBuffer(() => handle);
+            buffer.Refresh();
+            var before = Asks();
+            buffer.Prefetch(buffer.Length - buffer.Rows, buffer.Rows);
+            Assert.Equal(before, Asks());
+            buffer.Prefetch(0, 300);
+            Assert.Equal("first line", buffer.LineText(0));
+            Assert.Equal("running", buffer.LineText(299));
+            Assert.Equal(before + 1, Asks());
+            Drain();
+
+            fixed (byte* needle = "first line"u8)
+                Assert.Equal(0, GhosttyNative.rvt_search_set(handle, needle, 10));
+            Assert.Equal(before + 2, Asks());
+            Drain();
+            GhosttyNative.rvt_search_status(handle, out var total, out _);
+            Assert.Equal((nuint)1, total);
+            GhosttyNative.rvt_search_set(handle, null, 0);
+            Drain();
+
+            before = Asks();
+            Assert.Equal(0, GhosttyNative.rvt_select_all(handle));
+            var copy = GhosttyNative.rvt_selection_text(handle, out var length);
+            try
+            {
+                Assert.StartsWith("first line", Encoding.UTF8.GetString(copy, checked((int)length)));
+            }
+            finally
+            {
+                GhosttyNative.rvt_free_buffer(copy, length);
+            }
+            GhosttyNative.rvt_select_clear(handle);
+            Assert.Equal(before + 1, Asks());
+            Drain();
+            Assert.True(GhosttyNative.rvt_resident_bytes(handle) < initial / 2);
+
+            before = Asks();
+            var snapshot = GhosttyNative.rvt_format_vt(handle, out var size);
+            GhosttyNative.rvt_free_buffer(snapshot, size);
+            Assert.True(size > 0);
+            Assert.Equal(before + 1, Asks());
+            Drain();
+
+            GhosttyNative.rvt_scroll(handle, 0, 0);
+            buffer.Refresh();
+            Assert.Equal(0, buffer.ViewportTop);
+            Assert.Equal("first line", buffer.LineText(0));
+            Assert.Equal("still running", buffer.LineText(8100));
         }
         finally
         {

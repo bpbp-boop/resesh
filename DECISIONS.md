@@ -3417,3 +3417,19 @@ and only the selected SSH endpoints' known hosts. Full archives retain unused ke
 Upload approval applies only to the paths in the confirmed list. A failed exclusive open
 must never run partial-file cleanup. A refresh carries the preceding operation error as
 its notice so a successful listing cannot immediately erase it.
+
+## 2026-12-14 - Compress cold scrollback during sustained output and after reads
+
+The 250 ms idle rule could leave a whole log stream resident until output stopped.
+After one deferral for output, a second tick that sees more output lets Ghostty
+compress cold pages. The timer still uses try-locks, releases between steps and
+yields after a 2 ms slice. Viewport motion alone keeps the idle delay.
+
+Search, selection, VT snapshots and historical line reads can restore pages without
+changing the activity token. Schedule one coalesced pass after those reads. Ordinary
+live-row reads leave the timer alone. The line cache now fills in bounded batches,
+so neither reader keeps a 256 KiB scratch array for the lifetime of the tab.
+
+Measure the WinUI working set while data is still arriving. On Windows the pinned
+library discards physical pages but keeps the commit charge, and an idle-only sample
+misses the improvement. The line limit and terminal content stay unchanged.
