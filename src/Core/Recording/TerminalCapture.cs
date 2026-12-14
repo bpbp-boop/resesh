@@ -85,7 +85,7 @@ public sealed class TerminalCapture : IDisposable
             changed = wasAvailable != HasRewindDataLocked;
         }
         if (changed)
-            Changed?.Invoke();
+            RewindAvailabilityChanged?.Invoke();
     }
 
     /// <summary>The caps in effect: (age, bytes).</summary>
@@ -120,7 +120,9 @@ public sealed class TerminalCapture : IDisposable
         }
     }
 
-    public event Action? Changed;
+    /// <summary>Raised outside the capture lock when the first playable data arrives
+    /// or trimming loses it. Read HasRewindData on the UI thread when handling the change.</summary>
+    public event Action? RewindAvailabilityChanged;
     public event Action<bool, string?>? RecordingChanged;
 
     /// <summary>The disk recording stopped because writing it failed (disk full, file gone).
@@ -159,7 +161,7 @@ public sealed class TerminalCapture : IDisposable
 
         var maximumCharacters = Encoding.UTF8.GetMaxCharCount(data.Length);
         var rented = ArrayPool<char>.Shared.Rent(maximumCharacters);
-        var appended = false;
+        var changed = false;
         try
         {
             lock (_gate)
@@ -172,7 +174,7 @@ public sealed class TerminalCapture : IDisposable
                 if (count > 0)
                 {
                     var text = new string(rented, 0, count);
-                    appended = AppendLocked(new TerminalRecordingEvent(
+                    changed = AppendLocked(new TerminalRecordingEvent(
                         ToElapsedLocked(unixTimeMilliseconds), "o", text));
                 }
             }
@@ -183,8 +185,8 @@ public sealed class TerminalCapture : IDisposable
         }
         ReportRecordingFailure();
         StartCompression();
-        if (appended)
-            Changed?.Invoke();
+        if (changed)
+            RewindAvailabilityChanged?.Invoke();
     }
 
     public void CaptureResize(int columns, int rows, long unixTimeMilliseconds)
@@ -205,7 +207,7 @@ public sealed class TerminalCapture : IDisposable
         ReportRecordingFailure();
         StartCompression();
         if (changed)
-            Changed?.Invoke();
+            RewindAvailabilityChanged?.Invoke();
     }
 
     /// <summary>Keeps a copy of <paramref name="state"/>: the caller's memory may be freed as soon
@@ -225,6 +227,7 @@ public sealed class TerminalCapture : IDisposable
             _currentRows = rows;
             if (_retainForRewind && !_rewindDisabled)
             {
+                var wasAvailable = HasRewindDataLocked;
                 // Seal first: no block may hold events from both sides of a keyframe.
                 SealOpenBlockLocked();
                 var frame = new RewindKeyframe(
@@ -232,13 +235,13 @@ public sealed class TerminalCapture : IDisposable
                 _keyframes.Add(frame);
                 _keyframeBytes += frame.Bytes;
                 _uncompressed.Enqueue(frame);
-                changed = true;
                 TrimLocked();
+                changed = wasAvailable != HasRewindDataLocked;
             }
         }
         StartCompression();
         if (changed)
-            Changed?.Invoke();
+            RewindAvailabilityChanged?.Invoke();
     }
 
     /// <summary>The keyframe at or before <paramref name="atTime"/> and the events after it.
@@ -460,6 +463,7 @@ public sealed class TerminalCapture : IDisposable
         if (!_retainForRewind || _rewindDisabled)
             return false;
 
+        var wasAvailable = HasRewindDataLocked;
         var bytes = EventBytes(item);
         _open.Add(item);
         _openBytes += bytes;
@@ -467,7 +471,7 @@ public sealed class TerminalCapture : IDisposable
         if (_openBytes >= BlockBytes)
             SealOpenBlockLocked();
         TrimLocked();
-        return true;
+        return wasAvailable != HasRewindDataLocked;
     }
 
     /// <summary>Raw event bytes per block. Larger blocks compress a little better but leave

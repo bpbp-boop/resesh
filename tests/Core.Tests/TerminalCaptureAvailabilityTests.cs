@@ -5,6 +5,34 @@ namespace Resesh.Core.Tests;
 public sealed class TerminalCaptureAvailabilityTests
 {
     [Fact]
+    public void OnlyTransitionsNotifyEvenDuringAContinuousStream()
+    {
+        using var capture = new TerminalCapture(80, 24, maximumBytes: 1024 * 1024);
+        var changes = new List<bool>();
+        capture.RewindAvailabilityChanged += () => changes.Add(capture.HasRewindData);
+        for (var n = 0; n < 1000; n++)
+            capture.CaptureOutput("line\r\n"u8, n);
+        capture.CaptureResize(100, 30, 1000);
+        capture.CaptureKeyframe("frame"u8.ToArray(), 100, 30, 1001);
+        Assert.Equal([true], changes);
+
+        capture.CaptureKeyframe(new byte[2 * 1024 * 1024], 100, 30, 1002);
+        capture.CaptureOutput("more"u8, 1003);
+        Assert.Equal([true, false], changes);
+    }
+
+    [Fact]
+    public void OversizedFirstChunkNeverOffersAnUnusableRewind()
+    {
+        using var capture = new TerminalCapture(80, 24, maximumBytes: 1024);
+        var changes = 0;
+        capture.RewindAvailabilityChanged += () => changes++;
+        capture.CaptureOutput(new byte[4096], 1);
+        Assert.False(capture.HasRewindData);
+        Assert.Equal(0, changes);
+    }
+
+    [Fact]
     public void AvailabilityTracksOutputKeyframesAndRetentionFailure()
     {
         using var capture = new TerminalCapture(80, 24, maximumBytes: 1024);
@@ -54,7 +82,7 @@ public sealed class TerminalCaptureAvailabilityTests
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         using var capture = new TerminalCapture(80, 24);
         var changes = 0;
-        capture.Changed += () => changes++;
+        capture.RewindAvailabilityChanged += () => changes++;
         capture.CaptureOutput(new byte[4096], now);
         Assert.True(capture.HasRewindData);
         changes = 0;

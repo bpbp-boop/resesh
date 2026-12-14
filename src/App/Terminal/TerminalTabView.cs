@@ -10,7 +10,6 @@ using Resesh.Core.Credentials;
 using Resesh.Core.Identities;
 using Resesh.Core.Local;
 using Resesh.Core.Models;
-using Resesh.Core.Recording;
 using Resesh.Core.Sftp;
 using Resesh.Core.Ssh;
 using Resesh.Core.Storage;
@@ -51,11 +50,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private TerminalConnectionLifetime _connection => _transport.Current;
     private bool _disposed;
     private bool _initialLaunchStarted;
-    private int _captureColumns;
-    private int _captureRows;
-    private TerminalCapture? _capture;
+    private readonly TabCapture _capture;
     private TerminalPlayerView? _rewindPlayer;
-    private bool _rewindAvailable;
     private readonly WorkingDirectoryTracker _workingDirectory = new();
     private string? _bannerPlatform; // the OS the SSH banner named, for this connection only
 
@@ -131,11 +127,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// focus back out of it.</summary>
     public event Action? InternalChromeFocused;
 
-    public bool IsRecording => _capture?.IsRecording == true;
-    public bool CanRecord => _capture is not null && !_disposed;
+    public bool IsRecording => _capture.Source?.IsRecording == true;
+    public bool CanRecord => _capture.Source is not null && !_disposed;
     public bool IsRewinding => _rewindPlayer is not null;
-    public bool CanRewind => _rewindAvailable;
-    public string? RecordingPath => _capture?.RecordingPath;
+    public bool CanRewind => IsRewinding || (_capture.Source is not null && _tab.HasRewind);
+    public string? RecordingPath => _capture.Source?.RecordingPath;
     public int? ReservedTmuxSlot => _tmuxReservation.Slot;
 
 
@@ -143,6 +139,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         SshKeyStore sshKeys, int? resumeTmuxSlot = null)
     {
         _tab = tab;
+        _capture = new TabCapture(tab, action => DispatcherQueue.TryPost(action),
+            App.RefreshRecordingsInAllWindows, message => _terminal.WriteNotice(message));
+        _capture.Changed += () => CaptureStateChanged?.Invoke();
         _transport = new TabConnection(tab);
         _routes = new TabTransports(LaunchLocalAsync, ConnectTelnetAsync, ConnectSerialAsync, ConnectSshAsync);
         _tunnels = new TabTunnels(tab, _transport);
@@ -189,11 +188,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _terminal.Resized += (cols, rows) =>
         {
             ResizeBackend(cols, rows);
-            CaptureResize(cols, rows);
+            _capture.Resize(cols, rows);
         };
-        _terminal.OutputObserved += (data, unixMs) => _capture?.CaptureOutput(data, unixMs);
+        _terminal.OutputObserved += (data, unixMs) => _capture.Source?.CaptureOutput(data, unixMs);
         _terminal.KeyframeCaptured += (state, cols, rows, unixMs) =>
-            _capture?.CaptureKeyframe(state, cols, rows, unixMs);
+            _capture.Source?.CaptureKeyframe(state, cols, rows, unixMs);
         _terminal.ReconnectRequested += () => DispatcherQueue.TryPost(() => _ = ConnectAsync(isReconnect: true));
         // The page's terminal is constructed with these (init handshake), so it opens
         // with the right theme/fonts instead of restyling just after first paint.
@@ -215,7 +214,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             if (_disposed)
                 return;
             ResizeBackend(_terminal.Columns, _terminal.Rows);
-            CaptureResize(_terminal.Columns, _terminal.Rows);
+            _capture.Resize(_terminal.Columns, _terminal.Rows);
         });
         _terminal.FocusReady += () =>
         {
@@ -309,9 +308,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         {
             // Capture must exist before the backend can emit. The page reports its measured
             // size later; until then both transports start at the terminal's 80x24 default.
-            EnsureCapture(_terminal.Columns, _terminal.Rows);
-            if (App.Settings.Current.AlwaysRecord)
-                TryStartAutomaticRecording();
+            _capture.Initialize(_terminal.Columns, _terminal.Rows, App.Settings.Current);
 
             await Task.WhenAll(
                 _terminal.InitializeAsync(),
@@ -321,43 +318,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         {
             App.ReportRecoverableError(ex);
         }
-    }
-
-    private void EnsureCapture(int columns, int rows)
-    {
-        if (_capture is not null)
-            return;
-        var settings = App.Settings.Current;
-        _capture = new TerminalCapture(
-            columns,
-            rows,
-            maximumAge: RewindLimits.Age(settings.RewindMinutes),
-            maximumBytes: RewindLimits.Bytes(settings.RewindMegabytes),
-            retainForRewind: true);
-        _captureColumns = columns;
-        _captureRows = rows;
-        _capture.Changed += OnCaptureChanged;
-        _capture.RecordingChanged += (_, _) => DispatcherQueue.TryPost(() =>
-        {
-            SyncCaptureState();
-            App.RefreshRecordingsInAllWindows(); // a recording appeared or was finished
-        });
-        // A write failure (a full disk, say) stops the recording but not the terminal.
-        _capture.RecordingFailed += (_, message) => DispatcherQueue.TryPost(() =>
-        {
-            if (!_disposed)
-                _terminal.WriteNotice(message);
-        });
-        SyncCaptureState();
-    }
-
-    private void CaptureResize(int columns, int rows)
-    {
-        if (_capture is null || (_captureColumns == columns && _captureRows == rows))
-            return;
-        _capture.CaptureResize(columns, rows, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        _captureColumns = columns;
-        _captureRows = rows;
     }
 
     /// <summary>Tells the backend the terminal's size, unless it already has it. The size
@@ -373,70 +333,25 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         return (columns, rows, columns * cellWidth, rows * cellHeight);
     }
 
-    private void OnCaptureChanged()
-    {
-        if (_capture is null)
-            return;
-        var available = _capture.HasRewindData;
-        if (_rewindAvailable == available)
-            return;
-        _rewindAvailable = available;
-        DispatcherQueue.TryPost(SyncCaptureState);
-    }
-
-    private void SyncCaptureState()
-    {
-        _tab.IsRecording = IsRecording;
-        _tab.HasRewind = CanRewind;
-        CaptureStateChanged?.Invoke();
-    }
-
-    private void TryStartAutomaticRecording()
-    {
-        try
-        {
-            StartRecordingCore();
-        }
-        catch (Exception exception)
-        {
-            _terminal.WriteNotice($"Automatic recording could not start: {exception.Message}");
-        }
-    }
-
-    private string StartRecordingCore()
-    {
-        var capture = _capture ?? throw new InvalidOperationException("The terminal is not ready.");
-        var settings = App.Settings.Current;
-        return capture.StartRecording(
-            settings.RecordingDirectory, Session.Name, Session.TerminalType);
-    }
-
     public async Task ToggleRecordingAsync()
     {
-        if (_capture is null)
-            return;
-        var stopping = _capture.IsRecording;
+        var stopping = IsRecording;
         try
         {
-            if (stopping)
-            {
-                _capture.StopRecording();
-                return;
-            }
-
-            if (!await Dialogs.ConfirmDialog.ConfirmAsync(
+            await _capture.ToggleRecordingAsync(
+                () => Dialogs.ConfirmDialog.ConfirmAsync(
                     XamlRoot,
                     "Start recording?",
                     "The recording captures all output echoed to this terminal. It can include secrets that a server prints.",
                     "Start recording",
-                    defaultToPrimary: true))
-                return;
-            StartRecordingCore();
+                    defaultToPrimary: true),
+                () => App.Settings.Current);
         }
         catch (Exception exception)
         {
-            await Dialogs.MessageDialog.ShowMessageAsync(XamlRoot,
-                stopping ? "Recording could not stop" : "Recording could not start", exception.Message);
+            if (!_disposed)
+                await Dialogs.MessageDialog.ShowMessageAsync(XamlRoot,
+                    stopping ? "Recording could not stop" : "Recording could not start", exception.Message);
         }
     }
 
@@ -447,17 +362,17 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             ReturnToLive();
             return Task.CompletedTask;
         }
-        if (_capture is null || !CanRewind)
+        if (_capture.Source is not { } capture || !CanRewind)
             return Task.CompletedTask;
 
-        var player = new TerminalPlayerView(_capture, () => Session.Overrides, _terminal.ZoomedFontSize);
+        var player = new TerminalPlayerView(capture, () => Session.Overrides, _terminal.ZoomedFontSize);
         player.CloseRequested += ReturnToLive;
         player.ShortcutRequested += (id, chord) => ShortcutRequested?.Invoke(id, chord);
         _rewindPlayer = player;
         Grid.SetColumnSpan(player, 3);
         Children.Add(player);
         UpdateInputEnabled();
-        SyncCaptureState();
+        CaptureStateChanged?.Invoke();
         return Task.CompletedTask;
     }
 
@@ -471,7 +386,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         UpdateInputEnabled();
         if (_terminalInputEnabled)
             _terminal.FocusTerminal();
-        SyncCaptureState();
+        CaptureStateChanged?.Invoke();
     }
 
     // ---- agent awareness (Phase 6.2) ----
@@ -1913,7 +1828,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _terminal.SetHistoryCapture(effective.KeepCommandHistory);
         _terminal.SetMouseCapture(MouseCapture(effective.MouseCapture));
         // Rewind caps are app-wide (no session override) and apply to the running capture.
-        _capture?.SetLimits(RewindLimits.Age(settings.RewindMinutes), RewindLimits.Bytes(settings.RewindMegabytes));
+        _capture.ApplySettings(settings);
         _rewindPlayer?.ApplySettings(settings);
     }
 
@@ -2393,9 +2308,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             () => _sshfs.Dispose(),
             () => _rewindPlayer?.Dispose(),
             () => _terminal.Dispose(),
-            () => _capture?.Dispose());
+            _capture.Dispose);
         _rewindPlayer = null;
-        _capture = null;
         _liveLogin = null;
     }
 }

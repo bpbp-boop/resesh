@@ -50,6 +50,74 @@ public sealed class TabStateTests
     }
 
     [Fact]
+    public void CapturePublishesOnlyLiveStateAndDeduplicatesTheReadyResize()
+    {
+        var tab = Local();
+        var queue = new Queue<Action>();
+        using var capture = new TabCapture(tab, queue.Enqueue, () => { }, _ => { });
+        capture.Initialize(80, 24, new());
+        var source = Assert.IsType<Resesh.Core.Recording.TerminalCapture>(capture.Source);
+        capture.Resize(80, 24);
+        capture.Resize(132, 40);
+        capture.Resize(132, 40);
+        Assert.Equal("132x40", Assert.Single(source.Snapshot().Events).Data);
+        Assert.Single(queue);
+        Assert.False(tab.HasRewind);
+        queue.Dequeue()();
+        Assert.True(tab.HasRewind);
+        source.SetLimits(TimeSpan.FromMinutes(1), 1);
+        Assert.Single(queue);
+        capture.Dispose();
+        capture.Changed += () => Assert.Fail("The closed tab was updated.");
+        queue.Dequeue()();
+        Assert.Null(capture.Source);
+    }
+
+    [Fact]
+    public async Task ClosingDuringConfirmationCannotStartARecording()
+    {
+        var tab = Local();
+        var answer = new TaskCompletionSource<bool>();
+        using var capture = new TabCapture(tab, action => action(), () => { }, _ => { });
+        capture.Initialize(80, 24, new());
+        var pending = capture.ToggleRecordingAsync(() => answer.Task,
+            () => throw new InvalidOperationException("Recording started after close."));
+        await capture.ToggleRecordingAsync(() => throw new InvalidOperationException("Second prompt."),
+            () => throw new InvalidOperationException());
+        capture.Dispose();
+        answer.SetResult(true);
+        await pending;
+        Assert.False(tab.IsRecording);
+    }
+
+    [Fact]
+    public async Task ARecordingStartsOnlyAfterConfirmationAndStopsWithoutPrompting()
+    {
+        var folder = Directory.CreateTempSubdirectory("resesh-recording-");
+        try
+        {
+            var settings = new Resesh.Core.Storage.AppSettings { RecordingDirectory = folder.FullName };
+            var tab = Local();
+            var refreshes = 0;
+            using var capture = new TabCapture(tab, action => action(), () => refreshes++, _ => { });
+            capture.Initialize(80, 24, settings);
+            await capture.ToggleRecordingAsync(() => Task.FromResult(false), () => settings);
+            Assert.Empty(folder.EnumerateFiles());
+            await capture.ToggleRecordingAsync(() => Task.FromResult(true), () => settings);
+            Assert.True(tab.IsRecording);
+            var path = capture.Source!.RecordingPath;
+            await capture.ToggleRecordingAsync(() => throw new InvalidOperationException(), () => settings);
+            Assert.False(tab.IsRecording);
+            Assert.True(File.Exists(path));
+            Assert.Equal(2, refreshes);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void StartupRepliesReachTheReaderAndFailedResizeIsRetriedOnlyUntilItSucceeds()
     {
         using var connection = new TabConnection(Local());
