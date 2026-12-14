@@ -89,7 +89,8 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
   `config-if` or Nokia MD-CLI `private*` before you type into it.
 - **Commit confirmed countdown:** after `commit confirmed` on Junos, IOS XR or Nokia MD-CLI the tab counts
   down to the rollback even when another tab is selected, turns red in the last minute,
-  and clears when the commit is confirmed.
+  and clears when the commit is confirmed. Reconnect to the same device through the same
+  route in that tab to see its countdown again.
 - **Safe paste:** a paste that would press Enter shows you the lines and the target session first.
 - **Slow paste** per line or per character for devices with tiny input buffers, with progress and Esc to stop.
 
@@ -170,8 +171,9 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 - Review changed host keys before accepting them; key fingerprints and named key references.
 - **Backup** everything to one `.reseshbackup` file and restore on another PC. Secrets are left out unless
   you choose an encrypted backup. Full exports include all registered key references.
-  Folder exports include required jump hosts outside the folder and restrict host keys to
-  the exported SSH endpoints. Private-key files stay on the original machine.
+  Folder exports include available jump hosts outside the folder and restrict host keys to
+  the exported SSH endpoints. You can restore a profile with a missing jump host and repair
+  the route afterwards. Private-key files stay on the original machine.
 - Session files are written atomically with a backup copy. A file that can't be read is set aside, never saved over.
 
 ## Bring your sessions with you
@@ -293,10 +295,10 @@ Press Ctrl+Shift+H, or use View → Command History, to search it across all ses
 - Enter types the selected command at the active tab's prompt without running it.
   Ctrl+Enter opens its session in a new tab. F3 and Shift+F3 step through matches in the
   output.
-- **Compare runs:** when a command has run more than once on the same host, the detail
-  pane offers "Compare with Previous" and up to 50 runs around the selection, each with
-  a summary of changes. New Quick Connect runs match by target across connections. The
-  comparison shows added and removed lines with changed words marked, unified or side by
+- **Compare runs:** choose "Compare with Previous" or pick two of up to 50 nearby runs
+  of the same command. Saved sessions match by session ID. New Quick Connect runs match
+  other Quick Connect runs by target across connections. Each run has a summary of changes.
+  The comparison shows added and removed lines with changed words marked, unified or side by
   side. Timestamps are ignored by default; numbers can be ignored too. F7 and Shift+F7 step
   between changes. Runs that went through a pager (`--More--`) or were cut at 64 KB are
   flagged, because their output is incomplete.

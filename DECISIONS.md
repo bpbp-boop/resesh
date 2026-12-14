@@ -3462,3 +3462,15 @@ retention budget.
 Command and prompt events already reach the view on the UI thread. Clear shell
 progress inline so a second dispatcher post cannot erase a later command's first
 report. File transfers keep their progress until the file pane finishes them.
+
+## 2026-12-14 - Match rollback timers to the dialled route
+
+Two jump hosts can reach different devices at the same private address. Use the
+ordered hops captured for the connection, including their IDs and effective endpoints,
+and the active proxy on the first leg. A rename or an explicit default port leaves
+the route unchanged. Keep each deadline in the tab until its display period ends
+so a failed dial elsewhere cannot erase it. Reset the parser on every attempt.
+
+A folder backup must still work when the route cannot connect. Walk available
+SSH references once, preserving missing links and cycles for repair after restore.
+Keep strict route validation on the connection path.

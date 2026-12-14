@@ -27,23 +27,28 @@ public sealed class SessionTreeReconcileTests : IDisposable
             ReportError = error => throw error,
         });
 
-    [Fact]
-    public void RenamingDuringSearchKeepsFilteredAndBrowsingExpansionSeparate()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RenamingDuringSearchKeepsFilteredAndBrowsingExpansionSeparate(bool browsingExpanded)
     {
         using var window = Window();
         window.AddSession(new Session { Name = "alpha", FolderPath = "prod" }, null);
         var original = window.RootNodes.Single(n => n.FolderPath == "prod");
-        window.NoteExpansion(original, false);
+        window.NoteExpansion(original, browsingExpanded);
         window.SearchText = "alpha";
         Assert.True(original.IsExpanded);
+        window.NoteExpansion(original, !browsingExpanded);
         window.RenameFolder("prod", "ops");
         var renamed = window.RootNodes.Single(n => n.FolderPath == "ops");
-        Assert.True(renamed.IsExpanded);
+        Assert.Equal(!browsingExpanded, renamed.IsExpanded);
         Assert.False(window.IsInTree(original));
-        window.NoteExpansion(original, true);
+        window.NoteExpansion(original, false);
+        window.AddSession(new Session { Name = "alpha2", FolderPath = "prod" }, null);
+        Assert.True(window.RootNodes.Single(n => n.FolderPath == "prod").IsExpanded);
         window.SearchText = "";
         Assert.Same(renamed, window.RootNodes.Single(n => n.FolderPath == "ops"));
-        Assert.False(renamed.IsExpanded);
+        Assert.Equal(browsingExpanded, renamed.IsExpanded);
     }
 
     [Fact]

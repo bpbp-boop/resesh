@@ -493,27 +493,101 @@ public sealed class TabStateTests
         using var old = new CancellationTokenSource();
         using var next = new CancellationTokenSource();
         var monitor = new TabCommitMonitor(tab);
-        monitor.Begin(device, old.Token);
+        monitor.Begin(device, [], old.Token);
         Assert.True(monitor.Feed("admin@mx# commit confirmed 5\r\nadmin@mx# "u8, old.Token));
-        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, old.Token));
         var deadline = tab.CommitTimer.Deadline!.Value;
         tab.IsActive = false;
-        Assert.True(monitor.Refresh(deadline.AddSeconds(-45)));
+        Assert.True(monitor.Refresh(deadline.AddSeconds(-45), old.Token));
         Assert.True(tab.CommitCountdown.Urgent);
         Assert.Equal("0:45", tab.CommitCountdown.Text);
         tab.IsInBackgroundWorkspace = true;
-        Assert.False(monitor.Refresh(deadline));
+        Assert.False(monitor.Refresh(deadline, old.Token));
         tab.IsInBackgroundWorkspace = false;
         tab.IsWindowHidden = true;
-        Assert.False(monitor.Refresh(deadline));
+        Assert.False(monitor.Refresh(deadline, old.Token));
         tab.IsWindowHidden = false;
-        monitor.Begin(device with { Name = "Renamed" }, next.Token);
+        monitor.Begin(device with { Name = "Renamed" }, [], next.Token);
         Assert.False(monitor.Feed("admin@mx# commit\r\nadmin@mx# "u8, old.Token));
-        Assert.True(monitor.Refresh(deadline));
+        Assert.True(monitor.Refresh(deadline, next.Token));
         Assert.Equal("0:00", tab.CommitCountdown.Text);
-        monitor.Begin(device with { Host = "other" }, next.Token);
-        Assert.False(monitor.Refresh(deadline));
+        monitor.Begin(device with { Host = "other" }, [], next.Token);
+        Assert.False(monitor.Refresh(deadline, next.Token));
         Assert.False(tab.CommitCountdown.IsShown);
+    }
+
+    [Theory]
+    [InlineData(SessionKind.Ssh, 22)]
+    [InlineData(SessionKind.Telnet, 23)]
+    public void RollbackDeadlineFollowsTheResolvedRouteAndEffectivePorts(SessionKind kind, int port)
+    {
+        var tab = Local();
+        var monitor = new TabCommitMonitor(tab);
+        var outer = new Session { Host = "first", Port = 0 };
+        var inner = new Session { Host = "second", JumpHostId = outer.Id };
+        var device = new Session { Kind = kind, Host = "10.0.0.5", Port = 0, JumpHostId = inner.Id };
+        using var first = new CancellationTokenSource();
+        using var next = new CancellationTokenSource();
+        monitor.Begin(device, [outer, inner], first.Token);
+        Assert.True(monitor.Feed("admin@mx# commit confirmed 5\r\nadmin@mx# "u8, first.Token));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, first.Token));
+        var deadline = tab.CommitTimer.Deadline;
+
+        bool Reconnect(Session target, params Session[] jumps)
+        {
+            monitor.Begin(target, jumps, next.Token);
+            return monitor.Refresh(DateTimeOffset.UtcNow, next.Token);
+        }
+
+        Assert.True(Reconnect(device with { Name = "renamed", Port = port },
+            outer with { Host = "FIRST", Name = "bastion", Port = 22 }, inner));
+        Assert.Equal(deadline, tab.CommitTimer.Deadline);
+        Assert.False(Reconnect(device with { Port = 2222 }, outer, inner));
+        Assert.False(Reconnect(device, outer with { Host = "other-site" }, inner));
+        Assert.False(Reconnect(device, outer with { Port = 2222 }, inner));
+        Assert.False(Reconnect(device, outer with { Proxy = new() { Host = "proxy" } }, inner));
+        Assert.False(Reconnect(device with { JumpHostId = null }));
+
+        var other = inner with { Id = Guid.NewGuid() };
+        var otherSite = device with { JumpHostId = other.Id };
+        Assert.False(Reconnect(otherSite, outer, other));
+        Assert.True(monitor.Feed("admin@mx# commit confirmed 10\r\nadmin@mx# "u8, next.Token));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
+        var otherDeadline = tab.CommitTimer.Deadline;
+        Assert.NotEqual(deadline, otherDeadline);
+        Assert.True(Reconnect(device, outer, inner));
+        Assert.Equal(deadline, tab.CommitTimer.Deadline);
+        Assert.True(Reconnect(otherSite, outer, other));
+        Assert.Equal(otherDeadline, tab.CommitTimer.Deadline);
+    }
+
+    [Fact]
+    public void FailedDialCannotEraseOrDisplayAnotherDevicesDeadline()
+    {
+        var tab = Local();
+        var monitor = new TabCommitMonitor(tab);
+        var device = new Session { Host = "edge" };
+        using var first = new CancellationTokenSource();
+        using var failed = new CancellationTokenSource();
+        using var retry = new CancellationTokenSource();
+        monitor.Begin(device, [], first.Token);
+        Assert.True(monitor.Feed("admin@mx# commit confirmed 5\r\nadmin@mx# "u8, first.Token));
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, first.Token));
+        var deadline = tab.CommitTimer.Deadline;
+        // A missing hop can fail before the reader is installed.
+        Assert.False(monitor.Refresh(DateTimeOffset.UtcNow, failed.Token));
+        Assert.False(tab.CommitCountdown.IsShown);
+        monitor.Begin(device with { Host = "other" }, [], failed.Token);
+        Assert.False(monitor.Refresh(DateTimeOffset.UtcNow, failed.Token));
+        failed.Cancel();
+        monitor.Begin(device, [], retry.Token);
+        Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, retry.Token));
+        Assert.Equal(deadline, tab.CommitTimer.Deadline);
+        Assert.False(monitor.Feed("admin@mx# commit\r\nadmin@mx# "u8, first.Token));
+        Assert.True(monitor.Feed("admin@mx# commit\r\nadmin@mx# "u8, retry.Token));
+        monitor.Begin(device with { Host = "other" }, [], retry.Token);
+        monitor.Begin(device, [], retry.Token);
+        Assert.False(monitor.Refresh(DateTimeOffset.UtcNow, retry.Token));
     }
 
     [Fact]

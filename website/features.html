@@ -182,7 +182,7 @@
           <ul class="row__bullets">
             <li>timestamps are ignored by default; ignore numbers hides counters and uptimes</li>
             <li>unchanged stretches fold away; <span class="key">f7</span> and <span class="key">shift f7</span> step between changes</li>
-            <li>compare up to 50 runs around the selection, including earlier quick connects to the same target</li>
+            <li>choose two of up to 50 nearby runs of the same command within a saved session or across quick connects to the same target</li>
             <li>paged (--More--), truncated and lost output is flagged, so a gap is never read as a change</li>
           </ul>
         </div>
@@ -331,6 +331,7 @@
             <li>cisco ios, ios xe and ios xr: configure and its submode, such as interface, routing or bgp neighbor; ios xr adds the route processor</li>
             <li>nokia sr os md-cli: global, exclusive, private or read-only, the path, and a star for uncommitted changes</li>
             <li>commit confirmed on junos, ios xr or md-cli counts down on the tab to the rollback, turns red in the last minute, and clears when the commit is confirmed</li>
+            <li>reconnecting to the same device through the same route brings back its rollback countdown</li>
             <li>read from the prompt on screen; nothing is sent to the device</li>
             <li>a bare host# is only read as cisco when the login banner or the session icon says so, so a linux root prompt is left alone</li>
           </ul>
@@ -724,6 +725,7 @@
         </div>
         <div class="row__body">
           <ul class="row__bullets">
+            <li>folder backups include available jump hosts and keep references to missing ones for repair after restore</li>
             <li>review an import in its own tab, as a folder tree, before anything is added</li>
             <li>logins that repeat are proposed as identities and attached to the folders where they dominate</li>
             <li>securecrt's global public key is picked up from its configuration</li>

@@ -748,10 +748,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
 
     /// <summary>Draws a backend's output as it arrives, and marks the tab when nobody is
     /// looking. The handler runs on the backend's reader thread.</summary>
-    private void FollowOutput(ITerminalBackend backend, TerminalConnectionLifetime connection)
+    private void FollowOutput(ITerminalBackend backend, TerminalConnectionLifetime connection,
+        Session target, IReadOnlyList<Session> jumps)
     {
         _transport.Follow(backend);
-        _commits.Begin(Session, connection.Token);
+        _commits.Begin(target, jumps, connection.Token);
         SyncCommitClock();
         backend.OutputReceived += data =>
         {
@@ -778,7 +779,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     // Tab headers stay visible even while their terminal surface is paused.
     private void SyncCommitClock()
     {
-        if (_disposed || !_commits.Refresh(DateTimeOffset.UtcNow))
+        if (_disposed || !_commits.Refresh(DateTimeOffset.UtcNow, _connection.Token))
         {
             _commitTick?.Stop();
             return;
@@ -811,6 +812,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     {
         if (!_transport.End(connection))
             return false;
+        SyncCommitClock();
         _terminal.NotifyDisconnected(message, action);
         return true;
     }
@@ -833,7 +835,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 _terminal.WriteDivider(); // restart-in-place: scrollback preserved
 
             var local = new LocalTerminalSession();
-            FollowOutput(local, connection);
+            FollowOutput(local, connection, Session, []);
             local.Exited += code => DispatcherQueue.TryPost(() =>
             {
                 if (ConnectionEnded(connection, exited: true, exitCode: code))
@@ -878,12 +880,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 _terminal.WriteDivider();
             // A jump host carries the telnet connection inside SSH as far as the jump.
             // Its login is asked for when the connect reaches it, as for an SSH session.
-            var jumpSessions = JumpRoute.Resolve(Session, App.Store.Find);
+            var target = Session;
+            var jumpSessions = JumpRoute.Resolve(target, App.Store.Find);
             var jumps = new List<SshHop>();
-            _terminal.WriteNotice($"Connecting to {Session.Host}:{SessionEndpoint.EffectivePort(Session)} over telnet (unencrypted){RouteDescription(Session with { Proxy = null })} …");
+            _terminal.WriteNotice($"Connecting to {target.Host}:{SessionEndpoint.EffectivePort(target)} over telnet (unencrypted){RouteDescription(target with { Proxy = null })} …");
 
             var telnet = new TelnetTerminalSession();
-            FollowOutput(telnet, connection);
+            FollowOutput(telnet, connection, target, jumpSessions);
             // The server closing and a jump host dying can both be reported; the first says it.
             var ended = false;
             string? jumpLost = null;
@@ -903,7 +906,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             await connection.StartAsync(telnet, () =>
             {
                 var via = jumpSessions.Count == 0 ? null : SshJumpChain.Open(
-                    jumpSessions.Select(jump => new SshHop(jump, null)).ToList(), Session.Host, SessionEndpoint.EffectivePort(Session), _knownHosts,
+                    jumpSessions.Select(jump => new SshHop(jump, null)).ToList(), target.Host, SessionEndpoint.EffectivePort(target), _knownHosts,
                     info => ConfirmHostKeyBlocking(info, dialling, connection.Token),
                     prompts => PromptKeyboardInteractiveBlocking(prompts, dialling, connection.Token),
                     connection.Token, host => dialling.Host = host,
@@ -927,8 +930,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                         telnet.Dispose(); // raises no Closed; this reports the end instead
                         EndTelnet($"Connection lost: {reason}");
                     });
-                telnet.Connect(via?.Host ?? Session.Host, via?.Port ?? SessionEndpoint.EffectivePort(Session), Session.TerminalType, cols, rows,
-                    connection.Token, Session.TelnetEncoding, Session.TelnetReport80x25, via);
+                telnet.Connect(via?.Host ?? target.Host, via?.Port ?? SessionEndpoint.EffectivePort(target), target.TerminalType, cols, rows,
+                    connection.Token, target.TelnetEncoding, target.TelnetReport80x25, via);
             });
             connection.Token.ThrowIfCancellationRequested();
 
@@ -942,7 +945,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             _tab.MarkConnected(summary: jumpSessions.Count == 0
                 ? $"telnet • {telnet.RemoteEndPoint} • unencrypted"
-                : $"telnet • {Session.Host}:{SessionEndpoint.EffectivePort(Session)} via {jumpSessions[^1].Name} • unencrypted past the jump host");
+                : $"telnet • {target.Host}:{SessionEndpoint.EffectivePort(target)} via {jumpSessions[^1].Name} • unencrypted past the jump host");
             _terminal.NotifyConnected();
         }
         catch (Exception ex) when (ex is TelnetSessionException or SshSessionException)
@@ -1037,7 +1040,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                     _tunnels.UpdateSshSummary();
                 _tunnels.NotifyChanged();
             });
-            FollowOutput(session, connection);
+            FollowOutput(session, connection, target, jumpSessions);
             session.Closed += ex => DispatcherQueue.TryPost(() =>
             {
                 if (ConnectionEnded(connection))

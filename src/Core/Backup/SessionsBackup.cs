@@ -165,7 +165,7 @@ public static class SessionsBackup
         if (options.Scope is not null)
         {
             var endpoints = selected.Where(s => s.Kind == SessionKind.Ssh)
-                .Select(s => KnownHostsStore.Key(s.Host, s.Port)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                .Select(s => KnownHostsStore.Key(s.Host, SessionEndpoint.EffectivePort(s))).ToHashSet(StringComparer.OrdinalIgnoreCase);
             trusted = trusted.Where(pair => endpoints.Contains(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
         }
@@ -454,7 +454,7 @@ public static class SessionsBackup
             .ToDictionary(group => group.Key, group => new Queue<Session>(group));
 
         static (SessionKind, string, int, string) Endpoint(Session session) => session.IsSerial
-            ? (session.Kind, session.Serial?.PortName.ToUpperInvariant() ?? "", 0, "")
+            ? (session.Kind, session.Serial?.PortName?.ToUpperInvariant() ?? "", 0, "")
             : (session.Kind, session.Host.ToUpperInvariant(), session.Port, session.Username);
 
         var conflicts = new List<BackupConflict>();
@@ -686,9 +686,15 @@ public static class SessionsBackup
             return selected;
         var byId = sessions.ToDictionary(s => s.Id);
         var ids = selected.Select(s => s.Id).ToHashSet();
-        foreach (var target in selected.Where(s => s.JumpHostId is not null))
-            foreach (var hop in JumpRoute.Resolve(target, id => byId.GetValueOrDefault(id)))
-                ids.Add(hop.Id);
+        // Back up even a broken route. Every selected root is visited below, so a
+        // shared hop or cycle can stop at the first ID already included.
+        foreach (var target in selected)
+        {
+            var current = target;
+            while (current.JumpHostId is { } id && byId.TryGetValue(id, out var hop)
+                && hop.Kind == SessionKind.Ssh && ids.Add(id))
+                current = hop;
+        }
         return sessions.Where(s => ids.Contains(s.Id));
     }
 

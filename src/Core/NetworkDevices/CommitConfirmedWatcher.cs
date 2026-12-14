@@ -57,9 +57,10 @@ public sealed partial class CommitConfirmedWatcher(TimeProvider? timeProvider = 
 
     /// <summary>A new connection starts: what was half-read from the old one is dropped,
     /// including a commit it echoed but never answered, which proves nothing. The timer
-    /// stays, because it runs on the device.</summary>
-    public void ResetConnection()
+    /// stays on the device. Pass its saved timer when switching devices.</summary>
+    public void ResetConnection(CommitTimer? timer = null)
     {
+        Timer = timer ?? Timer;
         _utf8.Reset();
         ClearLine();
         _escape = EscapeState.None;
