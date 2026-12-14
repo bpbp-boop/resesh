@@ -45,18 +45,14 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private readonly TerminalSurface _terminal = TerminalSurfaceFactory.Create();
     private readonly ProgressRing _spinner = new() { IsActive = false, Width = 48, Height = 48 };
 
-    private TerminalConnectionLifetime _connection = new();
-    private ITerminalBackend? _backend;
-    // Set as soon as output is followed so terminal query replies (such as OpenConsole's
-    // startup DA1 query) are written back even before StartAsync resumes on the UI thread.
-    private volatile ITerminalBackend? _outputBackend;
-    private SshTerminalSession? _ssh; // set when _backend is the SSH implementation
-    private bool _connecting;
+    private readonly TabConnection _transport;
+    private readonly TabTransports _routes;
+    private readonly TabTunnels _tunnels;
+    private TerminalConnectionLifetime _connection => _transport.Current;
     private bool _disposed;
     private bool _initialLaunchStarted;
     private int _captureColumns;
     private int _captureRows;
-    private (int Columns, int Rows, int PixelWidth, int PixelHeight) _backendSize;
     private TerminalCapture? _capture;
     private TerminalPlayerView? _rewindPlayer;
     private bool _rewindAvailable;
@@ -66,23 +62,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     // Agent awareness (Phase 6.2). One tracker per tab, fed only by this tab's own page
     // and backend — a session cannot describe another tab's agent, whatever it writes.
     private readonly AgentTracker _agent;
-    private LocalTerminalSession? _watchedLocalJob;
-    private DispatcherQueueTimer? _agentDebounce;
-    private DispatcherQueueTimer? _agentPoll;
-    private bool _agentPollBusy;
-    private bool _agentPollAgain;
-    private int _agentGeneration;
-    private long _lastAgentScanTicks;
-    private bool _renderingPaused;
+    private readonly LocalAgentMonitor _localAgents;
     private bool _systemSuspended;
-
-    // Job-object notifications are best-effort on Windows (packets can be dropped under load),
-    // so all event-watched local tabs share one 30-second reconciliation timer that stops
-    // completely when suspended or when no visible / agent-active local tabs remain.
-    private static readonly TimeSpan LocalAgentReconcileInterval = TimeSpan.FromSeconds(30);
-    private static readonly Lock s_agentReconcileGate = new();
-    private static readonly HashSet<TerminalTabView> s_agentReconcileTabs = [];
-    private static Timer? s_agentReconcileTimer;
 
     private readonly TabCommitMonitor _commits;
     private DispatcherQueueTimer? _commitTick;
@@ -96,13 +77,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     // File pane: local sessions use the Windows filesystem; SSH sessions keep the
     // resolved secret for a separate SFTP channel.
-    private FilePaneView? _filePane;
-    private CommunityToolkit.WinUI.Controls.GridSplitter? _paneSplitter;
-    private Border? _paneSplitterLine;
-    private ThemeVisualPalette _chromePalette = ThemeVisualPalette.For(App.CurrentTheme);
-    private bool _paneSplitterActive;
+    private readonly TerminalFilePane _files;
     private LiveLogin? _liveLogin;
-    private const double DefaultFilePaneWidth = 340;
     private HighlightsStore? _highlightPreview;
     private readonly TabHistoryRecorder _history;
 
@@ -167,6 +143,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         SshKeyStore sshKeys, int? resumeTmuxSlot = null)
     {
         _tab = tab;
+        _transport = new TabConnection(tab);
+        _routes = new TabTransports(LaunchLocalAsync, ConnectTelnetAsync, ConnectSerialAsync, ConnectSshAsync);
+        _tunnels = new TabTunnels(tab, _transport);
         _commits = new TabCommitMonitor(tab);
         _history = new TabHistoryRecorder(tab, () => _workingDirectory.Known(), DispatcherQueue);
         SubscribeTab((_, change) =>
@@ -186,7 +165,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
-        SizeChanged += (_, _) => UpdateFilePaneWidthLimit();
+        _files = new TerminalFilePane(this, tab, CreateFilePane, () => _terminal.FocusTerminal(),
+            () => FilePaneOpenChanged?.Invoke());
+        SizeChanged += (_, _) => _files.UpdateFilePaneWidthLimit();
 
         Children.Add(_terminal);
         Children.Add(_spinner);
@@ -195,7 +176,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _terminal.TypedInputFilter = StopsPacedPaste;
         _terminal.InputReceived += data =>
         {
-            (_backend ?? _outputBackend)?.Write(data);
+            _transport.Write(data);
             // A command runs in the folder it was typed in. Read it at Enter: a command found
             // without shell integration is only marked once its echo settles, and a quick cd
             // and the next prompt's report may have moved the folder by then.
@@ -301,6 +282,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         };
 
         _agent = new AgentTracker(Session.Agent);
+        _localAgents = new LocalAgentMonitor(DispatcherQueue, _agent, _transport,
+            names => ApplyAgent(tracker => tracker.ObserveProcesses(names)));
         WireAgentSignals();
         WireProgress();
         WirePaste();
@@ -380,14 +363,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// <summary>Tells the backend the terminal's size, unless it already has it. The size
     /// is recorded only once it reached the shell, so a resize the transport could not send
     /// (a channel not ready yet) is sent again with the next one.</summary>
-    private void ResizeBackend(int columns, int rows)
-    {
-        var size = BackendSize(columns, rows);
-        if (_backend is null || _backendSize == size)
-            return;
-        if (_backend.Resize(columns, rows, size.PixelWidth, size.PixelHeight))
-            _backendSize = size;
-    }
+    private void ResizeBackend(int columns, int rows) => _transport.Resize(BackendSize(columns, rows));
 
     /// <summary>A grid size with its text area in pixels, which SSH passes to the pty so a
     /// program asking it (TIOCGWINSZ) and one asking the terminal (CSI 14 t) agree.</summary>
@@ -510,7 +486,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     public void SetAgentOverride(string? key)
     {
         ApplyAgent(tracker => tracker.SetManualOverride(key));
-        StartAgentPolling(); // polling stops while agents are suppressed; "auto" resumes it
+        _localAgents.Start(); // polling stops while agents are suppressed; "auto" resumes it
     }
 
     /// <summary>Re-reads the session's saved default after Session Options changed it.</summary>
@@ -518,7 +494,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         _agent.SessionDefault = Session.Agent;
         PushAgentState();
-        StartAgentPolling();
+        _localAgents.Start();
     }
 
     /// <summary>
@@ -608,21 +584,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// </summary>
     private void WireConnectionFollowers()
     {
-        var wasConnected = false;
         SubscribeTab((_, e) =>
         {
             if (_disposed)
                 return;
             if (e.PropertyName == nameof(TabViewModel.State))
             {
-                var connected = _tab.State == TabConnectionState.Connected;
-                if (wasConnected && !connected)
-                    _filePane?.DropConnection(_tab.State == TabConnectionState.Connecting
-                        ? null
-                        : "Disconnected. Reconnect the session to browse its files.");
-                else if (connected && !wasConnected && IsFilePaneOpen && _filePane!.IsLoaded)
-                    _ = _filePane.NavigateAsync(_filePane.CurrentPath);
-                wasConnected = connected;
+                _files.ConnectionChanged();
             }
             else if (e.PropertyName == nameof(TabViewModel.Session))
             {
@@ -728,202 +696,15 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         var snapshot = _agent.Current;
         _tab.Agent = snapshot;
         _terminal.SetAgentRunning(_agent.AgentRunning);
-        UpdateLocalAgentReconcileRegistration();
+        _localAgents.UpdateRegistration();
         if (snapshot.Attention.IsAlert())
             AgentAlert?.Invoke(_tab, snapshot);
-    }
-
-    /// <summary>
-    /// Local tabs learn their agent from job-object membership: the processes inside this
-    /// shell's own job. It needs no shell integration, works for PowerShell and cmd (whose
-    /// prompts the command-mark regex deliberately can't discover), and — unlike any screen
-    /// heuristic — an agent's disappearance is as definite as its arrival.
-    /// Uses best-effort Windows job-object completion notifications as the fast path paired
-    /// with one shared 30-second reconciliation timer across eligible local tabs; falls back
-    /// to a 2-second timer only if completion-port registration failed.
-    /// </summary>
-    private void StartAgentPolling()
-    {
-        if (_disposed)
-            return;
-        if (_agent.Suppressed || _backend is not LocalTerminalSession { IsRunning: true } local)
-        {
-            DetachLocalJobWatch();
-            _agentPoll?.Stop();
-            return;
-        }
-        if (local.SupportsJobProcessEvents)
-        {
-            _agentPoll?.Stop();
-            if (!ReferenceEquals(_watchedLocalJob, local))
-            {
-                DetachLocalJobWatch();
-                _watchedLocalJob = local;
-                local.JobProcessesChanged += OnLocalJobProcessesChanged;
-            }
-            UpdateLocalAgentReconcileRegistration();
-            _ = PollLocalAgentProcessesAsync();
-            return;
-        }
-        _agentPoll ??= CreateAgentPollTimer();
-        if (!_systemSuspended && !_agentPoll.IsRunning)
-            _agentPoll.Start();
-    }
-
-    private void OnLocalJobProcessesChanged()
-    {
-        if (_disposed)
-            return;
-        DispatcherQueue.TryPost(ScheduleLocalAgentRefresh);
-    }
-
-    private void ScheduleLocalAgentRefresh()
-    {
-        if (_disposed || _agent.Suppressed || _backend is not LocalTerminalSession { IsRunning: true })
-            return;
-        if (_agentDebounce is null)
-        {
-            _agentDebounce = DispatcherQueue.CreateTimer();
-            _agentDebounce.Interval = TimeSpan.FromMilliseconds(150);
-            _agentDebounce.IsRepeating = false;
-            _agentDebounce.OnTick(() => _ = PollLocalAgentProcessesAsync());
-        }
-        _agentDebounce.Stop();
-        _agentDebounce.Start();
-    }
-
-    private void DetachLocalJobWatch()
-    {
-        if (_watchedLocalJob is not null)
-        {
-            _watchedLocalJob.JobProcessesChanged -= OnLocalJobProcessesChanged;
-            _watchedLocalJob = null;
-        }
-        _agentDebounce?.Stop();
-        UpdateLocalAgentReconcileRegistration();
-    }
-
-    private void UpdateLocalAgentReconcileRegistration()
-    {
-        var eligible = !_disposed
-            && !_systemSuspended
-            && !_agent.Suppressed
-            && _watchedLocalJob is { IsRunning: true, SupportsJobProcessEvents: true }
-            && (!_renderingPaused || _agent.Current.Key is not null);
-        lock (s_agentReconcileGate)
-        {
-            if (eligible)
-            {
-                if (s_agentReconcileTabs.Add(this) && s_agentReconcileTimer is null)
-                {
-                    s_agentReconcileTimer = new Timer(
-                        static _ => ReconcileLocalAgentTabs(),
-                        state: null,
-                        LocalAgentReconcileInterval,
-                        LocalAgentReconcileInterval);
-                }
-            }
-            else if (s_agentReconcileTabs.Remove(this) && s_agentReconcileTabs.Count == 0)
-            {
-                s_agentReconcileTimer?.Dispose();
-                s_agentReconcileTimer = null;
-            }
-        }
-    }
-
-    private static void ReconcileLocalAgentTabs()
-    {
-        TerminalTabView[] snapshot;
-        lock (s_agentReconcileGate)
-        {
-            if (s_agentReconcileTabs.Count == 0)
-                return;
-            snapshot = [.. s_agentReconcileTabs];
-        }
-        foreach (var tab in snapshot)
-            tab.DispatcherQueue.TryPost(tab.ReconcileLocalAgentOnUiThread);
-    }
-
-    private void ReconcileLocalAgentOnUiThread()
-    {
-        if (_disposed || _systemSuspended || _agent.Suppressed || _watchedLocalJob is not { IsRunning: true })
-            return;
-        if (_renderingPaused && _agent.Current.Key is null)
-            return;
-        // Skip when a recent job-object notification already scanned this shell.
-        if (Environment.TickCount64 - _lastAgentScanTicks < (long)LocalAgentReconcileInterval.TotalMilliseconds - 5_000)
-            return;
-        _ = PollLocalAgentProcessesAsync();
-    }
-
-    private DispatcherQueueTimer CreateAgentPollTimer()
-    {
-        var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromSeconds(2);
-        timer.IsRepeating = true;
-        timer.OnTick(() => _ = PollLocalAgentProcessesAsync());
-        return timer;
-    }
-
-    private async Task PollLocalAgentProcessesAsync()
-    {
-        if (_disposed)
-            return;
-        if (_agentPollBusy)
-        {
-            _agentPollAgain = true;
-            return;
-        }
-        if (_backend is not LocalTerminalSession { IsRunning: true } local || _agent.Suppressed)
-        {
-            DetachLocalJobWatch();
-            _agentPoll?.Stop();
-            return;
-        }
-        var generation = _agentGeneration;
-        _agentPollBusy = true;
-        try
-        {
-            // Off the UI thread: one kernel call plus a direct per-PID image-name lookup.
-            var names = await Task.Run(local.GetJobProcessNames);
-            if (!_disposed
-                && generation == _agentGeneration
-                && ReferenceEquals(_backend, local)
-                && local.IsRunning
-                && !_agent.Suppressed)
-            {
-                _lastAgentScanTicks = Environment.TickCount64;
-                ApplyAgent(tracker => tracker.ObserveProcesses(names));
-            }
-        }
-        catch (Exception ex)
-        {
-            TerminalSurface.TraceHook?.Invoke($"agent poll: {ex.Message}");
-        }
-        finally
-        {
-            _agentPollBusy = false;
-            var rerun = _agentPollAgain;
-            _agentPollAgain = false;
-            if (rerun
-                && !_disposed
-                && generation == _agentGeneration
-                && ReferenceEquals(_backend, local)
-                && local.IsRunning
-                && !_agent.Suppressed)
-            {
-                _ = PollLocalAgentProcessesAsync();
-            }
-        }
     }
 
     /// <summary>The shell ended: everything detected about the agent is stale.</summary>
     private void EndAgentTracking()
     {
-        _agentGeneration++;
-        _agentPollAgain = false;
-        DetachLocalJobWatch();
-        _agentPoll?.Stop();
+        _localAgents.Stop();
         ApplyAgent(tracker => tracker.ObserveEnded());
     }
 
@@ -933,7 +714,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// <summary>True while keyboard focus sits inside this tab's own find bar, commands panel,
     /// or file pane, so a background reconnect does not pull focus out of them.</summary>
     public bool HasInternalChromeFocus =>
-        !_disposed && (_terminal.HasSurfaceFocus || (IsFilePaneOpen && _filePane is not null && IsFocusInside(_filePane)));
+        !_disposed && (_terminal.HasSurfaceFocus || (IsFilePaneOpen && _files.View is { } pane && IsFocusInside(pane)));
 
     private bool IsFocusInside(DependencyObject ancestor)
     {
@@ -987,20 +768,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         if (_disposed)
             return;
-        _renderingPaused = paused;
         _terminal.SetRenderingPaused(paused);
         _rewindPlayer?.SetRenderingPaused(paused);
-        UpdateLocalAgentReconcileRegistration();
-        if (!paused)
-        {
-            if (!_systemSuspended
-                && !_agent.Suppressed
-                && _watchedLocalJob is { IsRunning: true }
-                && Environment.TickCount64 - _lastAgentScanTicks >= (long)LocalAgentReconcileInterval.TotalMilliseconds)
-            {
-                _ = PollLocalAgentProcessesAsync();
-            }
-        }
+        _localAgents.SetRenderingPaused(paused);
     }
 
     /// <summary>Tracks whether the host window is active so cursor blinking pauses behind other apps.</summary>
@@ -1018,13 +788,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             return;
         _systemSuspended = suspended;
         UpdateSerialPortWatchForSuspend(suspended);
-        UpdateLocalAgentReconcileRegistration();
-        if (suspended)
-            _agentPoll?.Stop();
-        else if (_backend is LocalTerminalSession { IsRunning: true, SupportsJobProcessEvents: false } && !_agent.Suppressed)
-            _agentPoll?.Start();
-        else if (!_renderingPaused && !_agent.Suppressed && _watchedLocalJob is { IsRunning: true })
-            _ = PollLocalAgentProcessesAsync();
+        _localAgents.SetSystemSuspended(suspended);
     }
 
     /// <summary>Adjusts the annotated scrollbar for the current group layout and focus.</summary>
@@ -1056,19 +820,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     }
 
     /// <summary>
-    /// The view's one notion of connection phase: a connect is in flight (<c>_connecting</c>),
-    /// or the tab's state says the backend is live. The tab state is moved only by this view,
-    /// so the two never disagree, and an inert tab (playback, app page) never connects.
+    /// Kicks off a fresh connection or launch using the terminal's current size.
     /// </summary>
-    private bool CanStartConnect =>
-        !_connecting && !_disposed && !_tab.IsInert && _tab.State != TabConnectionState.Connected;
+    public Task ConnectAsync(bool isReconnect) =>
+        _transport.RunAsync(_routes, isReconnect, PrepareConnection, FinishConnection);
 
-    /// <summary>Kicks off a fresh connection/launch using the terminal's current size.</summary>
-    public async Task ConnectAsync(bool isReconnect)
+    private void PrepareConnection()
     {
-        if (!CanStartConnect || !_tab.BeginConnecting())
-            return;
-        _connecting = true;
         _spinner.IsActive = true;
         // Keep the composition terminal visible while progress or credential UI owns input.
         UpdateInputEnabled();
@@ -1083,42 +841,19 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         ApplyPromptPlatform();
         _terminal.SetFixed80Columns(Session.IsTelnet && Session.TelnetFixed80Columns);
 
-        // Tear down the previous (dead) backend so its blocked reader thread is released.
-        _connection.Dispose();
-        _connection = new TerminalConnectionLifetime();
-        _backend = null;
-        _outputBackend = null;
-        _ssh = null;
         _liveLogin = null;
         // Start every connection with default terminal modes; persistent reattach (zmx/tmux)
         // replays any modes a still-running program needs on top of defaults.
         _terminal.ResetModes();
+    }
 
-        // Work that must wait until the connect has fully ended (spinner off, Reconnect
-        // available again), such as asking for a replacement password.
-        Func<Task>? afterConnect = null;
-        try
-        {
-            if (Session.IsLocal)
-                await LaunchLocalAsync(isReconnect);
-            else if (Session.IsTelnet)
-                await ConnectTelnetAsync(isReconnect);
-            else if (Session.IsSerial)
-                await ConnectSerialAsync(isReconnect);
-            else
-                afterConnect = await ConnectSshAsync(isReconnect);
-        }
-        finally
-        {
-            _connecting = false;
-            if (!_disposed) _spinner.IsActive = false;
-            UpdateInputEnabled();
-            if (!_disposed && !_connection.Token.IsCancellationRequested && _terminalInputEnabled
-                && _tab.State == TabConnectionState.Connected)
-                Connected?.Invoke();
-        }
-        if (afterConnect is not null)
-            await afterConnect();
+    private void FinishConnection()
+    {
+        if (!_disposed) _spinner.IsActive = false;
+        UpdateInputEnabled();
+        if (!_disposed && !_connection.Token.IsCancellationRequested && _terminalInputEnabled
+            && _tab.State == TabConnectionState.Connected)
+            Connected?.Invoke();
     }
 
     private bool _terminalInputEnabled = true;
@@ -1131,7 +866,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// </summary>
     private void UpdateInputEnabled()
     {
-        var enabled = !_disposed && !_connecting && !_tab.IsLocked && _rewindPlayer is null;
+        var enabled = !_disposed && !_transport.IsConnecting && !_tab.IsLocked && _rewindPlayer is null;
         _terminalInputEnabled = enabled;
         if (!_disposed)
             _terminal.SetInputEnabled(enabled);
@@ -1147,7 +882,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// looking. The handler runs on the backend's reader thread.</summary>
     private void FollowOutput(ITerminalBackend backend, TerminalConnectionLifetime connection)
     {
-        _outputBackend = backend;
+        _transport.Follow(backend);
         _commits.Begin(Session, connection.Token);
         SyncCommitClock();
         backend.OutputReceived += data =>
@@ -1196,13 +931,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// changes, when the connection was already cancelled.</summary>
     private bool ConnectionEnded(TerminalConnectionLifetime connection, bool exited = false, int? exitCode = null)
     {
-        if (connection.Token.IsCancellationRequested)
+        if (!_transport.End(connection, exited, exitCode))
             return false;
-        _outputBackend = null;
-        if (exited)
-            _tab.MarkExited(exitCode);
-        else
-            _tab.MarkDisconnected();
         EndAgentTracking();
         return true;
     }
@@ -1211,10 +941,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// terminal why. False, and nothing changes, when the connection was already cancelled.</summary>
     private bool ConnectFailed(TerminalConnectionLifetime connection, string message, string action = "reconnect")
     {
-        if (connection.Token.IsCancellationRequested)
+        if (!_transport.End(connection))
             return false;
-        _outputBackend = null;
-        _tab.MarkDisconnected();
         _terminal.NotifyDisconnected(message, action);
         return true;
     }
@@ -1246,17 +974,17 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
             var cols = _terminal.Columns;
             var rows = _terminal.Rows;
-            _backendSize = BackendSize(cols, rows); // ConPTY has no pixel size to send
+            _transport.Size = BackendSize(cols, rows); // ConPTY has no pixel size to send
             await connection.StartAsync(local, () => local.Start(Session, cols, rows));
             connection.Token.ThrowIfCancellationRequested();
             if (local.ShellIntegrationMessage is { } integrationMessage)
                 _terminal.WriteNotice(integrationMessage);
 
-            _backend = local;
+            _transport.Adopt(local);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             _tab.MarkConnected(summary: $"pid {local.ProcessId}");
             _terminal.NotifyConnected();
-            StartAgentPolling();
+            _localAgents.Start();
         }
         catch (OperationCanceledException) when (connection.Token.IsCancellationRequested) { }
         // Launch failure (unlike a normal exit) is an error state — red dot, warning text.
@@ -1302,7 +1030,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
             var cols = _terminal.Columns;
             var rows = _terminal.Rows;
-            _backendSize = BackendSize(cols, rows); // telnet's window size has no pixels
+            _transport.Size = BackendSize(cols, rows); // telnet's window size has no pixels
             var dialling = new Dialling(jumpSessions);
             await connection.StartAsync(telnet, () =>
             {
@@ -1323,7 +1051,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                     via.Lost += reason => DispatcherQueue.TryPost(() =>
                     {
                         if (connection.Token.IsCancellationRequested) return;
-                        if (!ReferenceEquals(_backend, telnet))
+                        if (!ReferenceEquals(_transport.Backend, telnet))
                         {
                             jumpLost = reason; // still connecting: reported once that ends
                             return;
@@ -1342,7 +1070,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
                 ConnectFailed(connection, $"Connection lost: {jumpLost}");
                 return;
             }
-            _backend = telnet;
+            _transport.Adopt(telnet);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             _tab.MarkConnected(summary: jumpSessions.Count == 0
                 ? $"telnet • {telnet.RemoteEndPoint} • unencrypted"
@@ -1435,11 +1163,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             {
                 if (_disposed || connection.Token.IsCancellationRequested) return;
                 // Tunnels saved with the session start before its shell; say how each went.
-                if (!ReferenceEquals(_ssh, session))
-                    _terminal.WriteNotice(TunnelNotice(status));
+                if (!ReferenceEquals(_transport.Ssh, session))
+                    _terminal.WriteNotice(TabTunnels.TunnelNotice(status));
                 else
-                    UpdateSshSummary();
-                TunnelsChanged?.Invoke();
+                    _tunnels.UpdateSshSummary();
+                _tunnels.NotifyChanged();
             });
             FollowOutput(session, connection);
             session.Closed += ex => DispatcherQueue.TryPost(() =>
@@ -1450,7 +1178,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
             var cols = _terminal.Columns;
             var rows = _terminal.Rows;
-            var size = _backendSize = BackendSize(cols, rows);
+            var size = _transport.Size = BackendSize(cols, rows);
             Func<SshTerminalSession, string?>? bootstrapFactory = persistent
                 ? connected => SelectTmuxBootstrapBlocking(connected, isReconnect, connection.Token)
                 : null;
@@ -1473,14 +1201,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             var live = _liveLogin = new LiveLogin(
                 targetLogin?.Session ?? target, targetLogin?.Secret ?? "", new ResolvedRoute(jumps, proxyPassword), targetLogin?.PrivateKeyPath);
 
-            _backend = session;
-            _ssh = session;
+            _transport.Adopt(session);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             // The one record of what this connection reached and which persistent shell it
             // holds; leaving the connected state clears both.
             _tab.MarkConnected(live.Session, persistent && _hasTmuxTarget ? _tmuxSlot : null);
-            UpdateSshSummary();
-            TunnelsChanged?.Invoke();
+            _tunnels.UpdateSshSummary();
+            _tunnels.NotifyChanged();
             _terminal.NotifyConnected();
 
             // Icon auto-suggest: only for sessions where the user never chose anything
@@ -1751,70 +1478,17 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     private sealed record ResolvedSshCredential(
         Session Session, string Secret, Identity? IdentitySecret = null, string? PrivateKeyPath = null);
 
-    // ---- tunnels ----
-
-    /// <summary>Raised (UI thread) when a tunnel on this tab's connection starts, fails or stops.</summary>
-    public event Action? TunnelsChanged;
-
-    /// <summary>The tunnels on the live SSH connection; empty when there is none.</summary>
-    public IReadOnlyList<TunnelStatus> Tunnels => _ssh?.Tunnels ?? [];
-
-    /// <summary>True while this tab has an SSH connection that can carry tunnels.</summary>
-    public bool CanTunnel => _ssh is { IsConnected: true };
-
-    /// <summary>Starts a tunnel on the live connection. It lasts until the connection ends
-    /// unless the caller also saves it with the session.</summary>
-    public async Task<TunnelStatus> StartTunnelAsync(Tunnel tunnel)
+    public event Action? TunnelsChanged
     {
-        var ssh = _ssh;
-        return ssh is null
-            ? new TunnelStatus(tunnel, TunnelState.Failed, "The session is not connected.")
-            : await Task.Run(() => ssh.StartTunnel(tunnel));
+        add => _tunnels.TunnelsChanged += value;
+        remove => _tunnels.TunnelsChanged -= value;
     }
 
-    public async Task StopTunnelAsync(Guid tunnelId)
-    {
-        if (_ssh is { } ssh)
-            await Task.Run(() => ssh.StopTunnel(tunnelId));
-    }
-
-    /// <summary>Stops a tunnel and drops it from <see cref="Tunnels"/>.</summary>
-    public async Task RemoveTunnelAsync(Guid tunnelId)
-    {
-        if (_ssh is { } ssh)
-            await Task.Run(() => ssh.RemoveTunnel(tunnelId));
-        TunnelsChanged?.Invoke();
-    }
-
-    private static string TunnelNotice(TunnelStatus status) => status.State switch
-    {
-        TunnelState.Failed => $"Tunnel failed: {status.Tunnel.Describe()}. {status.Error}",
-        TunnelState.Stopped => $"Tunnel closed: {status.Tunnel.Describe()}",
-        _ => $"Tunnel open: {status.Tunnel.Describe()}",
-    };
-
-    /// <summary>Cipher, host key, and how the tunnels are doing, for the status bar; every
-    /// negotiated algorithm for its tooltip.</summary>
-    private void UpdateSshSummary()
-    {
-        if (_ssh is not { } session)
-            return;
-        var tunnels = session.Tunnels;
-        var open = tunnels.Count(tunnel => tunnel.State == TunnelState.Listening);
-        var failed = tunnels.Count(tunnel => tunnel.State == TunnelState.Failed);
-        var tunnelSummary = (open, failed) switch
-        {
-            (0, 0) => null,
-            (_, 0) => open == 1 ? "1 tunnel" : $"{open} tunnels",
-            (0, _) => failed == 1 ? "1 tunnel failed" : $"{failed} tunnels failed",
-            _ => $"{open} of {open + failed} tunnels open",
-        };
-        var negotiated = session.Negotiated;
-        _tab.ConnectionDetails = negotiated?.Details(session.HostKeyFingerprint) ?? "";
-        var legacy = negotiated?.UsesLegacy == true ? "legacy algorithms" : null;
-        _tab.ConnectionSummary = string.Join(" • ",
-            new[] { session.Encryption, session.HostKeyFingerprint, legacy, tunnelSummary }.Where(s => !string.IsNullOrEmpty(s)));
-    }
+    public IReadOnlyList<TunnelStatus> Tunnels => _tunnels.Tunnels;
+    public bool CanTunnel => _tunnels.CanTunnel;
+    public Task<TunnelStatus> StartTunnelAsync(Tunnel tunnel) => _tunnels.StartTunnelAsync(tunnel);
+    public Task StopTunnelAsync(Guid id) => _tunnels.StopTunnelAsync(id);
+    public Task RemoveTunnelAsync(Guid id) => _tunnels.RemoveTunnelAsync(id);
 
     /// <summary>How a connect reaches its host: the jump hosts in the order they are
     /// dialled (logins applied), and the password for the session's own proxy.</summary>
@@ -2219,8 +1893,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     public void ApplyTheme(string theme)
     {
         theme = App.ResolveTheme(theme);
-        _chromePalette = ThemeVisualPalette.For(theme);
-        ApplyPaneSplitterTheme();
+        _files.ApplyTheme(theme);
         _terminal.ApplyOptions(theme: App.TerminalTheme(App.ResolveTheme(Session.Overrides.EffectiveTheme(theme))));
         _rewindPlayer?.ApplyTheme(theme);
     }
@@ -2276,7 +1949,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     {
         // Only a connect that will really start may carry the slot; a request refused here
         // would otherwise leave it behind for the next, unrelated reconnect.
-        if (!CanStartConnect)
+        if (!_transport.CanStart)
             return Task.CompletedTask;
         _resumeTmuxSlot = slot;
         return ConnectAsync(isReconnect: false);
@@ -2354,7 +2027,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// </summary>
     public async Task<bool> TryEndRemoteSessionAsync()
     {
-        var session = _ssh;
+        var session = _transport.Ssh;
         return _tab.RemoteSessionSlot is { } slot
             && session is not null
             && await Task.Run(() => session.TryRunCommand(
@@ -2365,7 +2038,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// when there is nothing to send it on, so a shortcut can fall through.</summary>
     public bool SendBreak()
     {
-        if (_disposed || !_tab.AcceptsCommands || _backend is not IBreakSender sender)
+        if (_disposed || !_tab.AcceptsCommands || _transport.Backend is not IBreakSender sender)
             return false;
         sender.SendBreak();
         return true;
@@ -2375,10 +2048,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
     /// notice. Stopping a local shell kills its whole process tree via the job object.</summary>
     public void DisconnectLocal()
     {
-        _connection.Dispose();
-        _backend = null;
-        _outputBackend = null;
-        _ssh = null;
+        _transport.Stop();
         EndAgentTracking();
         if (Session.IsLocal)
         {
@@ -2413,116 +2083,19 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
     // ---- file pane (Phase 3) ----
 
-    public bool IsFilePaneOpen => _filePane is not null && ColumnDefinitions[2].Width.Value > 0;
+    public bool IsFilePaneOpen => _files.IsFilePaneOpen;
+    public void ToggleFilePane() => _files.ToggleFilePane();
+    public void HideFilePane() => _files.HideFilePane();
+    public void ShowFilePane(string? initialPath = null, string? notice = null) => _files.ShowFilePane(initialPath, notice);
 
-    public void ToggleFilePane()
+    private FilePaneView CreateFilePane()
     {
-        if (!_tab.Capabilities.FilePane)
-            return;
-        if (IsFilePaneOpen)
-            HideFilePane();
-        else
-            ShowFilePane();
-    }
-
-    /// <summary>Opens (or reveals) the pane; a non-null <paramref name="initialPath"/> also
-    /// navigates there. A non-null <paramref name="notice"/> is shown in the pane's status
-    /// line once the listing lands (instead of the item count).</summary>
-    public void ShowFilePane(string? initialPath = null, string? notice = null)
-    {
-        if (_disposed || !_tab.Capabilities.FilePane)
-            return;
-        var wasOpen = IsFilePaneOpen;
-        if (_filePane is null)
-        {
-            _filePane = Session.IsLocal
-                ? new FilePaneView(() => Session, OpenInExplorerAsync)
-                : new FilePaneView(() => Session, CreateSftpSessionAsync, OpenInExplorerAsync);
-            _filePane.CloseRequested += HideFilePane;
-            _filePane.TerminalFolderRequested += () => _ = OpenFilePaneAtCurrentFolderAsync();
-            _filePane.TransferProgressChanged += SetTransferProgress;
-            Grid.SetColumn(_filePane, 2);
-            Children.Add(_filePane);
-
-            _paneSplitter = new CommunityToolkit.WinUI.Controls.GridSplitter
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                ResizeBehavior = CommunityToolkit.WinUI.Controls.GridSplitter.GridResizeBehavior.PreviousAndNext,
-                ResizeDirection = CommunityToolkit.WinUI.Controls.GridSplitter.GridResizeDirection.Columns,
-            };
-            SplitterHitArea.Apply(_paneSplitter, columns: true);
-            _paneSplitterLine = new Border
-            {
-                Width = 1,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(_chromePalette.Divider),
-                IsHitTestVisible = false,
-            };
-            SplitterHighlight.Attach(_paneSplitter, SetPaneSplitterActive);
-            ColumnDefinitions[1].Width = new GridLength(1);
-            Grid.SetColumn(_paneSplitterLine, 1);
-            Children.Add(_paneSplitterLine);
-            Grid.SetColumn(_paneSplitter, 1);
-            Children.Add(_paneSplitter);
-        }
-
-        if (!IsFilePaneOpen)
-        {
-            var width = App.Settings.Current.FilePaneWidth is { } saved and > 100 ? saved : DefaultFilePaneWidth;
-            ColumnDefinitions[2].Width = new GridLength(width);
-        }
-        _paneSplitter!.Visibility = Visibility.Visible;
-        _paneSplitterLine!.Visibility = Visibility.Visible;
-        ColumnDefinitions[1].Width = new GridLength(1);
-        UpdateFilePaneWidthLimit();
-        _filePane.Visibility = Visibility.Visible;
-        if (!wasOpen)
-            FilePaneOpenChanged?.Invoke();
-        if (initialPath is not null || notice is not null)
-            _ = _filePane.NavigateAsync(initialPath, notice);
-        else if (_filePane.IsLoaded)
-            _ = _filePane.NavigateAsync(_filePane.CurrentPath);
-    }
-
-    private void SetPaneSplitterActive(bool active)
-    {
-        if (_paneSplitterLine is null)
-            return;
-        _paneSplitterActive = active;
-        ApplyPaneSplitterTheme();
-        SplitterHighlight.SetLineThickness(_paneSplitterLine, columns: true, active);
-    }
-
-    private void UpdateFilePaneWidthLimit()
-    {
-        // Keep at least 65% of each terminal group for terminal output. MaxWidth clamps
-        // the layout without overwriting the user's preferred width when the window shrinks.
-        if (ActualWidth > 0)
-            ColumnDefinitions[2].MaxWidth = Math.Min(480, ActualWidth * 0.35);
-    }
-
-    private void ApplyPaneSplitterTheme()
-    {
-        if (_paneSplitterLine is null)
-            return;
-        _paneSplitterLine.Background = _paneSplitterActive
-            ? ThemeResources.Brush(_paneSplitterLine, "SessionSplitterHoverBrush")
-            : new Microsoft.UI.Xaml.Media.SolidColorBrush(_chromePalette.Divider);
-    }
-
-    public void HideFilePane()
-    {
-        if (!IsFilePaneOpen)
-            return;
-        SaveFilePaneWidth();
-        ColumnDefinitions[2].Width = new GridLength(0);
-        ColumnDefinitions[1].Width = new GridLength(0);
-        _filePane!.Visibility = Visibility.Collapsed;
-        _paneSplitter!.Visibility = Visibility.Collapsed;
-        _paneSplitterLine!.Visibility = Visibility.Collapsed;
-        FilePaneOpenChanged?.Invoke();
-        _terminal.FocusTerminal();
+        var pane = Session.IsLocal
+            ? new FilePaneView(() => Session, OpenInExplorerAsync)
+            : new FilePaneView(() => Session, CreateSftpSessionAsync, OpenInExplorerAsync);
+        pane.TerminalFolderRequested += () => _ = OpenFilePaneAtCurrentFolderAsync();
+        pane.TransferProgressChanged += SetTransferProgress;
+        return pane;
     }
 
     /// <summary>
@@ -2563,7 +2136,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         var canUsePromptFallback = !_workingDirectory.HostMismatch;
         if (!canUsePromptFallback)
             failure = "the shell reported a folder from another host";
-        var session = _ssh;
+        var session = _transport.Ssh;
         if (_tab.RemoteSessionSlot is { } slot && session is not null && session.IsConnected)
         {
             var result = await Task.Run(() => session.RunCommand(_persistence.CurrentPathCommand()));
@@ -2627,7 +2200,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         try
         {
             var path = IsFilePaneOpen
-                ? _filePane!.CurrentPath
+                ? _files.View!.CurrentPath
                 : (await ResolveTerminalDirectoryAsync()).Path;
             if (_disposed || _tab.IsLocked)
                 return;
@@ -2678,7 +2251,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable
 
         // cmd updates the process directory, but PowerShell keeps its location apart from
         // it, so the process folder is only a guess for a shell that has said nothing.
-        if (!_workingDirectory.HasEvidence && _backend is LocalTerminalSession local &&
+        if (!_workingDirectory.HasEvidence && _transport.Backend is LocalTerminalSession local &&
             local.TryGetCurrentDirectory() is { } processDirectory)
             return processDirectory;
 
@@ -2741,13 +2314,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable
             throw;
         }
         return sftp;
-    }
-
-    private void SaveFilePaneWidth()
-    {
-        var width = ColumnDefinitions[2].Width.Value;
-        if (width > 100 && Math.Abs(width - (App.Settings.Current.FilePaneWidth ?? 0)) > 1)
-            App.SaveSettings(App.Settings.Current with { FilePaneWidth = width });
     }
 
     // ---- lock overlay (per plan: obscure output, block input, buffer continues) ----
@@ -2816,29 +2382,19 @@ public sealed partial class TerminalTabView : Grid, IDisposable
         _tab.Progress = TerminalProgress.None;
         CancelPacedPaste();
         StopSerialPortWatch();
-        _agentGeneration++;
-        _agentPollAgain = false;
-        DetachLocalJobWatch();
-        _agentDebounce = null;
-        _agentPoll?.Stop();
-        _agentPoll = null;
+        _localAgents.Dispose();
         _commitTick?.Stop();
         _commitTick = null;
         CleanupActions.Run(App.ReportRecoverableError,
-            () => _connection.Dispose(),
+            _transport.Dispose,
             () => _closing.Cancel(), // SSHFS mounts and management connections still coming up stop
             () => _tmuxReservation.Dispose(),
-            () => { if (IsFilePaneOpen) SaveFilePaneWidth(); },
-            () => _filePane?.Dispose(),
+            _files.Dispose,
             () => _sshfs.Dispose(),
             () => _rewindPlayer?.Dispose(),
             () => _terminal.Dispose(),
             () => _capture?.Dispose());
-        _filePane = null;
         _rewindPlayer = null;
-        _backend = null;
-        _outputBackend = null;
-        _ssh = null;
         _capture = null;
         _liveLogin = null;
     }

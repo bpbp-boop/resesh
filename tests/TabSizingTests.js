@@ -172,5 +172,7 @@ test("the tab-bar toggle follows selection and all file-pane open and close rout
   assert.match(code, /FilePaneOpenChanged \+= ActionButtonView_StateChanged/);
   assert.match(code, /FilePaneToggle\.IsChecked = isOpen/);
   assert.match(terminalView, /public event Action\? FilePaneOpenChanged/);
-  assert.equal(terminalView.match(/FilePaneOpenChanged\?\.Invoke\(\)/g)?.length, 2);
+  assert.match(terminalView, /new TerminalFilePane\([\s\S]*?\(\) => FilePaneOpenChanged\?\.Invoke\(\)/);
+  const pane = fs.readFileSync(path.join(controls, "..", "Terminal", "TerminalFilePane.cs"), "utf8");
+  assert.equal(pane.match(/changed\(\);/g)?.length, 2);
 });

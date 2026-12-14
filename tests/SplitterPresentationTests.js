@@ -5,7 +5,7 @@ const test = require("node:test");
 
 const source = require("./support/mainWindowSource");
 const terminalViewSource = fs.readFileSync(
-  path.join(__dirname, "..", "src", "App", "Terminal", "TerminalTabView.cs"),
+  path.join(__dirname, "..", "src", "App", "Terminal", "TerminalFilePane.cs"),
   "utf8");
 const appResources = fs.readFileSync(
   path.join(__dirname, "..", "src", "App", "App.xaml"),
@@ -31,7 +31,7 @@ test("pane divider thickens through SplitterHighlight while the hover color show
   const groupActivation = source.match(
     /private void SetSplitterActive[\s\S]*?\n    }\r?\n\r?\n    \/\/\/ <summary>Gutters stay neutral/)?.[0] ?? "";
   const filePaneActivation = terminalViewSource.match(
-    /private void SetPaneSplitterActive[\s\S]*?\n    }\r?\n\r?\n    private void UpdateFilePaneWidthLimit/)?.[0] ?? "";
+    /private void SetPaneSplitterActive[\s\S]*?\n    }\r?\n\r?\n    public void UpdateFilePaneWidthLimit/)?.[0] ?? "";
 
   assert.match(groupActivation, /line\.Background = SplitterBrush\(line, active\)/);
   assert.match(groupActivation, /SplitterHighlight\.SetLineThickness\(\s*line,/);

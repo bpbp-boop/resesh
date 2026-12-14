@@ -38,6 +38,94 @@ public sealed class TabStateTests
         new(new Session { Name = "shell", Kind = SessionKind.Local, Local = new LocalTarget() }, Environment);
 
     [Fact]
+    public async Task ReconnectRetiresPreviousReaderAndRejectsOverlappingStarts()
+    {
+        var tab = Local();
+        using var connection = new TabConnection(tab);
+        var calls = new List<string>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Launch(bool reconnect)
+        {
+            calls.Add(reconnect ? "restart" : "start");
+            await started.Task;
+            tab.MarkConnected();
+        }
+        var routes = new TabTransports(Launch, _ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException());
+        Task Connect(bool retry) => connection.RunAsync(routes, retry,
+            () => calls.Add("prepare"), () => calls.Add("finished"));
+        var opening = Connect(false);
+        var first = connection.Current;
+        Assert.True(connection.IsConnecting);
+        await Connect(true);
+        Assert.Same(first, connection.Current);
+        started.SetResult();
+        await opening;
+        Assert.False(connection.CanStart);
+        Assert.True(connection.End(first, exited: true, exitCode: 3));
+        Assert.Equal(3, tab.ExitCode);
+        await Connect(true);
+        Assert.True(first.Token.IsCancellationRequested);
+        Assert.False(connection.End(first));
+        Assert.Equal(TabConnectionState.Connected, tab.State);
+        Assert.Equal(["prepare", "start", "finished", "prepare", "restart", "finished"], calls);
+    }
+
+    [Fact]
+    public async Task SshFollowUpRunsOnlyAfterInputCanResume()
+    {
+        var tab = new TabViewModel(new Session { Host = "test" }, Environment);
+        using var connection = new TabConnection(tab);
+        var order = new List<string>();
+        var routes = new TabTransports(_ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+            _ => Task.FromResult<Func<Task>?>(() =>
+            {
+                Assert.False(connection.IsConnecting);
+                order.Add("prompt");
+                return Task.CompletedTask;
+            }));
+        await connection.RunAsync(routes, false, () => order.Add("begin"), () => order.Add("end"));
+        Assert.Equal(["begin", "end", "prompt"], order);
+    }
+
+    [Fact]
+    public async Task DisconnectedTabCannotStartATunnel()
+    {
+        var tab = Local();
+        using var connection = new TabConnection(tab);
+        var tunnels = new TabTunnels(tab, connection);
+        Assert.False(tunnels.CanTunnel);
+        Assert.Empty(tunnels.Tunnels);
+        var result = await tunnels.StartTunnelAsync(new Tunnel());
+        Assert.Equal(Resesh.Core.Ssh.TunnelState.Failed, result.State);
+    }
+
+    [Fact]
+    public void FilePaneRefreshesOnlyOnAnOpenReconnect()
+    {
+        var pane = new FilePaneConnection();
+        Assert.Equal(PaneAction.None, pane.Change(TabConnectionState.Connected, visible: false));
+        Assert.Equal(PaneAction.Drop, pane.Change(TabConnectionState.Disconnected, visible: false));
+        Assert.Equal(PaneAction.None, pane.Change(TabConnectionState.Connecting, visible: true));
+        Assert.Equal(PaneAction.Refresh, pane.Change(TabConnectionState.Connected, visible: true));
+        Assert.Equal(PaneAction.None, pane.Change(TabConnectionState.Connected, visible: true));
+        Assert.Equal(PaneAction.Reset, pane.Change(TabConnectionState.Connecting, visible: true));
+    }
+
+    [Fact]
+    public void TunnelSummaryCountsFailuresButIgnoresStoppedTunnels()
+    {
+        var open = new Resesh.Core.Ssh.TunnelStatus(new Tunnel(), Resesh.Core.Ssh.TunnelState.Listening);
+        var failed = open with { State = Resesh.Core.Ssh.TunnelState.Failed };
+        var stopped = open with { State = Resesh.Core.Ssh.TunnelState.Stopped };
+        Assert.Null(TabTunnels.Summary([stopped]));
+        Assert.Equal("1 tunnel", TabTunnels.Summary([open]));
+        Assert.Equal("2 tunnels failed", TabTunnels.Summary([failed, failed]));
+        Assert.Equal("1 of 2 tunnels open", TabTunnels.Summary([failed, open, stopped]));
+    }
+
+    [Fact]
     public void NewSessionTabStartsConnectingAndWalksTheLifecycle()
     {
         var tab = Local();
