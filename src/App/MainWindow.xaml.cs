@@ -27,7 +27,12 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     public ObservableCollection<WorkspaceItemViewModel> Workspaces { get; } = [];
 
     private readonly Dictionary<TabGroupViewModel, TabGroupView> _groupViews = [];
-    private SplitLayout<TabGroupViewModel> _groupLayout;
+    private readonly WindowWorkspaces _workspaces;
+    private SplitLayout<TabGroupViewModel> _groupLayout
+    {
+        get => _workspaces.Layout;
+        set => _workspaces.Layout = value;
+    }
     private bool _closeConfirmed;
     private bool _closePromptOpen;
     /// <summary>Set once the window has closed. Flows that awaited a dialog or the network
@@ -89,7 +94,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     public MainWindow(PixelRect? bounds = null)
     {
         ViewModel = new MainViewModel(App.Store, App.Credentials, _viewModelEnvironment, this, App.Identities);
-        _groupLayout = new SplitLayout<TabGroupViewModel>(ViewModel.Groups[0]);
+        _workspaces = new WindowWorkspaces(ViewModel);
         InitializeComponent();
         InitializeTerminalFocus();
         // TreeViewItem consumes Enter before the TreeView's normal KeyDown event. Listen to

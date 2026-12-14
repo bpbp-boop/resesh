@@ -2,6 +2,7 @@ using Resesh.App.ViewModels;
 using Resesh.Core.Agents;
 using Resesh.Core.Credentials;
 using Resesh.Core.Models;
+using Resesh.Core.Layout;
 using Resesh.Core.Storage;
 
 namespace Resesh.AppLogic.Tests;
@@ -27,6 +28,55 @@ public sealed class WorkspaceRailTests : IDisposable
 
     private static TabViewModel Tab(TabConnectionState state = TabConnectionState.Connected) =>
         new TabViewModel(new Session { Id = Guid.NewGuid(), Name = "edge" }, Environment).MoveTo(state);
+
+    [Fact]
+    public void SwitchingPreservesTheLiveSplitAndPrunesOnlyEmptyParkedPanes()
+    {
+        using var window = Window();
+        var workspaces = new WindowWorkspaces(window);
+        var home = window.FocusedGroup;
+        var first = window.Connect(new Session());
+        var second = workspaces.Split(home, SplitDirection.Right);
+        var next = window.Connect(new Session(), second);
+        window.FocusedGroup = second;
+        var id = Guid.NewGuid();
+        var saved = workspaces.SwitchTo(id);
+        Assert.False(saved.Restored);
+        Assert.Same(saved.Focus, window.Groups.Single());
+        Assert.True(window.IsBackgroundGroup(second));
+        Assert.Equal([first, next], workspaces.HomeTabs);
+        Assert.False(workspaces.Prune(second));
+
+        var restored = workspaces.SwitchTo(WorkspaceParking.Home);
+        Assert.True(restored.Restored);
+        Assert.Same(second, restored.Focus);
+        Assert.Same(next, second.SelectedTab);
+        Assert.Equal([home, second], window.Groups);
+        window.FocusedGroup = second;
+        workspaces.SwitchTo(id);
+        window.DetachTab(next);
+        Assert.True(workspaces.Prune(second));
+        Assert.Null(second.Window);
+        Assert.Same(home, workspaces.SwitchTo(WorkspaceParking.Home).Focus);
+        Assert.Same(first, window.ShownTabs.Single());
+        Assert.False(workspaces.Parked.ContainsKey(workspaces.Shown));
+    }
+
+    [Fact]
+    public void AdoptingHomeLeavesOneEmptyHomeAndRefusesASecondAdoption()
+    {
+        using var window = Window();
+        var workspaces = new WindowWorkspaces(window);
+        var tab = window.Connect(new Session());
+        var id = Guid.NewGuid();
+        var parked = workspaces.AdoptHome(id);
+        Assert.Same(tab, window.ShownTabs.Single());
+        Assert.Empty(workspaces.HomeTabs);
+        Assert.False(workspaces.Prune(parked));
+        Assert.Throws<InvalidOperationException>(() => workspaces.AdoptHome(Guid.NewGuid()));
+        Assert.Same(parked, workspaces.SwitchTo(WorkspaceParking.Home).Focus);
+        Assert.Same(tab, workspaces.Parked[id].Tabs.Single());
+    }
 
     [Fact]
     public void RestoreReusesEachLiveTabOnceAndRepairsAMissingSelection()

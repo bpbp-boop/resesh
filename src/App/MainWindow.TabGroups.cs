@@ -331,7 +331,7 @@ public sealed partial class MainWindow
     {
         if (ViewModel.IsBackgroundGroup(group))
         {
-            if (ParkedWorkspaceOf(group) is not { } workspace)
+            if (_workspaces.ParkedWorkspaceOf(group) is not { } workspace)
                 return;
             ShowWorkspace(workspace, focusTerminal: false);
         }
@@ -632,10 +632,7 @@ public sealed partial class MainWindow
             return;
 
         CapturePaneMotion();
-        var newGroup = new TabGroupViewModel();
-        _groupLayout.Split(targetGroup, newGroup, direction);
-        ViewModel.Groups.Add(newGroup);
-        SyncGroupOrder();
+        var newGroup = _workspaces.Split(targetGroup, direction);
         AttachGroupView(newGroup);
         ViewModel.OnGroupsChanged();
 
@@ -771,16 +768,7 @@ public sealed partial class MainWindow
         RebuildGroupLayout();
     }
 
-    private void SyncGroupOrder()
-    {
-        var ordered = _groupLayout.Values;
-        for (var targetIndex = 0; targetIndex < ordered.Count; targetIndex++)
-        {
-            var currentIndex = ViewModel.Groups.IndexOf(ordered[targetIndex]);
-            if (currentIndex != targetIndex)
-                ViewModel.Groups.Move(currentIndex, targetIndex);
-        }
-    }
+    private void SyncGroupOrder() => _workspaces.SyncOrder();
 
     private void RebuildGroupLayout()
     {

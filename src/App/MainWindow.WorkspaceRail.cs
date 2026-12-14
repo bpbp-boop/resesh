@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Resesh.App.Controls;
 using Resesh.App.ViewModels;
-using Resesh.Core.Layout;
 using Resesh.Core.Storage;
 
 namespace Resesh.App;
@@ -14,25 +13,11 @@ namespace Resesh.App;
 // the tabs that belong to no saved workspace and is always open.
 public sealed partial class MainWindow
 {
-    /// <summary>A workspace the window holds but does not show: its groups in layout order,
-    /// the split that arranges and sizes them, and the pane that had focus.</summary>
-    private sealed class ParkedWorkspace(
-        SplitLayout<TabGroupViewModel> layout,
-        TabGroupViewModel focusedGroup)
-    {
-        public SplitLayout<TabGroupViewModel> Layout { get; } = layout;
-        public TabGroupViewModel FocusedGroup { get; set; } = focusedGroup;
-        public IReadOnlyList<TabGroupViewModel> Groups => Layout.Values;
-        public IEnumerable<TabViewModel> Tabs => Groups.SelectMany(group => group.Tabs);
-    }
-
     /// <summary>Home's key: the unsaved tabs have no workspace id.</summary>
     private static readonly Guid HomeWorkspace = WorkspaceParking.Home;
 
-    /// <summary>Every workspace the window holds but doesn't show. Never holds
-    /// <see cref="_shownWorkspace"/> (see <see cref="WorkspaceParking"/>).</summary>
-    private readonly Dictionary<Guid, ParkedWorkspace> _parkedWorkspaces = [];
-    private Guid _shownWorkspace = HomeWorkspace;
+    private Guid _shownWorkspace => _workspaces.Shown;
+    private IReadOnlyDictionary<Guid, WindowWorkspaces.ParkedWorkspace> _parkedWorkspaces => _workspaces.Parked;
     private bool _railRefreshQueued;
     private WorkspaceRailItemViewModel? _middlePressedRailItem;
 
@@ -47,13 +32,9 @@ public sealed partial class MainWindow
 
     /// <summary>The tabs that belong to no saved workspace: Home's, shown or parked. Only
     /// these tabs' pins reopen at launch (see <see cref="PinnedSessions"/>).</summary>
-    internal IEnumerable<TabViewModel> HomeTabs =>
-        _shownWorkspace == HomeWorkspace ? ViewModel.ShownTabs
-        : _parkedWorkspaces.TryGetValue(HomeWorkspace, out var home) ? home.Tabs
-        : [];
+    internal IEnumerable<TabViewModel> HomeTabs => _workspaces.HomeTabs;
 
-    internal bool IsWorkspaceOpen(Guid id) =>
-        id != HomeWorkspace && (_shownWorkspace == id || _parkedWorkspaces.ContainsKey(id));
+    internal bool IsWorkspaceOpen(Guid id) => _workspaces.IsOpen(id);
 
     /// <summary>Whether "Add to current layout" is offered for a workspace, in every menu and
     /// the palette alike (see <see cref="WorkspaceParking.CanAddToShownLayout"/>).</summary>
@@ -116,19 +97,24 @@ public sealed partial class MainWindow
         if (keepDraft)
             KeepShownWorkspaceDraft();
         var previous = _shownWorkspace;
-        ParkShownWorkspace();
-        var wasParked = _parkedWorkspaces.Remove(id, out var parked);
-        // Switch before laying the new workspace out: FinishLayoutChange focuses panes and
-        // refreshes rails, and must not see the old workspace both shown and parked.
-        _shownWorkspace = id;
-        AssertWorkspacesConsistent();
-        if (wasParked)
+        foreach (var group in _groupLayout.Values)
         {
-            UnparkWorkspace(parked!);
+            var view = _groupViews[group];
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(view) is Panel parent)
+                parent.Children.Remove(view);
+            view.IsParked = true;
+        }
+        var (restored, focus) = _workspaces.SwitchTo(id);
+        AssertWorkspacesConsistent();
+        if (restored)
+        {
+            foreach (var group in ViewModel.Groups)
+                _groupViews[group].IsParked = false;
+            FinishLayoutChange(focus, focus.SelectedTab);
         }
         else
         {
-            StartEmptyWorkspace();
+            AttachGroupView(focus);
             if (saved is not null)
                 ApplyWorkspaceLayout(
                     App.Workspaces.DraftOf(id) ?? new WorkspaceLayout { Groups = saved.Groups, Layout = saved.Layout },
@@ -153,78 +139,12 @@ public sealed partial class MainWindow
             WorkspaceOperations.KeepDraft(_shownWorkspace, CaptureWorkspaceLayout());
     }
 
-    private void ParkShownWorkspace()
-    {
-        var parked = new ParkedWorkspace(_groupLayout, ViewModel.FocusedGroup);
-        foreach (var group in parked.Groups)
-        {
-            var view = _groupViews[group];
-            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(view) is Panel parent)
-                parent.Children.Remove(view);
-            view.IsParked = true;
-        }
-        ViewModel.Groups.Clear();
-        foreach (var group in parked.Groups)
-            ViewModel.BackgroundGroups.Add(group);
-        System.Diagnostics.Debug.Assert(!_parkedWorkspaces.ContainsKey(_shownWorkspace),
-            "Parking over a parked workspace strands its tabs.");
-        _parkedWorkspaces[_shownWorkspace] = parked;
-    }
-
-    private void UnparkWorkspace(ParkedWorkspace parked)
-    {
-        foreach (var group in parked.Groups)
-        {
-            ViewModel.BackgroundGroups.Remove(group);
-            ViewModel.Groups.Add(group);
-            _groupViews[group].IsParked = false;
-        }
-        _groupLayout = parked.Layout;
-        var focused = ViewModel.Groups.Contains(parked.FocusedGroup) ? parked.FocusedGroup : ViewModel.Groups[0];
-        FinishLayoutChange(focused, focused.SelectedTab);
-    }
-
-    /// <summary>One empty pane for a workspace that has nothing laid out yet.</summary>
-    private TabGroupViewModel StartEmptyWorkspace()
-    {
-        var group = new TabGroupViewModel();
-        ViewModel.Groups.Add(group);
-        AttachGroupView(group);
-        _groupLayout = new SplitLayout<TabGroupViewModel>(group);
-        ViewModel.FocusedGroup = group;
-        return group;
-    }
-
-    /// <summary>A parked workspace that holds one empty pane, ready to be shown.</summary>
-    private ParkedWorkspace CreateEmptyParkedWorkspace()
-    {
-        var group = new TabGroupViewModel();
-        AttachGroupView(group).IsParked = true;
-        ViewModel.BackgroundGroups.Add(group);
-        return new ParkedWorkspace(new SplitLayout<TabGroupViewModel>(group), group);
-    }
-
-    /// <summary>The workspace a background group belongs to.</summary>
-    private Guid? ParkedWorkspaceOf(TabGroupViewModel group) =>
-        _parkedWorkspaces.FirstOrDefault(entry => entry.Value.Groups.Contains(group)) is { Value: not null } found
-            ? found.Key
-            : null;
-
-    /// <summary>A background pane lost its last tab. It leaves its workspace's split unless it
-    /// is the only pane there, as a shown pane would.</summary>
     private void PruneParkedGroup(TabGroupViewModel group)
     {
-        if (group.Tabs.Count > 0 || ParkedWorkspaceOf(group) is not { } id)
+        if (group.Tabs.Count > 0)
             return;
-        var parked = _parkedWorkspaces[id];
-        if (parked.Groups.Count > 1 && parked.Layout.Remove(group))
-        {
-            if (_groupViews.Remove(group, out var view))
-                view.Dispose();
-            ViewModel.BackgroundGroups.Remove(group);
-            if (ReferenceEquals(parked.FocusedGroup, group))
-                parked.FocusedGroup = parked.Groups[0];
-        }
+        if (_workspaces.Prune(group) && _groupViews.Remove(group, out var view))
+            view.Dispose();
         QueueWorkspaceRailRefresh();
     }
 
@@ -260,8 +180,7 @@ public sealed partial class MainWindow
         EndZoomForLayoutChange();
         if (WorkspaceOperations.Create(name, CaptureWorkspaceLayout()) is not { } created)
             return false;
-        _parkedWorkspaces[HomeWorkspace] = CreateEmptyParkedWorkspace();
-        _shownWorkspace = created.Id;
+        AttachGroupView(_workspaces.AdoptHome(created.Id)).IsParked = true;
         AssertWorkspacesConsistent();
         App.QueuePinnedSessionsSave(); // its pinned tabs are the workspace's now, not Home's
         App.RefreshWorkspaceRails();
@@ -379,7 +298,7 @@ public sealed partial class MainWindow
         if (_shownWorkspace == id)
             ShowWorkspace(HomeWorkspace, keepDraft: false);
 
-        if (!_parkedWorkspaces.Remove(id, out var parked))
+        if (_workspaces.TakeParked(id) is not { } parked)
             return;
         foreach (var group in parked.Groups.ToList())
         {
