@@ -345,7 +345,7 @@ public sealed partial class MainWindow
                 if (tab is null)
                     tab = ConnectSession(placement.Session, target, trackRecent: false, userInitiated: false);
                 else
-                    PlaceTab(tab, target, j);
+                    _transfers.PlaceTab(tab, target, j);
                 tab.IsPinned = placement.Pinned;
                 if (j == pane.ActiveIndex)
                     active = tab;

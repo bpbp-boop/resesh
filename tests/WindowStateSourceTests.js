@@ -6,6 +6,7 @@ const test = require("node:test");
 // Window state that used to live in more than one place: each check pins the one source.
 const windowCode = require("./support/mainWindowSource");
 const read = (...parts) => fs.readFileSync(path.join(__dirname, "..", ...parts), "utf8");
+const transfers = read("src", "App", "WindowTabTransfers.cs");
 const tabGroup = read("src", "App", "Controls", "TabGroupView.xaml.cs");
 const app = read("src", "App", "App.xaml.cs");
 const catalog = read("src", "App", "ViewModels", "AppCommandCatalog.cs");
@@ -57,7 +58,7 @@ test("splits, zooms and closes the user asked for move focus out of search to th
   assert.match(toggle, /ZoomTab\(tab, userInitiated: true\)/);
   assert.match(toggle, /Unzoom\(userInitiated: true\)/);
   assert.match(member(windowCode, "public void SplitTab"), /MoveTabBetweenGroups\(tab, newGroup, 0, userInitiated: true\)/);
-  assert.match(member(windowCode, "public void MoveTabBetweenGroups"), /FocusGroup\(targetGroup, userInitiated\)/);
+  assert.match(member(transfers, "public void MoveTabBetweenGroups"), /FocusGroup\(targetGroup, userInitiated\)/);
   const close = member(windowCode, "private void CloseTabCore");
   assert.match(close, /if \(userInitiated && ViewModel\.FocusedGroup\.SelectedTab is \{ \} next\)\s*FocusTabContent\(next, userInitiated: true\)/);
   const single = member(windowCode, "private async Task RequestCloseClaimedTabAsync");
@@ -78,12 +79,13 @@ test("keyboard focus only lands in the pane that is focused when it is given", (
 
 test("tabs move between panes through one primitive", () => {
   assert.doesNotMatch(windowCode, /PlaceZoomTab|PlaceWorkspaceTab|RemoveWorkspaceTab/);
-  const place = member(windowCode, "private void PlaceTab");
+  assert.match(windowCode, /_transfers\.MoveTabBetweenGroups\(tab, targetGroup, targetIndex, userInitiated\)/);
+  const place = member(transfers, "public void PlaceTab");
   assert.match(place, /ViewModel\.PlaceTab\(tab, target, index, select\)/);
   const groups = read("src", "App", "ViewModels", "MainViewModel.Groups.cs");
   assert.match(member(groups, "internal TabGroupViewModel PlaceTab"), /source\.RemoveTab\(tab\);/);
   assert.match(place, /RemoveTerminal\(view\)[\s\S]*?AddTerminal\(view\)/);
-  assert.match(member(windowCode, "public void MoveTabBetweenGroups"), /PlaceTab\(tab, targetGroup, targetIndex, select: true\)/);
+  assert.match(member(transfers, "public void MoveTabBetweenGroups"), /PlaceTab\(tab, targetGroup, targetIndex, select: true\)/);
   // Outside PlaceTab, nothing takes a tab out of a pane's list by hand.
   assert.doesNotMatch(windowCode, /\.Tabs\.Remove\(tab\)/);
 });

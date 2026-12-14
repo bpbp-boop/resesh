@@ -30,14 +30,15 @@ test("a strip drop transfers the tab from its source window", () => {
 });
 
 test("cross-window transfer preserves the live tab and reparents its terminal view", () => {
-  const transfer = windowCode.match(
-    /public void TransferTabToGroup\([\s\S]*?\n    }\r?\n\r?\n    public void DetachTabForTransfer/)?.[0] ?? "";
+  const transfers = fs.readFileSync(path.join(__dirname, "..", "src", "App", "WindowTabTransfers.cs"), "utf8");
+  assert.match(windowCode, /_transfers\.TransferTabToGroup\(tab, sourceHost, targetGroup, targetIndex\)/);
+  const transfer = transfers.match(/public void TransferTabToGroup\([\s\S]*?\n    }/)?.[0] ?? "";
   const remove = windowCode.match(
     /private void RemoveTabCore\([\s\S]*?\n    }\r?\n/)?.[0] ?? "";
 
   assert.match(transfer, /sourceHost\.DetachTabForTransfer\(tab\)/);
   assert.match(transfer, /ViewModel\.AttachTab\(tab, targetGroup, targetIndex\)/);
-  assert.match(transfer, /_groupViews\[targetGroup\]\.AddTerminal\(view\)/);
+  assert.match(transfer, /views\[targetGroup\]\.AddTerminal\(view\)/);
   // The source window removes the tab the way it closes one, but keeps its view alive.
   assert.match(windowCode, /public void DetachTabForTransfer\(TabViewModel tab\) => RemoveTabCore\(tab, dispose: false\);/);
   assert.match(remove, /ViewModel\.DetachTab\(tab\)/);
@@ -63,7 +64,7 @@ test("a tab drag is one session that ends when its source leaves the tree", () =
   assert.doesNotMatch(tabGroup, /private static (?:TabViewModel|TabGroupView)\? _\w+;/);
   // Handlers read the session through CurrentDrag, which ignores a source that is gone.
   assert.match(tabDrag, /CurrentDrag => _drag is \{ IsSourceGone: false \} drag \? drag : null/);
-  assert.match(tabDrag, /IsSourceGone => VisualTreeHelper\.GetParent\(Source\) is null/);
+  assert.match(tabDrag, /IsSourceGone => VisualTreeHelper\.GetParent\(Source\) is null[\s\S]*?!ReferenceEquals\(Tab\.Group, Source\.Group\)/);
 
   // Ending clears the session before the source resets, then hides every window's targets.
   const end = tabDrag.match(/private void EndTabDrag\(\)[\s\S]*?\n    }\r?\n/)?.[0] ?? "";

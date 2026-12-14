@@ -53,7 +53,7 @@ public sealed partial class MainWindow
             groupView.SuppressTabMotion();
         var merged = TabZoom.Merge(snapshot.Groups, candidate => candidate.IsPinned);
         for (var index = 0; index < merged.Count; index++)
-            PlaceTab(merged[index], target, index);
+            _transfers.PlaceTab(merged[index], target, index);
         target.SelectedTab = tab;
 
         foreach (var group in groups.Where(group => group != target))
@@ -88,7 +88,7 @@ public sealed partial class MainWindow
             {
                 var tabs = restore.Groups[surviving[0]];
                 for (var position = 0; position < tabs.Count; position++)
-                    PlaceTab(tabs[position], zoomed, position);
+                    _transfers.PlaceTab(tabs[position], zoomed, position);
                 zoomed.SelectedTab = restore.Selected[surviving[0]];
             }
             FinishLayoutChange(zoomed, zoomed.SelectedTab, userInitiated);
@@ -115,7 +115,7 @@ public sealed partial class MainWindow
         {
             var tabs = restore.Groups[index];
             for (var position = 0; position < tabs.Count; position++)
-                PlaceTab(tabs[position], groupFor[index], position);
+                _transfers.PlaceTab(tabs[position], groupFor[index], position);
         }
         foreach (var index in surviving)
             groupFor[index].SelectedTab = restore.Selected[index];

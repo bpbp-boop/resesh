@@ -3433,3 +3433,19 @@ so neither reader keeps a 256 KiB scratch array for the lifetime of the tab.
 Measure the WinUI working set while data is still arriving. On Windows the pinned
 library discards physical pages but keeps the commit charge, and an idle-only sample
 misses the improvement. The line limit and terminal content stay unchanged.
+
+## 2026-12-14 - Keep tab, connection and replay lifetimes separate
+
+A tab can outlive several connection attempts. TabConnection owns the active
+attempt and the early reply path needed before ConPTY startup finishes. A late
+callback must identify its attempt before changing the tab. Moving the live tab
+between windows preserves that owner. WindowTabTransfers moves the terminal view
+with the model, while WindowWorkspaces retains the actual groups when parking.
+
+A replay reset has a shorter lifetime again. Replace the command tracker, delayed
+echo check and annotation worker together. Drain the worker and detach its markers
+before freeing the native terminal. Compression resolves its handle under the
+writer gate because a queued timer callback can outlive timer disposal.
+
+Keep device resources, glyph shaping and drawing together under the renderer's
+device lock. The shared cell appearance rules can be exercised without a device.

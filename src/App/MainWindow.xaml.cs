@@ -28,6 +28,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
 
     private readonly Dictionary<TabGroupViewModel, TabGroupView> _groupViews = [];
     private readonly WindowWorkspaces _workspaces;
+    private readonly WindowTabTransfers _transfers;
     private SplitLayout<TabGroupViewModel> _groupLayout
     {
         get => _workspaces.Layout;
@@ -95,6 +96,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
     {
         ViewModel = new MainViewModel(App.Store, App.Credentials, _viewModelEnvironment, this, App.Identities);
         _workspaces = new WindowWorkspaces(ViewModel);
+        _transfers = new WindowTabTransfers(this, _groupViews, CollapseGroupIfEmpty);
         InitializeComponent();
         InitializeTerminalFocus();
         // TreeViewItem consumes Enter before the TreeView's normal KeyDown event. Listen to
