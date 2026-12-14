@@ -60,6 +60,7 @@ internal sealed class TerminalCommandSession : IDisposable
             return;
         _disposed = true;
         _timer?.Stop();
+        _timer = null;
         _pending = null;
         // Finish all native marker reads before the owner frees the terminal.
         Annotations.Dispose(wait: true);

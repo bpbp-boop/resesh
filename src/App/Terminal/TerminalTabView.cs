@@ -834,8 +834,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             if (isReconnect)
                 _terminal.WriteDivider(); // restart-in-place: scrollback preserved
 
+            var target = Session;
             var local = new LocalTerminalSession();
-            FollowOutput(local, connection, Session, []);
+            FollowOutput(local, connection, target, []);
             local.Exited += code => DispatcherQueue.TryPost(() =>
             {
                 if (ConnectionEnded(connection, exited: true, exitCode: code))
@@ -845,14 +846,14 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             var cols = _terminal.Columns;
             var rows = _terminal.Rows;
             _transport.Size = BackendSize(cols, rows); // ConPTY has no pixel size to send
-            await connection.StartAsync(local, () => local.Start(Session, cols, rows));
+            await connection.StartAsync(local, () => local.Start(target, cols, rows));
             connection.Token.ThrowIfCancellationRequested();
             if (local.ShellIntegrationMessage is { } integrationMessage)
                 _terminal.WriteNotice(integrationMessage);
 
             _transport.Adopt(local);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
-            _tab.MarkConnected(summary: $"pid {local.ProcessId}");
+            _tab.MarkConnected(target, summary: $"pid {local.ProcessId}");
             _terminal.NotifyConnected();
             _localAgents.Start();
         }
@@ -943,7 +944,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             }
             _transport.Adopt(telnet);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
-            _tab.MarkConnected(summary: jumpSessions.Count == 0
+            _tab.MarkConnected(target, summary: jumpSessions.Count == 0
                 ? $"telnet • {telnet.RemoteEndPoint} • unencrypted"
                 : $"telnet • {target.Host}:{SessionEndpoint.EffectivePort(target)} via {jumpSessions[^1].Name} • unencrypted past the jump host");
             _terminal.NotifyConnected();

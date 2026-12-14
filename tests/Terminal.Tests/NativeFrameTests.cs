@@ -98,9 +98,34 @@ public sealed unsafe class NativeFrameTests
             .Select(i => i % 9 == 0 ? "" : $"{i} " + new string('\u754c', 110))
             .ToArray();
         terminal.Write(string.Join("\r\n", rows));
-        var buffer = new TerminalCommandBuffer(() => terminal.Handle);
+        var handle = terminal.Handle;
+        var buffer = new TerminalCommandBuffer(() => handle);
         buffer.Refresh();
         buffer.Prefetch(0, rows.Length);
+        handle = IntPtr.Zero; // prove every row came from Prefetch, not single-line fallback
+        for (var i = 0; i < rows.Length; i++)
+        {
+            Assert.Equal(rows[i], buffer.LineText(i));
+            Assert.False(buffer.IsWrapped(i));
+        }
+    }
+
+    [WindowsNativeFact]
+    public void PrefetchRetriesLinesLargerThanOneKilobyteAcrossBatchBoundaries()
+    {
+        using var terminal = new NativeTerminal();
+        GhosttyNative.rvt_resize(terminal.Handle, 1200, 48, 8, 16);
+        // Each row is ~1,500 UTF-8 bytes (> 1024), so a 16 KiB batch overflows mid-batch
+        // while more than 1,024 bytes still remain; rvt_lines_text must stop and retry it.
+        var rows = Enumerable.Range(0, 40)
+            .Select(i => $"{i:D2} " + new string('\u754c', 500))
+            .ToArray();
+        terminal.Write(string.Join("\r\n", rows));
+        var handle = terminal.Handle;
+        var buffer = new TerminalCommandBuffer(() => handle);
+        buffer.Refresh();
+        buffer.Prefetch(0, rows.Length);
+        handle = IntPtr.Zero;
         for (var i = 0; i < rows.Length; i++)
         {
             Assert.Equal(rows[i], buffer.LineText(i));

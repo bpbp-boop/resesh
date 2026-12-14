@@ -1560,8 +1560,8 @@ RVT_API void rvt_buffer_info(RvtTerm* t, RvtBufferInfo* out) {
 }
 
 // Text of one absolute line, trailing blanks trimmed (xterm's translateToString(true)).
-// *wrapped: the line continues the one above (a soft wrap). Returns bytes written, or -1
-// when the line does not exist.
+// *wrapped: the line continues the one above (a soft wrap). Returns bytes written, -2 when
+// the line does not fit in cap, or -1 when the line does not exist.
 static int line_text_locked(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, int* wrapped) {
   *wrapped = 0;
   if (line < 0) return -1;
@@ -1585,9 +1585,13 @@ static int line_text_locked(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, 
     sel.start = a;
     sel.end = b;
     size_t written = 0;
-    if (ghostty_formatter_set(t->line_formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS &&
-        ghostty_formatter_format_buf(t->line_formatter, out, cap, &written) == GHOSTTY_SUCCESS)
-      rc = (int)written; // 0 for an empty line
+    if (ghostty_formatter_set(t->line_formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS) {
+      GhosttyResult r = ghostty_formatter_format_buf(t->line_formatter, out, cap, &written);
+      if (r == GHOSTTY_SUCCESS)
+        rc = (int)written; // 0 for an empty line
+      else if (r == GHOSTTY_OUT_OF_SPACE)
+        rc = -2;
+    }
     while (rc > 0 && (out[rc - 1] == '\n' || out[rc - 1] == '\r')) rc--;
   }
   return rc;
@@ -1599,13 +1603,14 @@ RVT_API int rvt_line_text(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, in
   lock(t);
   int rc = line_text_locked(t, line, out, cap, wrapped);
   unlock_after_read(t, line);
-  return rc;
+  return rc < 0 ? -1 : rc;
 }
 
 // Lines first..first+count-1 under one hold of the lock: a caller reading many lines (the
 // overview index scanning the screen) would otherwise queue behind the parser once per line.
 // Texts are packed into out; lengths[i] is line i's byte length, or -1 when it does not exist
-// or did not fit. Stops when out has no room for another line; returns the lines attempted.
+// or did not fit in an empty buffer. Stops before a line that overflows the remaining space
+// so the caller can retry it in a fresh buffer; returns the lines attempted.
 RVT_API int rvt_lines_text(RvtTerm* t, int32_t first, int32_t count, uint8_t* out, size_t cap,
                            int32_t* lengths, uint8_t* wrapped) {
   if (!t || !out || !lengths || !wrapped || first < 0 || count <= 0) return 0;
@@ -1615,6 +1620,10 @@ RVT_API int rvt_lines_text(RvtTerm* t, int32_t first, int32_t count, uint8_t* ou
   for (; done < count && cap - used >= 1024; done++) {
     int w = 0;
     int rc = line_text_locked(t, first + done, out + used, cap - used, &w);
+    if (rc == -2) {
+      if (done > 0) break;
+      rc = -1;
+    }
     lengths[done] = rc;
     wrapped[done] = (uint8_t)w;
     if (rc > 0) used += (size_t)rc;
