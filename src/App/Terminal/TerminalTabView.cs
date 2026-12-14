@@ -64,12 +64,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     private readonly TabCommitMonitor _commits;
     private DispatcherQueueTimer? _commitTick;
 
-    // Progress from OSC 9;4 and OSC 7501 in the terminal and from file-pane transfers,
-    // combined on the tab.
-    private TerminalProgress _terminalProgress;
-    private TerminalProgress _statusProgress;
+    private readonly TabProgress _progress;
     private string? _tmuxStatusReport;   // last report a persistent session's title carried
-    private TerminalProgress _transferProgress;
 
     // File pane: local sessions use the Windows filesystem; SSH sessions keep the
     // resolved secret for a separate SFTP channel.
@@ -142,6 +138,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         _capture = new TabCapture(tab, action => DispatcherQueue.TryPost(action),
             App.RefreshRecordingsInAllWindows, message => _terminal.WriteNotice(message));
         _capture.Changed += () => CaptureStateChanged?.Invoke();
+        _progress = new TabProgress(tab);
         _transport = new TabConnection(tab);
         _routes = new TabTransports(LaunchLocalAsync, ConnectTelnetAsync, ConnectSerialAsync, ConnectSshAsync);
         _tunnels = new TabTunnels(tab, _transport);
@@ -284,7 +281,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         _localAgents = new LocalAgentMonitor(DispatcherQueue, _agent, _transport,
             names => ApplyAgent(tracker => tracker.ObserveProcesses(names)));
         WireAgentSignals();
-        WireProgress();
         WirePaste();
         WireConnectionFollowers();
 
@@ -428,9 +424,16 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     private void WireAgentSignals()
     {
         _terminal.AgentOscReceived += (code, data) =>
-            ApplyAgent(tracker => code == ProgramStatus.Code
-                ? tracker.ObserveProgramStatus(ProgramStatus.Parse(data))
-                : tracker.ObserveEvent(AgentOsc.Parse(code, data)));
+        {
+            if (code == ProgramStatus.Code)
+            {
+                ObserveProgramStatus(ProgramStatus.Parse(data));
+                return;
+            }
+            ApplyAgent(tracker => tracker.ObserveEvent(AgentOsc.Parse(code, data)));
+            if (code == 9)
+                _progress.Terminal(data);
+        };
         _terminal.BellReceived += () =>
             ApplyAgent(tracker => tracker.ObserveEvent(AgentOsc.Bell()));
         _terminal.TitleChanged += title =>
@@ -439,9 +442,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             ApplyAgent(tracker => tracker.ObserveTitle(clean));
             ObserveTmuxStatus(report, clean);
         };
-        _terminal.CommandChanged += (command, _) => ApplyAgent(tracker => tracker.ObserveCommand(command));
+        _terminal.CommandChanged += (command, _) => ObserveRunningCommand(command);
         _terminal.CommandObserved += command => ApplyAgent(tracker => tracker.ObserveCommand(command));
-        _terminal.PromptContextChanged += (_, _) => ApplyAgent(tracker => tracker.ObserveCommand(""));
+        _terminal.PromptContextChanged += (_, _) => ObserveRunningCommand("");
 
         SubscribeTab((_, e) =>
         {
@@ -455,39 +458,17 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         PushAgentState(); // a session default shows before anything has been observed
     }
 
-    /// <summary>
-    /// OSC 9;4 arrives on the same channel as agent notifications (the tracker ignores it).
-    /// A program that exits or loses its connection without clearing its progress would
-    /// leave the bar stuck, so a finished command, a new prompt, or leaving the connected
-    /// state clears it.
-    /// </summary>
-    private void WireProgress()
+    private void ObserveRunningCommand(string command)
     {
-        _terminal.AgentOscReceived += (code, data) =>
-        {
-            if (code == 9 && TerminalProgress.ParseOsc9(data, _terminalProgress) is { } progress)
-                SetTerminalProgress(progress);
-            // OSC 7501 carries a percentage of its own, whoever the program is.
-            else if (code == ProgramStatus.Code && ProgramStatus.Parse(data)?.AsTerminalProgress() is { } reported)
-                SetStatusProgress(reported);
-        };
-        _terminal.CommandChanged += (command, _) =>
-        {
-            if (command.Length == 0)
-                DispatcherQueue.TryPost(ClearReportedProgress);
-        };
-        _terminal.PromptContextChanged += (_, _) =>
-            DispatcherQueue.TryPost(ClearReportedProgress);
-        SubscribeTab((_, e) =>
-        {
-            if (_disposed)
-                return;
-            if (e.PropertyName == nameof(TabViewModel.State) && _tab.State != TabConnectionState.Connected)
-            {
-                ClearReportedProgress();
-                _tmuxStatusReport = null; // a reattach repeats the report; let it count again
-            }
-        });
+        ApplyAgent(tracker => tracker.ObserveCommand(command));
+        if (command.Length == 0)
+            _progress.CommandEnded();
+    }
+
+    private void ObserveProgramStatus(ProgramStatus? status)
+    {
+        ApplyAgent(tracker => tracker.ObserveProgramStatus(status));
+        _progress.Program(status);
     }
 
     /// <summary>
@@ -505,6 +486,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 return;
             if (e.PropertyName == nameof(TabViewModel.State))
             {
+                if (_tab.State != TabConnectionState.Connected)
+                {
+                    _progress.CommandEnded();
+                    _tmuxStatusReport = null; // accept a repeated report after reattaching
+                }
                 _files.ConnectionChanged();
             }
             else if (e.PropertyName == nameof(TabViewModel.Session))
@@ -530,37 +516,6 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     {
         if (_workingDirectory.ObservePrompt(context, platform))
             _tab.ApplyReportedWorkingDirectory(_workingDirectory.ReportedPath);
-    }
-
-    private void SetTerminalProgress(TerminalProgress progress)
-    {
-        _terminalProgress = progress;
-        PushProgress();
-    }
-
-    private void SetStatusProgress(TerminalProgress progress)
-    {
-        _statusProgress = progress;
-        PushProgress();
-    }
-
-    private void ClearReportedProgress()
-    {
-        _terminalProgress = TerminalProgress.None;
-        _statusProgress = TerminalProgress.None;
-        PushProgress();
-    }
-
-    private void SetTransferProgress(TerminalProgress progress)
-    {
-        _transferProgress = progress;
-        PushProgress();
-    }
-
-    private void PushProgress()
-    {
-        if (!_disposed)
-            _tab.Progress = TerminalProgress.Combine(_terminalProgress, _statusProgress, _transferProgress);
     }
 
     /// <summary>A persistent session's title may carry an adapter's status report behind it
@@ -589,9 +544,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         var status = report is not null ? ProgramStatus.ParseReport(report) : withdrawn ? ProgramStatus.Cleared : null;
         if (status is null)
             return;
-        ApplyAgent(tracker => tracker.ObserveProgramStatus(status));
-        if (status.AsTerminalProgress() is { } progress)
-            SetStatusProgress(progress);
+        ObserveProgramStatus(status);
     }
 
     private void ApplyAgent(Func<AgentTracker, bool> observe)
@@ -2009,7 +1962,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             ? new FilePaneView(() => Session, OpenInExplorerAsync)
             : new FilePaneView(() => Session, CreateSftpSessionAsync, OpenInExplorerAsync);
         pane.TerminalFolderRequested += () => _ = OpenFilePaneAtCurrentFolderAsync();
-        pane.TransferProgressChanged += SetTransferProgress;
+        pane.TransferProgressChanged += _progress.Transfer;
         return pane;
     }
 
@@ -2294,7 +2247,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         foreach (var handler in _tabHandlers)
             _tab.PropertyChanged -= handler;
         _tabHandlers.Clear();
-        _tab.Progress = TerminalProgress.None;
+        _progress.Dispose();
         CancelPacedPaste();
         StopSerialPortWatch();
         _localAgents.Dispose();

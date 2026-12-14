@@ -3449,3 +3449,16 @@ writer gate because a queued timer callback can outlive timer disposal.
 
 Keep device resources, glyph shaping and drawing together under the renderer's
 device lock. The shared cell appearance rules can be exercised without a device.
+
+## 2026-12-14 - Notify the tab only when rewind becomes available or unavailable
+
+The player reads a snapshot when it opens or seeks. The tab strip only needs to
+know whether one is available. Compare availability before appending and after
+trimming under the capture lock. Raise the event after releasing the lock, and
+read the current availability when the UI handles it. This avoids a second lock
+acquisition on every output chunk and handles a first keyframe larger than the
+retention budget.
+
+Command and prompt events already reach the view on the UI thread. Clear shell
+progress inline so a second dispatcher post cannot erase a later command's first
+report. File transfers keep their progress until the file pane finishes them.

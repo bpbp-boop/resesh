@@ -50,6 +50,42 @@ public sealed class TabStateTests
     }
 
     [Fact]
+    public void CommandEndClearsOnlyShellProgressAndCannotEraseTheNextReport()
+    {
+        var tab = Local();
+        using var progress = new TabProgress(tab);
+        progress.Transfer(TerminalProgress.Percent(80));
+        progress.Terminal("4;1;35");
+        progress.Terminal("4;4");
+        Assert.Equal(new TerminalProgress(TerminalProgressState.Paused, 35), tab.Progress);
+        progress.CommandEnded();
+        Assert.Equal(TerminalProgress.Percent(80), tab.Progress);
+        progress.Terminal("4;1;52");
+        Assert.Equal(TerminalProgress.Percent(52), tab.Progress);
+        progress.Terminal("not progress");
+        Assert.Equal(TerminalProgress.Percent(52), tab.Progress);
+        progress.Dispose();
+        progress.Transfer(TerminalProgress.Percent(99));
+        Assert.Equal(TerminalProgress.None, tab.Progress);
+    }
+
+    [Fact]
+    public void RootProgramStatusCanOverrideTerminalProgressButChildReportsCannot()
+    {
+        var tab = Local();
+        using var progress = new TabProgress(tab);
+        progress.Terminal("4;1;25");
+        progress.Program(Resesh.Core.Agents.ProgramStatus.Parse("3;1;40\u001f\u001fapp\u001f\u001f"));
+        Assert.Equal(new TerminalProgress(TerminalProgressState.Paused, 40), tab.Progress);
+        progress.Program(Resesh.Core.Agents.ProgramStatus.Parse("1;0;10\u001fsub\u001fapp\u001f\u001f"));
+        Assert.Equal(new TerminalProgress(TerminalProgressState.Paused, 40), tab.Progress);
+        progress.Program(Resesh.Core.Agents.ProgramStatus.Cleared);
+        Assert.Equal(TerminalProgress.Percent(25), tab.Progress);
+        progress.CommandEnded();
+        Assert.Equal(TerminalProgress.None, tab.Progress);
+    }
+
+    [Fact]
     public void CapturePublishesOnlyLiveStateAndDeduplicatesTheReadyResize()
     {
         var tab = Local();
