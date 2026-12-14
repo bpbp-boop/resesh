@@ -628,7 +628,7 @@ public sealed partial class MainWindow
     {
         EndZoomForLayoutChange();
         var sourceGroup = ViewModel.GroupOf(tab);
-        if (ReferenceEquals(sourceGroup, targetGroup) && sourceGroup.Tabs.Count <= 1)
+        if (!sourceGroup.CanSplitAround(targetGroup))
             return;
 
         CapturePaneMotion();

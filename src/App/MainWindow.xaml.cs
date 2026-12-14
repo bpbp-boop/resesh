@@ -496,8 +496,7 @@ public sealed partial class MainWindow : Window, ITabGroupHost, IMainWindowServi
             index, delta, group.Tabs.Count, group.Tabs.Count(t => t.IsPinned), tab.IsPinned);
         if (target < 0)
             return;
-        group.Tabs.Move(index, target);
-        group.SelectedTab = tab; // the move must not steal selection
+        group.Reorder(tab, target, select: true);
         FocusTabContent(tab, userInitiated: true);
     }
 

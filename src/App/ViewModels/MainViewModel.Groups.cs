@@ -14,12 +14,7 @@ public sealed partial class MainViewModel
         var source = GroupOf(tab);
         if (ReferenceEquals(source, target))
         {
-            var current = target.Tabs.IndexOf(tab);
-            var destination = Math.Clamp(index, 0, target.Tabs.Count - 1);
-            if (current != destination)
-                target.Tabs.Move(current, destination);
-            if (select)
-                target.SelectedTab = tab;
+            target.Reorder(tab, Math.Clamp(index, 0, target.Tabs.Count - 1), select);
             return source;
         }
 

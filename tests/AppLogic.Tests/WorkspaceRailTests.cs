@@ -30,6 +30,43 @@ public sealed class WorkspaceRailTests : IDisposable
         new TabViewModel(new Session { Id = Guid.NewGuid(), Name = "edge" }, Environment).MoveTo(state);
 
     [Fact]
+    public void ADragCannotReselectADetachedTabOrSplitASingleTabAroundItself()
+    {
+        using var window = Window();
+        var group = window.FocusedGroup;
+        var first = window.Connect(new Session());
+        Assert.False(group.CanSplitAround(group));
+        Assert.True(group.CanSplitAround(new TabGroupViewModel()));
+        var second = window.Connect(new Session());
+        Assert.True(group.CanSplitAround(group));
+        Assert.True(group.Reorder(first, 1, select: true));
+        Assert.Same(first, group.SelectedTab);
+        Assert.Same(first, group.Tabs[1]);
+        window.DetachTab(first);
+        Assert.False(group.Reorder(first, 0, select: true));
+        Assert.Same(second, group.SelectedTab);
+    }
+
+    [Theory]
+    [InlineData(false, false, true, false, true)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(false, false, false, false, false)]
+    public void PaneRenderingFollowsSelectionParkingAndWindowState(
+        bool parked, bool hidden, bool active, bool paused, bool terminalActive)
+    {
+        using var window = Window();
+        var tab = window.Connect(new Session());
+        var presentation = new TabPresentation(parked, hidden, active, Suspended: false);
+        presentation.UpdateHeaders(window.FocusedGroup);
+        Assert.Equal(hidden, tab.IsWindowHidden);
+        Assert.Equal(active, tab.IsWindowActive);
+        Assert.Equal(paused, presentation.Paused(selected: true));
+        Assert.True(presentation.Paused(selected: false));
+        Assert.Equal(terminalActive, presentation.TerminalActive);
+    }
+
+    [Fact]
     public void SwitchingPreservesTheLiveSplitAndPrunesOnlyEmptyParkedPanes()
     {
         using var window = Window();

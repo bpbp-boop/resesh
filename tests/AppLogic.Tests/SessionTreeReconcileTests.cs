@@ -28,6 +28,25 @@ public sealed class SessionTreeReconcileTests : IDisposable
         });
 
     [Fact]
+    public void RenamingDuringSearchKeepsFilteredAndBrowsingExpansionSeparate()
+    {
+        using var window = Window();
+        window.AddSession(new Session { Name = "alpha", FolderPath = "prod" }, null);
+        var original = window.RootNodes.Single(n => n.FolderPath == "prod");
+        window.NoteExpansion(original, false);
+        window.SearchText = "alpha";
+        Assert.True(original.IsExpanded);
+        window.RenameFolder("prod", "ops");
+        var renamed = window.RootNodes.Single(n => n.FolderPath == "ops");
+        Assert.True(renamed.IsExpanded);
+        Assert.False(window.IsInTree(original));
+        window.NoteExpansion(original, true);
+        window.SearchText = "";
+        Assert.Same(renamed, window.RootNodes.Single(n => n.FolderPath == "ops"));
+        Assert.False(renamed.IsExpanded);
+    }
+
+    [Fact]
     public void AddingSession_KeepsExistingNodesAndInsertsInOrder()
     {
         var window = Window();

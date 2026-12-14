@@ -736,15 +736,8 @@ public sealed partial class TabGroupView : UserControl
         if (_terminalVisibilityDeferred)
             return;
         var selected = Group.SelectedTab?.View;
-        var hostHidden = _host.IsWindowHidden;
-        var hostActive = _host.IsWindowActive;
-        var systemSuspended = _host.IsSystemSuspended;
-        var windowHidden = hostHidden || _isParked;
-        foreach (var tab in Group.Tabs)
-        {
-            tab.IsWindowHidden = hostHidden;
-            tab.IsWindowActive = hostActive;
-        }
+        var presentation = new TabPresentation(_isParked, _host.IsWindowHidden, _host.IsWindowActive, _host.IsSystemSuspended);
+        presentation.UpdateHeaders(Group);
         // Show the selected terminal before collapsing any sibling. If focus is currently in a
         // sibling that is about to collapse, hand it straight to the newly shown terminal so
         // WinUI never has to pick an arbitrary fallback control (such as the filter box).
@@ -768,12 +761,12 @@ public sealed partial class TabGroupView : UserControl
             var visibility = shown ? Visibility.Visible : Visibility.Collapsed;
             if (child.Visibility != visibility)
                 child.Visibility = visibility;
-            var paused = !shown || windowHidden;
+            var paused = presentation.Paused(shown);
             if (child is Terminal.TerminalTabView terminal)
             {
                 terminal.SetRenderingPaused(paused);
-                terminal.SetWindowActive(hostActive && !windowHidden);
-                terminal.SetSystemSuspended(systemSuspended);
+                terminal.SetWindowActive(presentation.TerminalActive);
+                terminal.SetSystemSuspended(presentation.Suspended);
             }
             else if (child is Terminal.TerminalPlayerView player)
             {
@@ -1474,11 +1467,9 @@ public sealed partial class TabGroupView : UserControl
     {
         UpdateTabDragPreview(this, e);
         var target = _dragTargetIndex;
-        var source = Group.Tabs.IndexOf(tab);
         EndTabDrag();
-        if (source >= 0 && target >= 0 && target < Group.Tabs.Count && source != target)
-            Group.Tabs.Move(source, target);
-        Group.SelectedTab = tab;
+        if (!Group.Reorder(tab, target, select: true))
+            return;
         e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
         e.Handled = true;
         QueueFullTabWidthRefresh();
@@ -1580,9 +1571,7 @@ public sealed partial class TabGroupView : UserControl
             return;
 
         var sourceGroup = drag.Source.Group;
-        // Splitting a group's only tab around itself would collapse the source and produce
-        // no visible change. A lone tab can still be moved to split another group.
-        if (ReferenceEquals(sourceGroup, Group) && sourceGroup.Tabs.Count <= 1)
+        if (!sourceGroup.CanSplitAround(Group))
             return;
 
         var position = e.GetPosition(ContentDropSurface);
@@ -1632,7 +1621,7 @@ public sealed partial class TabGroupView : UserControl
 
         var tab = drag.Tab;
         var sourceGroup = drag.Source.Group;
-        if (ReferenceEquals(sourceGroup, Group) && sourceGroup.Tabs.Count <= 1)
+        if (!sourceGroup.CanSplitAround(Group))
             return;
 
         var direction = _dropDirection;

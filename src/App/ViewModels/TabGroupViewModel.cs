@@ -18,6 +18,23 @@ public sealed partial class TabGroupViewModel : ObservableObject
 
     public void RemoveTab(TabViewModel tab) => Tabs.Remove(tab);
 
+    // A lone tab can split another pane. Splitting it around itself would collapse
+    // the source pane as soon as the tab moved.
+    internal bool CanSplitAround(TabGroupViewModel target) => !ReferenceEquals(this, target) || Tabs.Count > 1;
+
+    internal bool Reorder(TabViewModel tab, int target, bool select)
+    {
+        // Drag completion can arrive after the tab has closed or left this window.
+        var source = Tabs.IndexOf(tab);
+        if (source < 0)
+            return false;
+        if (target >= 0 && target < Tabs.Count && source != target)
+            Tabs.Move(source, target);
+        if (select)
+            SelectedTab = tab;
+        return true;
+    }
+
     internal void SetWindow(MainViewModel? window, bool background)
     {
         foreach (var tab in Tabs)
