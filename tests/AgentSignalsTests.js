@@ -50,5 +50,5 @@ test("TerminalTabView wires running command changes and prompt context to retire
 test("running command changes keep their exact lifecycle provenance", () => {
   assert.match(
     surfaceSource,
-    /_commands\.RunningCommand \+= \(text, exact\) => CommandChanged\?\.Invoke\(Cap\(text\), exact\);/);
+    /commands\.RunningCommand \+= \(text, exact\) => CommandChanged\?\.Invoke\(Cap\(text\), exact\);/);
 });

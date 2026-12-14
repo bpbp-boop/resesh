@@ -865,6 +865,59 @@ public sealed unsafe class NativeFrameTests
         Assert.Equal("reconnected$", replayBuffer.LineText(replayBuffer.CursorLine));
     }
 
+    [WindowsNativeFact]
+    public void SearchStartsAtNewestAndClearingRemovesRulerTicks()
+    {
+        using var terminal = new NativeTerminal();
+        terminal.Write("hit\r\nskip\r\nhit");
+        var search = new NativeSearch();
+        search.Set(terminal.Handle, "hit");
+        var lines = search.Lines(terminal.Handle, out var current);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal(2, current);
+        search.Step(terminal.Handle, 1);
+        search.Lines(terminal.Handle, out current);
+        Assert.Equal(0, current);
+        Assert.Equal("2 of 2", search.CountText(terminal.Handle));
+        search.Set(terminal.Handle, "");
+        Assert.Empty(search.Lines(terminal.Handle, out current));
+        Assert.Equal(-1, current);
+        Assert.Equal(2, lines.Length);
+    }
+
+    [Fact]
+    public void CompressionReadsTheHandleUnderTheWriteGateAndStopsAfterTeardown()
+    {
+        var gate = new object();
+        using var compressor = new ScrollbackCompressor(gate, () =>
+        {
+            Assert.True(Monitor.IsEntered(gate));
+            return IntPtr.Zero;
+        });
+        Assert.Equal(GhosttyNative.CompressDone, compressor.Step());
+        Assert.False(Monitor.IsEntered(gate));
+    }
+
+    [Fact]
+    public void APartialWheelMovementIsDiscardedWhenDirectionReverses()
+    {
+        var pointer = new TerminalPointer();
+        Assert.Equal(0, pointer.ConsumeWheel(35, notches: false));
+        Assert.Equal(0, pointer.ConsumeWheel(-30, notches: false));
+        Assert.Equal(-1, pointer.ConsumeWheel(-10, notches: false));
+        Assert.Equal(0, pointer.ConsumeWheel(119, notches: true));
+        Assert.Equal(1, pointer.ConsumeWheel(1, notches: true));
+        Assert.Equal(3, pointer.ConsumeWheel(120, notches: false));
+    }
+
+    [Fact]
+    public void ShiftExtendsOnlyWhenPlainClicksSelect()
+    {
+        Assert.Equal(3, TerminalPointer.Flags(GestureKind.Press, alt: true, shift: true, shiftSelects: false));
+        Assert.Equal(1, TerminalPointer.Flags(GestureKind.Press, alt: true, shift: true, shiftSelects: true));
+        Assert.Equal(0, TerminalPointer.Flags(GestureKind.Drag, alt: false, shift: true, shiftSelects: false));
+    }
+
     private sealed class NativeTerminal : IDisposable
     {
         public const ushort Columns = 16, Rows = 4;

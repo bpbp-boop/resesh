@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
+using static Resesh.Terminal.Native.KeyboardLayout;
 
 namespace Resesh.Terminal.Native;
 
@@ -49,8 +50,9 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private readonly CommandsPanel _commandsPanel = new();
     private readonly Border _flash = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _flashTimer;
-    private TerminalCommandBuffer? _commandBuffer;
-    private CommandTracker? _commands;
+    private TerminalCommandSession? _tracking;
+    private TerminalCommandBuffer? _commandBuffer => _tracking?.Buffer;
+    private CommandTracker? _commands => _tracking?.Tracker;
     private bool _historyCapture;
     private string? _promptPlatform;
     private bool _agentRunning;
@@ -61,9 +63,6 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private const int AnnotationIntervalMs = 100;
     private long _lastAnnotationsMs;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _annotationTimer;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _commandScheduleTimer;
-    private Action? _commandScheduleAction;
-    private TerminalCommandBuffer? _commandScheduleBuffer;
 
     // Rewind and recording playback: the grid is pinned to the recorded size, replays run on a
     // worker thread (the shim serializes terminal access) while rendering pauses.
@@ -78,11 +77,11 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     private sealed record PlaybackFrame(double Time, int Index, int Columns, int Rows, byte[] State);
     private sealed record PlaybackModel(TerminalTimedReplayEvent[] Events, List<PlaybackFrame> Frames);
-    private AnnotationWorker? _annotations; // line times and the highlight lane, off the UI thread
+    private AnnotationWorker? _annotations => _tracking?.Annotations;
     private int _rulerRefreshPosted;
     private IReadOnlyList<CommandMarkInfo> _rulerMarks = [];
     private IReadOnlyList<int> _rulerBookmarks = [];
-    private readonly int[] _searchLineBuffer = new int[4096];
+    private readonly NativeSearch _search = new();
     private (ulong Total, ulong Offset, ulong Length) _scrollState;
     private readonly TerminalRenderer _renderer = new();
     private readonly Highlighter _highlighter = new();
@@ -90,7 +89,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _blinkTimer;
     private readonly List<byte[]> _earlyOutput = [];
     private IntPtr _term;
-    private Timer? _compressTimer;
+    private ScrollbackCompressor? _compression;
     private GCHandle _self;
     private TerminalCell* _cells;
     private byte* _dirty;
@@ -132,14 +131,11 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private bool _readOnly;
     private bool _fixed80Columns;
 
-    // A pointer gesture is either a selection (_selecting) or buttons held down for the program
+    // A pointer gesture is either a selection (_pointer.Selecting) or buttons held down for the program
     // (_buttonsDown, a bit per button); never both. CancelPointerGesture ends either one when the
     // gesture can no longer finish normally (capture lost, input disabled, unloaded).
-    private bool _selecting;
-    private int _pressClicks;
-    private double _wheelAccumulated;
+    private readonly TerminalPointer _pointer = new();
     private int _autoscroll; // 0 none, 1 up, 2 down (libghostty-vt's request while dragging)
-    private (float X, float Y) _lastPointer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _autoscrollTimer;
     private uint _buttonsDown;
     private (float X, float Y) _lastMouseReport; // grid pixels of the last report to the program
@@ -335,7 +331,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             return Task.CompletedTask;
         _initialized = true;
         _self = GCHandle.Alloc(this);
-        _compressTimer = new Timer(CompressTick);
+        _compression = new ScrollbackCompressor(_termGate, () => _term);
         lock (_termGate)
         {
             _term = GhosttyNative.rvt_new((ushort)Columns, (ushort)Rows, (nuint)Math.Max(0, _scrollback),
@@ -368,15 +364,11 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         _flashTimer.Stop();
         _toastTimer?.Stop();
         _annotationTimer?.Stop();
-        _commandScheduleTimer?.Stop();
-        _commandScheduleAction = null;
-        _commandScheduleBuffer = null;
         _autoscrollTimer?.Stop();
         _ruler.StopTimers();
         UnregisterRenderSurface();
-        _annotations?.Dispose(wait: true); // its pass may be reading the terminal freed below
-        _commands?.Dispose();
-        _commandBuffer?.Detach();
+        _tracking?.Dispose();
+        _tracking = null;
         // Frames read _term under _renderGate alone. Freeing under _renderGate as well means a
         // frame on the shared render thread either finishes before the free or sees _term zero.
         // No deadlock: the render thread takes only _renderGate (then the device gate), and
@@ -392,7 +384,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             }
             _rendererRetry?.Dispose();
         }
-        _compressTimer?.Dispose();
+        _compression?.Dispose();
         if (_self.IsAllocated)
             _self.Free();
         _renderer.SwapChainChanged -= OnRendererSwapChainChanged;
@@ -598,7 +590,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             // Raised with the shim lock held, on whichever thread changed the scrollback.
             if (kind == (int)GhosttyEventKind.Compress)
             {
-                self.ScheduleCompression(CompressIdleMilliseconds);
+                self._compression?.Schedule();
                 return;
             }
             var bytes = length == 0 ? [] : new ReadOnlySpan<byte>(data, checked((int)length)).ToArray();
@@ -662,65 +654,6 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
                     ContextReported?.Invoke(payload);
                 }
                 break;
-        }
-    }
-
-    // ---- scrollback compression -----------------------------------------------------------
-
-    // Short bursts get Ghostty's idle delay. During sustained output the shim also
-    // lets cold pages compress between writes, under the same per-tick budget.
-    private const int CompressIdleMilliseconds = 250;
-    private const int CompressStepMilliseconds = 1;
-    private static readonly TimeSpan CompressSlice = TimeSpan.FromMilliseconds(2);
-
-    private void ScheduleCompression(int delayMilliseconds)
-    {
-        try
-        {
-            _compressTimer?.Change(delayMilliseconds, Timeout.Infinite);
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-    }
-
-    /// <summary>
-    /// Runs on the thread pool and never waits for the terminal, so output always wins. Windows
-    /// timers can't fire every millisecond, so one tick runs steps for up to 2 ms instead.
-    /// </summary>
-    private void CompressTick(object? state)
-    {
-        var start = System.Diagnostics.Stopwatch.GetTimestamp();
-        while (true)
-        {
-            if (!Monitor.TryEnter(_termGate))
-            {
-                ScheduleCompression(CompressIdleMilliseconds);
-                return;
-            }
-            int status;
-            try
-            {
-                if (_term == IntPtr.Zero)
-                    return;
-                status = GhosttyNative.rvt_compress(_term);
-            }
-            finally
-            {
-                Monitor.Exit(_termGate);
-            }
-            if (status == GhosttyNative.CompressDone)
-                return;
-            if (status == GhosttyNative.CompressWait)
-            {
-                ScheduleCompression(CompressIdleMilliseconds);
-                return;
-            }
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(start) >= CompressSlice)
-            {
-                ScheduleCompression(CompressStepMilliseconds);
-                return;
-            }
         }
     }
 
@@ -1143,59 +1076,10 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     // ---- keyboard -------------------------------------------------------------------------
 
-    [LibraryImport("user32.dll")] private static partial short GetKeyState(int virtualKey);
-    [LibraryImport("user32.dll")] private static partial IntPtr GetKeyboardLayout(uint thread);
-    [LibraryImport("user32.dll")] private static partial uint MapVirtualKeyExW(uint code, uint mapType, IntPtr layout);
-    [LibraryImport("user32.dll")]
-    private static partial int ToUnicodeEx(uint virtualKey, uint scanCode, byte* keyState, char* buffer, int capacity,
-        uint flags, IntPtr layout);
-
-    private static bool Down(int virtualKey) => (GetKeyState(virtualKey) & 0x8000) != 0;
-    private static bool Toggled(int virtualKey) => (GetKeyState(virtualKey) & 1) != 0;
-
-    private static int CurrentKeyMods(bool shift, bool control, bool alt) =>
-        Win32KeyInput.BuildMods(
-            shift, rightShift: Down(0xA1) && !Down(0xA0),
-            control, rightControl: Down(0xA3) && !Down(0xA2),
-            alt, rightAlt: Down(0xA5) && !Down(0xA4),
-            super: Down(0x5B) || Down(0x5C), rightSuper: Down(0x5C) && !Down(0x5B),
-            capsLock: Toggled(0x14),
-            numLock: Toggled(0x90));
-
     private static bool IsModifierKey(VirtualKey key) => key is VirtualKey.Shift or VirtualKey.Control or VirtualKey.Menu
         or VirtualKey.LeftShift or VirtualKey.RightShift or VirtualKey.LeftControl or VirtualKey.RightControl
         or VirtualKey.LeftMenu or VirtualKey.RightMenu or VirtualKey.LeftWindows or VirtualKey.RightWindows
         or VirtualKey.CapitalLock or VirtualKey.NumberKeyLock or VirtualKey.Scroll;
-
-    /// <summary>The text a key types in the current layout with only Shift and Caps Lock
-    /// applied (so Ctrl/Alt chords can still be encoded as the character they modify).
-    /// Dead keys and unmapped keys return an empty string.</summary>
-    private static string TextFor(uint virtualKey, uint scanCode, bool shift)
-    {
-        var state = stackalloc byte[256];
-        if (shift) { state[0x10] = 0x80; state[0xA0] = 0x80; }
-        state[0x14] = (byte)(GetKeyState(0x14) & 1);
-        var buffer = stackalloc char[8];
-        // Flag 4: do not change the keyboard state (keeps pending dead keys intact).
-        var n = ToUnicodeEx(virtualKey, scanCode, state, buffer, 8, 4, GetKeyboardLayout(0));
-        return n > 0 ? new string(buffer, 0, n) : string.Empty;
-    }
-
-    [LibraryImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetKeyboardState(byte* keyState);
-
-    /// <summary>What the key's WM_CHAR will carry, from the full keyboard state (Ctrl and Alt
-    /// included, as TranslateMessage sees them); null for a dead key or an unreadable state.</summary>
-    private static string? CharactersTypedBy(uint virtualKey, uint scanCode)
-    {
-        var state = stackalloc byte[256];
-        if (!GetKeyboardState(state))
-            return null;
-        var buffer = stackalloc char[8];
-        var n = ToUnicodeEx(virtualKey, scanCode, state, buffer, 8, 4, GetKeyboardLayout(0));
-        return n >= 0 ? new string(buffer, 0, n) : null;
-    }
 
     private void SuppressCharactersOf(ushort virtualKey, uint scanCode) =>
         _suppressedKey.Suppress(virtualKey, CharactersTypedBy(virtualKey, scanCode));
@@ -1594,7 +1478,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         _findBar.Visibility = Visibility.Collapsed;
         UpdateCommandsPanelPresentation();
         if (_term != IntPtr.Zero)
-            GhosttyNative.rvt_search_set(_term, null, 0);
+            _search.Set(_term, "");
         RequestFrame();
         QueueAnnotations();
         FocusTerminal();
@@ -1604,11 +1488,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     {
         if (_term == IntPtr.Zero)
             return;
-        var needle = Encoding.UTF8.GetBytes(_findInput.Text);
-        fixed (byte* p = needle)
-            GhosttyNative.rvt_search_set(_term, p, (nuint)needle.Length);
-        if (needle.Length > 0)
-            GhosttyNative.rvt_search_step(_term, 1); // select the newest match
+        _search.Set(_term, _findInput.Text);
         UpdateFindCount();
         RequestFrame();
         QueueAnnotations();
@@ -1618,7 +1498,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     {
         if (_term == IntPtr.Zero || _findInput.Text.Length == 0)
             return;
-        GhosttyNative.rvt_search_step(_term, direction);
+        _search.Step(_term, direction);
         UpdateFindCount();
         RequestFrame();
         QueueAnnotations();
@@ -1628,11 +1508,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     {
         if (_term == IntPtr.Zero)
             return;
-        GhosttyNative.rvt_search_status(_term, out var total, out var current);
-        _findCount.Text = _findInput.Text.Length == 0 ? ""
-            : total == 0 ? "No results"
-            : current == 0 ? $"{total} found"
-            : $"{current} of {total}";
+        _findCount.Text = _findInput.Text.Length == 0 ? "" : _search.CountText(_term);
     }
 
     private string? SelectionText()
@@ -1755,16 +1631,15 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         CapturePointer(args.Pointer);
         args.Handled = true;
         // One gesture at a time: another button joins the one in progress, whichever it is.
-        if (button != 0 && (_buttonsDown != 0 || (!_selecting && ReportsMouse(args))))
+        if (button != 0 && (_buttonsDown != 0 || (!_pointer.Selecting && ReportsMouse(args))))
         {
             _buttonsDown |= 1u << button;
             SendMouse(GhosttyNative.MousePress, button, args);
             return;
         }
-        if (button == 1 && !_selecting)
+        if (button == 1 && !_pointer.Selecting)
         {
-            _selecting = true;
-            _pressClicks = Gesture(GestureKind.Press, PixelPosition(args)).Clicks;
+            Gesture(GestureKind.Press, PixelPosition(args));
         }
         else if (button == 2 && _rightClickPaste)
         {
@@ -1777,13 +1652,13 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     {
         if (_disposed || _term == IntPtr.Zero)
             return;
-        if (_buttonsDown != 0 || (ReportsMouse(args) && !_selecting))
+        if (_buttonsDown != 0 || (ReportsMouse(args) && !_pointer.Selecting))
         {
             UpdateHoverLink(null);
             SendMouse(GhosttyNative.MouseMotion, GhosttyNative.MouseMotionButton(_buttonsDown), args);
             return;
         }
-        if (!_selecting)
+        if (!_pointer.Selecting)
         {
             var position = PixelPosition(args);
             UpdateHoverLink(CellAt(position.X, position.Y));
@@ -1802,7 +1677,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             _buttonsDown &= ~(1u << button);
             SendMouse(GhosttyNative.MouseRelease, button, args);
         }
-        else if (_selecting && button == 1)
+        else if (_pointer.Selecting && button == 1)
         {
             EndSelectionGesture(PixelPosition(args));
         }
@@ -1813,42 +1688,28 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             ReleasePointerCapture(args.Pointer);
     }
 
-    private enum GestureKind { Press = 0, Release = 1, Drag = 2, AutoscrollTick = 3 }
-
-    /// <summary>Feeds libghostty-vt's selection gesture: it counts clicks (word on double,
-    /// line on triple), extends by the same unit while dragging, and asks for autoscroll
-    /// when the pointer leaves the grid.</summary>
-    private (int Clicks, bool Dragged) Gesture(GestureKind kind, (float X, float Y) position, (int X, int Y)? cell = null)
+    private void Gesture(GestureKind kind, (float X, float Y) position, (int X, int Y)? cell = null)
     {
-        _lastPointer = position;
-        var (x, y) = cell ?? CellAt(position.X, position.Y);
-        var nanoseconds = (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1_000_000_000.0 / System.Diagnostics.Stopwatch.Frequency));
-        // Alt+drag selects a rectangle (columns of show output); Shift+click extends, except
-        // while the program gets plain clicks: there Shift is what selects at all, so every
-        // new selection would otherwise merge into the last one.
-        var extend = kind == GestureKind.Press && Down(0x10) && !ShiftSelects;
-        var flags = (Down(0x12) ? 1 : 0) | (extend ? 2 : 0);
-        GhosttyNative.rvt_gesture(_term, (int)kind, position.X, position.Y, (ushort)x, (ushort)y, nanoseconds,
-            (uint)_renderer.OriginX, flags, out var autoscroll, out var clicks, out var dragged);
-        SetAutoscroll(kind is GestureKind.Drag or GestureKind.AutoscrollTick ? autoscroll : 0);
+        var shift = kind == GestureKind.Press && Down(0x10);
+        var scroll = _pointer.Gesture(_term, kind, position, cell ?? CellAt(position.X, position.Y),
+            (uint)_renderer.OriginX, Down(0x12), shift, shift && ShiftSelects);
+        SetAutoscroll(scroll);
         RequestFrame();
-        return (clicks, dragged != 0);
     }
 
     private void EndSelectionGesture((float X, float Y)? position)
     {
-        if (!_selecting || _term == IntPtr.Zero)
+        if (!_pointer.Selecting || _term == IntPtr.Zero)
             return;
-        _selecting = false;
         SetAutoscroll(0);
-        var (clicks, dragged) = Gesture(GestureKind.Release, position ?? _lastPointer);
-        if (position is not null && Math.Max(clicks, _pressClicks) == 1 && !dragged && _hoverUri is { } uri)
+        Gesture(GestureKind.Release, position ?? _pointer.LastPosition);
+        if (position is not null && _pointer.WasClick && _hoverUri is { } uri)
         {
             TerminalLinkPolicy.Open(uri, TerminalSurface.TraceHook);
             return;
         }
         // A plain click selects nothing; a drag or a word/line click copies when asked to.
-        if (_copyOnSelect && (dragged || clicks >= 2))
+        if (_copyOnSelect && _pointer.ShouldCopy)
             CopySelection();
     }
 
@@ -1866,14 +1727,14 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             _autoscrollTimer.Interval = TimeSpan.FromMilliseconds(50);
             _autoscrollTimer.OnTick(() =>
             {
-                if (!_selecting || _autoscroll == 0 || _term == IntPtr.Zero)
+                if (!_pointer.Selecting || _autoscroll == 0 || _term == IntPtr.Zero)
                 {
                     _autoscrollTimer.Stop();
                     return;
                 }
                 GhosttyNative.rvt_scroll(_term, GhosttyNative.ScrollDelta, _autoscroll == 1 ? -1 : 1);
-                var edge = (CellAt(_lastPointer.X, 0).X, _autoscroll == 1 ? 0 : Rows - 1);
-                Gesture(GestureKind.AutoscrollTick, _lastPointer, edge);
+                var edge = (CellAt(_pointer.LastPosition.X, 0).X, _autoscroll == 1 ? 0 : Rows - 1);
+                Gesture(GestureKind.AutoscrollTick, _pointer.LastPosition, edge);
             });
         }
         if (!_autoscrollTimer.IsRunning)
@@ -1888,33 +1749,24 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         var delta = args.GetCurrentPoint(this).Properties.MouseWheelDelta;
         if (delta == 0)
             return;
-        // Precision touchpads send small deltas: accumulate them into notches (120) and lines
-        // (3 per notch) instead of rounding every event up to a whole notch.
-        if (Math.Sign(delta) != Math.Sign(_wheelAccumulated))
-            _wheelAccumulated = 0;
-        _wheelAccumulated += delta;
-        if (Down(0x11))
+        // Ctrl+wheel zooms even in programs that track the mouse.
+        var zoom = Down(0x11);
+        var report = !zoom && ReportsMouse(args, wheel: true);
+        var steps = _pointer.ConsumeWheel(delta, notches: zoom || report);
+        if (steps == 0)
+            return;
+        if (zoom)
         {
-            // Ctrl+wheel zooms, as in terminal.html, even in programs that track the mouse.
-            var steps = (int)(_wheelAccumulated / 120);
-            if (steps == 0)
-                return;
-            _wheelAccumulated -= steps * 120;
             SetZoom(_zoomDelta + steps);
             return;
         }
-        if (ReportsMouse(args, wheel: true))
+        if (report)
         {
-            var notches = (int)(_wheelAccumulated / 120);
-            _wheelAccumulated -= notches * 120;
-            for (var i = 0; i < Math.Abs(notches); i++)
-                SendMouse(GhosttyNative.MousePress, notches > 0 ? 4 : 5, args);
+            for (var i = 0; i < Math.Abs(steps); i++)
+                SendMouse(GhosttyNative.MousePress, steps > 0 ? 4 : 5, args);
             return;
         }
-        var lines = (int)(_wheelAccumulated * 3 / 120);
-        if (lines == 0)
-            return;
-        _wheelAccumulated -= lines * 120 / 3.0;
+        var lines = steps;
         if (_lastInfo.Alternate != 0)
         {
             // No scrollback on the alternate screen: less, man and similar scroll by arrow keys,
@@ -1945,22 +1797,10 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     private bool CopySelection(bool clear = false)
     {
-        if (_term == IntPtr.Zero)
+        var text = SelectionText();
+        if (string.IsNullOrEmpty(text))
             return false;
-        var buffer = GhosttyNative.rvt_selection_text(_term, out var length);
-        if (buffer == null)
-            return false;
-        try
-        {
-            var text = Encoding.UTF8.GetString(buffer, checked((int)length));
-            if (text.Length == 0)
-                return false;
-            CopyText(text);
-        }
-        finally
-        {
-            GhosttyNative.rvt_free_buffer(buffer, length);
-        }
+        CopyText(text);
         if (clear)
         {
             GhosttyNative.rvt_select_clear(_term);
@@ -2064,61 +1904,22 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
 
     private void CreateCommandTracker()
     {
-        // Wait for any in-flight pass to finish and detach its markers so an orphaned worker
-        // can never outlive this surface's Dispose() and call rvt_marker_free on a freed _term.
-        _annotations?.Dispose(wait: true);
-        _commandScheduleTimer?.Stop();
-        _commandScheduleAction = null;
-        _commandScheduleBuffer = null;
-        _commandBuffer?.Detach();
-        var commandBuffer = new TerminalCommandBuffer(() => _disposed ? IntPtr.Zero : _term);
-        _commandBuffer = commandBuffer;
-        _commands = new CommandTracker(_commandBuffer)
-        {
-            Schedule = (delay, action) =>
-            {
-                if (_disposed)
-                    return;
-                _commandScheduleAction = action;
-                _commandScheduleBuffer = commandBuffer;
-                if (_commandScheduleTimer is null)
-                {
-                    _commandScheduleTimer = DispatcherQueue.CreateTimer();
-                    _commandScheduleTimer.IsRepeating = false;
-                    _commandScheduleTimer.OnTick(() =>
-                    {
-                        var pending = _commandScheduleAction;
-                        var expectedBuffer = _commandScheduleBuffer;
-                        _commandScheduleAction = null;
-                        _commandScheduleBuffer = null;
-                        if (_disposed || _commands is null || _commandBuffer != expectedBuffer || pending is null)
-                            return;
-                        _commandBuffer?.Refresh();
-                        pending();
-                    });
-                }
-                _commandScheduleTimer.Stop();
-                _commandScheduleTimer.Interval = delay;
-                _commandScheduleTimer.Start();
-            },
-        };
-        _commands.RunningCommand += (text, exact) => CommandChanged?.Invoke(Cap(text), exact);
-        _commands.CommandExecution += execution => CommandExecutionChanged?.Invoke(execution);
-        _commands.CommandRecorded += record => CommandRecorded?.Invoke(record);
-        _commands.PromptContext += (context, platform) => PromptContextChanged?.Invoke(context, platform);
-        _commands.CommandMarked += command => CommandObserved?.Invoke(Cap(command));
-        _commands.Changed += QueueAnnotations;
-        // Its own buffer: the worker's reads and markers never meet the UI thread's.
-        var workerBuffer = new TerminalCommandBuffer(() => _disposed ? IntPtr.Zero : _term);
-        _annotations = new AnnotationWorker(workerBuffer, _highlighter, PostRulerRefresh,
-            refresh: workerBuffer.Refresh, detach: workerBuffer.Detach,
-            trace: message => TerminalSurface.TraceHook?.Invoke(message));
-        _commands.SetHistoryCapture(_historyCapture);
+        _tracking?.Dispose();
+        _tracking = new TerminalCommandSession(() => _disposed ? IntPtr.Zero : _term,
+            DispatcherQueue, _highlighter, PostRulerRefresh);
+        var commands = _tracking.Tracker;
+        commands.RunningCommand += (text, exact) => CommandChanged?.Invoke(Cap(text), exact);
+        commands.CommandExecution += execution => CommandExecutionChanged?.Invoke(execution);
+        commands.CommandRecorded += record => CommandRecorded?.Invoke(record);
+        commands.PromptContext += (context, platform) => PromptContextChanged?.Invoke(context, platform);
+        commands.CommandMarked += command => CommandObserved?.Invoke(Cap(command));
+        commands.Changed += QueueAnnotations;
+        commands.SetHistoryCapture(_historyCapture);
         if (_promptPlatform is not null)
-            _commands.SetPromptPlatform(_promptPlatform);
-        _commands.SetAgentRunning(_agentRunning);
+            commands.SetPromptPlatform(_promptPlatform);
+        commands.SetAgentRunning(_agentRunning);
         if (_connection.IsLive && !_readOnly)
-            _commands.SetExecutionReporting(true);
+            commands.SetExecutionReporting(true);
     }
 
     /// <summary>The tracker with a fresh buffer snapshot, or null before the terminal exists.</summary>
@@ -2263,10 +2064,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         current = -1;
         if (!_findOpen || _term == IntPtr.Zero)
             return [];
-        int count;
-        fixed (int* lines = _searchLineBuffer)
-            count = GhosttyNative.rvt_search_lines(_term, lines, _searchLineBuffer.Length, out current);
-        return _searchLineBuffer[..count];
+        return _search.Lines(_term, out current);
     }
 
     /// <summary>Titles and commands reach tab labels and the agent tracker: bounded, as

@@ -129,9 +129,7 @@ public sealed partial class NativeTerminalSurface
             // Decided under the gate: only replays move the playback position.
             if ((resets?.Invoke() ?? true) || _commands is null)
             {
-                _commands?.Dispose();
-                _commands = null; // marks from before the replay describe other content
-                CreateCommandTracker();
+                CreateCommandTracker(); // marks from before the replay describe other content
             }
             _replaying = true;
             var size = await Task.Run(() =>
