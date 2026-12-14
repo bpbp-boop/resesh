@@ -42,7 +42,8 @@ public sealed partial class TabGroupView
 
         /// <summary>A source parked with its workspace or removed with its pane is out of
         /// the tree. Its drag can't be completed, and its tab may already be gone.</summary>
-        public bool IsSourceGone => VisualTreeHelper.GetParent(Source) is null;
+        public bool IsSourceGone => VisualTreeHelper.GetParent(Source) is null
+            || !ReferenceEquals(Tab.Group, Source.Group);
     }
 
     private static TabDragSession? _drag;

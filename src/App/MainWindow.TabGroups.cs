@@ -331,7 +331,7 @@ public sealed partial class MainWindow
     {
         if (ViewModel.IsBackgroundGroup(group))
         {
-            if (ParkedWorkspaceOf(group) is not { } workspace)
+            if (_workspaces.ParkedWorkspaceOf(group) is not { } workspace)
                 return;
             ShowWorkspace(workspace, focusTerminal: false);
         }
@@ -628,14 +628,11 @@ public sealed partial class MainWindow
     {
         EndZoomForLayoutChange();
         var sourceGroup = ViewModel.GroupOf(tab);
-        if (ReferenceEquals(sourceGroup, targetGroup) && sourceGroup.Tabs.Count <= 1)
+        if (!sourceGroup.CanSplitAround(targetGroup))
             return;
 
         CapturePaneMotion();
-        var newGroup = new TabGroupViewModel();
-        _groupLayout.Split(targetGroup, newGroup, direction);
-        ViewModel.Groups.Add(newGroup);
-        SyncGroupOrder();
+        var newGroup = _workspaces.Split(targetGroup, direction);
         AttachGroupView(newGroup);
         ViewModel.OnGroupsChanged();
 
@@ -660,40 +657,11 @@ public sealed partial class MainWindow
 
     }
 
-    public void MoveTabBetweenGroups(TabViewModel tab, TabGroupViewModel targetGroup, int targetIndex, bool userInitiated = false)
-    {
-        var source = ViewModel.GroupOf(tab);
-        if (source == targetGroup)
-            return;
+    public void MoveTabBetweenGroups(TabViewModel tab, TabGroupViewModel targetGroup, int targetIndex, bool userInitiated = false) =>
+        _transfers.MoveTabBetweenGroups(tab, targetGroup, targetIndex, userInitiated);
 
-        PlaceTab(tab, targetGroup, targetIndex, select: true);
-        FocusGroup(targetGroup, userInitiated);
-        // The setter no-ops when targetGroup was already focused; the moved tab still
-        // needs its group-focus flag refreshed.
-        ViewModel.SyncGroupFocus();
-        CollapseGroupIfEmpty(source);
-    }
-
-    public void TransferTabToGroup(
-        TabViewModel tab,
-        ITabGroupHost sourceHost,
-        TabGroupViewModel targetGroup,
-        int targetIndex)
-    {
-        if (ReferenceEquals(sourceHost, this))
-        {
-            MoveTabBetweenGroups(tab, targetGroup, targetIndex);
-            return;
-        }
-
-        sourceHost.DetachTabForTransfer(tab);
-        ViewModel.AttachTab(tab, targetGroup, targetIndex);
-        if (tab.View is UIElement view)
-            _groupViews[targetGroup].AddTerminal(view);
-
-        FocusGroup(targetGroup);
-        ViewModel.SyncGroupFocus();
-    }
+    public void TransferTabToGroup(TabViewModel tab, ITabGroupHost sourceHost, TabGroupViewModel targetGroup, int targetIndex) =>
+        _transfers.TransferTabToGroup(tab, sourceHost, targetGroup, targetIndex);
 
     public void DetachTabForTransfer(TabViewModel tab) => RemoveTabCore(tab, dispose: false);
 
@@ -730,35 +698,6 @@ public sealed partial class MainWindow
         window.TransferTabToGroup(tab, this, window.ViewModel.FocusedGroup, 0);
     }
 
-    /// <summary>THE way a tab moves to a place in a pane of this window, its own or another,
-    /// with its view. The pane it leaves picks a neighbour (<see cref="TabGroupViewModel.RemoveTab"/>);
-    /// focus, and collapsing a pane left empty, are the caller's, as is the target's selection
-    /// unless <paramref name="select"/> asks for the moved tab.</summary>
-    private void PlaceTab(TabViewModel tab, TabGroupViewModel target, int index, bool select = false)
-    {
-        var source = ViewModel.GroupOf(tab);
-        if (ReferenceEquals(source, target))
-        {
-            var current = target.Tabs.IndexOf(tab);
-            var destination = Math.Clamp(index, 0, target.Tabs.Count - 1);
-            if (current != destination)
-                target.Tabs.Move(current, destination);
-            if (select)
-                target.SelectedTab = tab;
-            return;
-        }
-
-        source.RemoveTab(tab);
-        target.Tabs.Insert(Math.Clamp(index, 0, target.Tabs.Count), tab);
-        if (select)
-            target.SelectedTab = tab;
-        if (tab.View is UIElement view)
-        {
-            _groupViews[source].RemoveTerminal(view);
-            _groupViews[target].AddTerminal(view);
-        }
-    }
-
     private void CollapseGroupIfEmpty(TabGroupViewModel group)
     {
         if (ViewModel.IsBackgroundGroup(group))
@@ -784,16 +723,7 @@ public sealed partial class MainWindow
         RebuildGroupLayout();
     }
 
-    private void SyncGroupOrder()
-    {
-        var ordered = _groupLayout.Values;
-        for (var targetIndex = 0; targetIndex < ordered.Count; targetIndex++)
-        {
-            var currentIndex = ViewModel.Groups.IndexOf(ordered[targetIndex]);
-            if (currentIndex != targetIndex)
-                ViewModel.Groups.Move(currentIndex, targetIndex);
-        }
-    }
+    private void SyncGroupOrder() => _workspaces.SyncOrder();
 
     private void RebuildGroupLayout()
     {

@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
+const tabActions = fs.readFileSync(
+  path.join(__dirname, "..", "src", "App", "ViewModels", "TabActions.cs"), "utf8");
 const surfaceSource = fs.readFileSync(
   path.join(__dirname, "..", "src", "Terminal", "Native", "NativeTerminalSurface.cs"),
   "utf8");
@@ -22,7 +24,8 @@ test("the native Show commands button reaches the terminal panel through the tab
   assert.match(groupCode, /ShowCommandsButton_Click[\s\S]*?ToggleCommandsPanel\(\)/);
   // The whole action cluster hides when the group has no tabs.
   assert.match(groupCode, /TabStripActions\.Visibility = Group\.Tabs\.Count > 0/);
-  assert.match(groupCode, /ShowCommandsButton\.IsEnabled = tab is not null && !tab\.IsLocked/);
+  assert.match(groupCode, /ShowCommandsButton\.IsEnabled = _actions\.CanShowCommands/);
+  assert.match(tabActions, /CanShowCommands => _tab is \{ IsLocked: false \} && _view is not null/);
 });
 
 test("an active toggle keeps flat chrome and shows an accent icon", () => {
@@ -36,7 +39,8 @@ test("an active toggle keeps flat chrome and shows an accent icon", () => {
   // Panel state -> surface event -> tab view property -> IsChecked on the button.
   assert.match(surfaceSource, /_commandsPanelOpen = open;[\s\S]*?CommandsPanelOpenChanged\?\.Invoke\(open\);/);
   assert.match(tabView, /_terminal\.CommandsPanelOpenChanged \+= open =>[\s\S]*?IsCommandsPanelOpen = open/);
-  assert.match(groupCode, /CommandsPanelOpenChanged \+= ActionButtonView_StateChanged/);
+  assert.match(tabActions, /CommandsPanelOpenChanged \+= refresh/);
+  assert.match(groupCode, /var commandsOpen = _actions\.IsCommandsPanelOpen/);
   assert.match(groupCode, /ShowCommandsButton\.IsChecked = commandsOpen/);
 
   // Resting buttons and checked toggles are flat. Hover and press reveal the

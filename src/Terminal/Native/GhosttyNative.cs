@@ -3,6 +3,18 @@ using System.Runtime.InteropServices;
 namespace Resesh.Terminal.Native;
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct GhosttyBufferInfo
+{
+    public int CursorLine;
+    public int CursorX;
+    public int ViewportTop;
+    public int TotalLines;
+    public int Rows;
+    public int Cols;
+    public int Alternate;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct GhosttyFrameInfo
 {
     public uint DefaultForeground;

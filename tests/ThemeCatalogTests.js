@@ -279,8 +279,10 @@ test("live theme changes repaint existing shell and pane dividers", () => {
   assert.match(mainWindowXaml, /x:Name="TitleBarDivider"[\s\S]*?Background="\{StaticResource SessionChromeFrameBrush\}"/);
   assert.match(mainWindowXaml, /x:Name="StatusBar"[\s\S]*?BorderBrush="\{StaticResource SessionChromeFrameBrush\}"/);
   assert.match(mainWindow, /foreach \(var \(splitter, line\) in _splitterLines\)[\s\S]*?line\.Background = SplitterBrush/);
-  assert.match(terminalTab, /_chromePalette = ThemeVisualPalette\.For\(theme\);[\s\S]*?ApplyPaneSplitterTheme\(\)/);
-  assert.match(terminalTab, /new Microsoft\.UI\.Xaml\.Media\.SolidColorBrush\(_chromePalette\.Divider\)/);
+  assert.match(terminalTab, /_files\.ApplyTheme\(theme\)/);
+  const pane = fs.readFileSync(path.join(__dirname, "..", "src", "App", "Terminal", "TerminalFilePane.cs"), "utf8");
+  assert.match(pane, /_chromePalette = ThemeVisualPalette\.For\(theme\);[\s\S]*?ApplyPaneSplitterTheme\(\)/);
+  assert.match(pane, /new Microsoft\.UI\.Xaml\.Media\.SolidColorBrush\(_chromePalette\.Divider\)/);
 });
 
 test("live theme changes remove WinUI tab insets again after template rebuild", () => {

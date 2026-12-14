@@ -3394,3 +3394,83 @@ Two live-testing findings from Efficiency Mode testing on Windows 11:
   the `Caption` strip, and clips every `Passthrough` rect away from the caption-button insets
   (`WindowLayout.TitleBarCaption` / `WindowLayout.ClipTitleBarPassthrough`). `UpdateWindowHidden`
   also re-runs `UpdateTitleBarRegions()` when a window transitions back to visible.
+
+## 2026-12-14 - Separate session lifetime from terminal presentation
+
+A visible tab header can outlive both the rendered surface and the connection. The commit
+watcher keeps the deadline across reconnects to the same endpoint. Header visibility
+drives its ticks. A device reminder cancels inferred confirmation at the next prompt.
+
+Workspace restore plans which tabs to reuse before moving anything. An additive open
+leaves the original connections alone. The view model owns tab membership and selection,
+while the window moves the corresponding controls.
+
+Quick Connect creates temporary IDs, so new history entries for unsaved tabs use the
+actual target. Keep old IDs because an orphan could also be a deleted saved session.
+The runs query anchors the index walk on the selected row. Capture the history generation
+before dispatching to the UI so a pending append cannot undo a clear.
+
+For backup conflicts reserve exact IDs before allocating endpoint matches once each.
+Folder archives carry the entire jump chain, including each jump's effective login,
+and only the selected SSH endpoints' known hosts. Full archives retain unused key references.
+
+Upload approval applies only to the paths in the confirmed list. A failed exclusive open
+must never run partial-file cleanup. A refresh carries the preceding operation error as
+its notice so a successful listing cannot immediately erase it.
+
+## 2026-12-14 - Compress cold scrollback during sustained output and after reads
+
+The 250 ms idle rule could leave a whole log stream resident until output stopped.
+After one deferral for output, a second tick that sees more output lets Ghostty
+compress cold pages. The timer still uses try-locks, releases between steps and
+yields after a 2 ms slice. Viewport motion alone keeps the idle delay.
+
+Search, selection, VT snapshots and historical line reads can restore pages without
+changing the activity token. Schedule one coalesced pass after those reads. Ordinary
+live-row reads leave the timer alone. The line cache now fills in bounded batches,
+so neither reader keeps a 256 KiB scratch array for the lifetime of the tab.
+
+Measure the WinUI working set while data is still arriving. On Windows the pinned
+library discards physical pages but keeps the commit charge, and an idle-only sample
+misses the improvement. The line limit and terminal content stay unchanged.
+
+## 2026-12-14 - Keep tab, connection and replay lifetimes separate
+
+A tab can outlive several connection attempts. TabConnection owns the active
+attempt and the early reply path needed before ConPTY startup finishes. A late
+callback must identify its attempt before changing the tab. Moving the live tab
+between windows preserves that owner. WindowTabTransfers moves the terminal view
+with the model, while WindowWorkspaces retains the actual groups when parking.
+
+A replay reset has a shorter lifetime again. Replace the command tracker, delayed
+echo check and annotation worker together. Drain the worker and detach its markers
+before freeing the native terminal. Compression resolves its handle under the
+writer gate because a queued timer callback can outlive timer disposal.
+
+Keep device resources, glyph shaping and drawing together under the renderer's
+device lock. The shared cell appearance rules can be exercised without a device.
+
+## 2026-12-14 - Notify the tab only when rewind becomes available or unavailable
+
+The player reads a snapshot when it opens or seeks. The tab strip only needs to
+know whether one is available. Compare availability before appending and after
+trimming under the capture lock. Raise the event after releasing the lock, and
+read the current availability when the UI handles it. This avoids a second lock
+acquisition on every output chunk and handles a first keyframe larger than the
+retention budget.
+
+Command and prompt events already reach the view on the UI thread. Clear shell
+progress inline so a second dispatcher post cannot erase a later command's first
+report. File transfers keep their progress until the file pane finishes them.
+
+## 2026-12-14 - Match rollback timers to the dialled route
+
+Two jump hosts can reach different devices at the same private address. Use the
+ordered hops captured for the connection, including their IDs and effective endpoints,
+and the active proxy on the first leg. A rename or an explicit default port leaves
+the route unchanged. Keep each deadline in the tab until its display period ends
+so a failed dial elsewhere cannot erase it. Reset the parser on every attempt.
+
+A folder backup must still work when the route cannot connect. Walk available
+SSH references once, preserving missing links and cycles for repair after restore.
+Keep strict route validation on the connection path.

@@ -149,6 +149,8 @@ typedef struct {
   uint8_t snap_alternate, snap_mouse_shape;
   uint64_t compress_activity; // libghostty-vt activity token when compression was last scheduled
   bool compress_scheduled;    // RVT_EVENT_COMPRESS sent and rvt_compress hasn't finished
+  bool compress_output;       // received output since the last timer tick
+  bool compress_deferred;     // already gave a stream of output one idle interval
   // Multi-codepoint graphemes of the cells the renderer last read, per viewport row (see
   // rvt_frame_graphemes). Guarded by rs_lock, like the render state they are copied from.
   struct RvtGraphemeRow* grapheme_rows;
@@ -218,18 +220,31 @@ static void lock(RvtTerm* t) {
   __atomic_fetch_sub(&t->waiting, 1, __ATOMIC_SEQ_CST);
 }
 
-// Output, resizes and clears all change the scrollback, so every call ends with this check
-// rather than each export deciding whether it needs compression.
-static void unlock(RvtTerm* t) {
+// Search, copy and line reads can expand old pages without changing the activity
+// token. Coalesce those reads into the same idle pass as writes. Live screen
+// reads (including the annotation worker's regular refresh) need no pass.
+static void schedule_compression(RvtTerm* t, int32_t first_read) {
+  if (t->compress_scheduled) return;
   uint64_t activity;
-  if (!t->compress_scheduled &&
-      ghostty_terminal_compression_activity(t->term, &activity) == GHOSTTY_SUCCESS &&
-      activity != t->compress_activity) {
-    t->compress_activity = activity;
-    t->compress_scheduled = true;
-    emit(t, RVT_EVENT_COMPRESS, NULL, 0);
+  if (ghostty_terminal_compression_activity(t->term, &activity) != GHOSTTY_SUCCESS) return;
+  if (activity == t->compress_activity) {
+    if (first_read < 0) return;
+    size_t history = 0;
+    ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, &history);
+    if ((size_t)first_read >= history) return;
   }
+  t->compress_activity = activity;
+  t->compress_scheduled = true;
+  emit(t, RVT_EVENT_COMPRESS, NULL, 0);
+}
+
+static void unlock_after_read(RvtTerm* t, int32_t first) {
+  schedule_compression(t, first);
   ReleaseSRWLockExclusive(&t->lock);
+}
+
+static void unlock(RvtTerm* t) {
+  unlock_after_read(t, -1);
 }
 
 // ---- markers and lines (caller holds the lock) ---------------------------------------------
@@ -551,9 +566,15 @@ RVT_API int rvt_compress(RvtTerm* t) {
   int status = RVT_COMPRESS_WAIT;
   uint64_t activity = 0;
   ghostty_terminal_compression_activity(t->term, &activity);
-  if (activity != t->compress_activity) {
-    t->compress_activity = activity; // still changing: let it settle first
-  } else {
+  // Wait out short bursts and viewport motion. On a continuous feed an idle
+  // interval may never come, so let the next tick work on cold pages. The
+  // host still yields the lock after each step and bounds the slice to 2 ms.
+  const bool changed = activity != t->compress_activity;
+  const bool streaming = t->compress_output && t->compress_deferred;
+  t->compress_activity = activity;
+  t->compress_deferred = changed && t->compress_output && !streaming;
+  t->compress_output = false;
+  if (!changed || streaming) {
     GhosttyTerminalCompressionResult result = GHOSTTY_TERMINAL_COMPRESSION_RESULT_COMPLETE;
     ghostty_terminal_compress(t->term, GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL, &result);
     if (result == GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING) {
@@ -655,6 +676,7 @@ RVT_API void rvt_write(RvtTerm* t, const uint8_t* data, size_t len) {
     else t->esu_match = 0;
     AcquireSRWLockExclusive(&t->lock);
     t->hold_released = false;
+    t->compress_output = true;
     ghostty_terminal_vt_write(t->term, data + offset, n);
     if (snapshots && t->hold_released && !t->render_held) snapshot_frame(t);
     unlock(t);
@@ -1340,7 +1362,7 @@ RVT_API uint8_t* rvt_selection_text(RvtTerm* t, size_t* out_len) {
   GhosttySelection sel = {0};
   if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS)
     buf = format_alloc_locked(t, GHOSTTY_FORMATTER_FORMAT_PLAIN, true, GHOSTTY_FORMATTER_EXTRAS_NONE, &sel, out_len);
-  unlock(t);
+  unlock_after_read(t, buf ? 0 : -1);
   return buf;
 }
 
@@ -1360,7 +1382,7 @@ RVT_API uint8_t* rvt_format_vt(RvtTerm* t, size_t* out_len) {
       GHOSTTY_FORMATTER_EXTRA_CHARSETS;
   lock(t);
   uint8_t* buf = format_alloc_locked(t, GHOSTTY_FORMATTER_FORMAT_VT, true, extras, NULL, out_len);
-  unlock(t);
+  unlock_after_read(t, buf ? 0 : -1);
   return buf;
 }
 
@@ -1379,7 +1401,7 @@ RVT_API int rvt_search_set(RvtTerm* t, const uint8_t* needle, size_t len) {
     if (len) ghostty_search_run(t->search);
   }
   t->searching = len > 0 && t->search != NULL;
-  unlock(t);
+  unlock_after_read(t, t->searching ? 0 : -1);
   return rc;
 }
 
@@ -1576,7 +1598,7 @@ RVT_API int rvt_line_text(RvtTerm* t, int32_t line, uint8_t* out, size_t cap, in
   if (!t || !out || !wrapped) return -1;
   lock(t);
   int rc = line_text_locked(t, line, out, cap, wrapped);
-  unlock(t);
+  unlock_after_read(t, line);
   return rc;
 }
 
@@ -1597,7 +1619,7 @@ RVT_API int rvt_lines_text(RvtTerm* t, int32_t first, int32_t count, uint8_t* ou
     wrapped[done] = (uint8_t)w;
     if (rc > 0) used += (size_t)rc;
   }
-  unlock(t);
+  unlock_after_read(t, first);
   return done;
 }
 

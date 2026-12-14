@@ -31,12 +31,14 @@ test("TerminalTabView wires running command changes and prompt context to retire
   // CommandChanged (runningCommand: text on start, "" on 133;D end) feeds agent tracking
   assert.match(
     terminalTabView,
-    /_terminal\.CommandChanged \+= \(command, _\) => ApplyAgent\(tracker => tracker\.ObserveCommand\(command\)\);/);
+    /_terminal\.CommandChanged \+= \(command, _\) => ObserveRunningCommand\(command\);/);
 
   // PromptContextChanged (reaching an idle prompt) feeds agent tracking as command end
   assert.match(
     terminalTabView,
-    /_terminal\.PromptContextChanged \+= \(_, _\) => ApplyAgent\(tracker => tracker\.ObserveCommand\(""\)\);/);
+    /_terminal\.PromptContextChanged \+= \(_, _\) => ObserveRunningCommand\(""\);/);
+  assert.match(terminalTabView,
+    /private void ObserveRunningCommand\(string command\)[\s\S]*?ApplyAgent\(tracker => tracker\.ObserveCommand\(command\)\);[\s\S]*?if \(command\.Length == 0\)\s*_progress\.CommandEnded\(\);/);
 
   // TitleChanged (minus any tmux status report riding behind it) and CommandObserved remain wired
   assert.match(
@@ -50,5 +52,5 @@ test("TerminalTabView wires running command changes and prompt context to retire
 test("running command changes keep their exact lifecycle provenance", () => {
   assert.match(
     surfaceSource,
-    /_commands\.RunningCommand \+= \(text, exact\) => CommandChanged\?\.Invoke\(Cap\(text\), exact\);/);
+    /commands\.RunningCommand \+= \(text, exact\) => CommandChanged\?\.Invoke\(Cap\(text\), exact\);/);
 });

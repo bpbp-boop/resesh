@@ -230,11 +230,12 @@ public sealed class SftpSession : IDisposable
     /// or group (a rename gives it the login's), and a folder that refuses new files or the
     /// rename (a sticky /tmp).
     /// </summary>
-    public void Upload(string localPath, string remotePath, Action<long>? progress, CancellationToken token)
+    public void Upload(string localPath, string remotePath, Action<long>? progress, CancellationToken token, bool overwrite = false)
     {
         var client = Require();
         using var local = File.OpenRead(localPath);
-        var existing = TryGetFile(client, remotePath);
+        token.ThrowIfCancellationRequested();
+        var existing = overwrite ? TryGetFile(client, remotePath) : null;
         if (existing is not null
             && ReplacesByRename(existing.IsRegularFile, existing.IsSymbolicLink, existing.FullName, LinkPath(client, remotePath))
             && TryUploadBeside(client, local, existing, remotePath, progress, token))
@@ -243,17 +244,25 @@ public sealed class SftpSession : IDisposable
         }
 
         local.Position = 0;
-        var created = existing is null;
+        WriteUpload(local, existing is not null, mode => client.Open(remotePath, mode, FileAccess.Write),
+            () => TryDeleteRemote(client, remotePath), progress, token);
+    }
+
+    internal static void WriteUpload(Stream local, bool overwrite, Func<FileMode, Stream> open,
+        Action removePartial, Action<long>? progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // Exclusive creation is the final check. Opening must succeed before cleanup
+        // owns the path, otherwise a collision would delete the other writer's file.
+        var target = open(overwrite ? FileMode.Create : FileMode.CreateNew);
         try
         {
-            using var target = client.Open(remotePath, FileMode.Create, FileAccess.Write);
-            CopyWithProgress(local, target, progress, token);
+            using (target)
+                CopyWithProgress(local, target, progress, token);
         }
-        catch when (created)
+        catch when (!overwrite)
         {
-            // Only a file this upload created is removed on failure or cancel; an existing
-            // file or symlink overwritten in place must never be unlinked.
-            TryDeleteRemote(client, remotePath);
+            removePartial();
             throw;
         }
     }

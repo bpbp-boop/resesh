@@ -76,6 +76,15 @@ public static class RemotePath
     public static bool IsValidName(string name) =>
         name.Length > 0 && name is not "." and not ".." && name.IndexOfAny(['/', '\0']) < 0;
 
+    /// <summary>Refuse ambiguous drops before creating folders or sending any files.</summary>
+    public static void ValidateUploadTargets(IEnumerable<string> targets)
+    {
+        var planned = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in targets)
+            if (!planned.Add(Normalize(path)))
+                throw new IOException($"Multiple items would upload to {path}. Rename one and retry.");
+    }
+
     public static string FileName(string path)
     {
         var normalized = Normalize(path);

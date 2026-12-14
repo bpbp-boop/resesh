@@ -44,14 +44,14 @@ public sealed partial class TerminalTabView
             _terminal.WriteNotice($"Opening {target.Describe()} …");
 
             var serial = new SerialTerminalSession();
-            FollowOutput(serial, connection);
+            FollowOutput(serial, connection, Session, []);
             serial.Closed += ex => DispatcherQueue.TryPostAsync(() => HandleSerialClosedAsync(connection, portName, ex));
 
             await connection.StartAsync(serial, () => serial.Open(target));
             connection.Token.ThrowIfCancellationRequested();
 
             _serialWatchRetries = 0;
-            _backend = serial;
+            _transport.Adopt(serial);
             // No summary: the tab's endpoint already reads "serial COM5 9600 8N1".
             _tab.MarkConnected();
             _terminal.NotifyConnected();

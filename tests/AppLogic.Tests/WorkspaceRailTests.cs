@@ -2,6 +2,7 @@ using Resesh.App.ViewModels;
 using Resesh.Core.Agents;
 using Resesh.Core.Credentials;
 using Resesh.Core.Models;
+using Resesh.Core.Layout;
 using Resesh.Core.Storage;
 
 namespace Resesh.AppLogic.Tests;
@@ -27,6 +28,138 @@ public sealed class WorkspaceRailTests : IDisposable
 
     private static TabViewModel Tab(TabConnectionState state = TabConnectionState.Connected) =>
         new TabViewModel(new Session { Id = Guid.NewGuid(), Name = "edge" }, Environment).MoveTo(state);
+
+    [Fact]
+    public void ADragCannotReselectADetachedTabOrSplitASingleTabAroundItself()
+    {
+        using var window = Window();
+        var group = window.FocusedGroup;
+        var first = window.Connect(new Session());
+        Assert.False(group.CanSplitAround(group));
+        Assert.True(group.CanSplitAround(new TabGroupViewModel()));
+        var second = window.Connect(new Session());
+        Assert.True(group.CanSplitAround(group));
+        Assert.True(group.Reorder(first, 1, select: true));
+        Assert.Same(first, group.SelectedTab);
+        Assert.Same(first, group.Tabs[1]);
+        window.DetachTab(first);
+        Assert.False(group.Reorder(first, 0, select: true));
+        Assert.Same(second, group.SelectedTab);
+    }
+
+    [Theory]
+    [InlineData(false, false, true, false, true)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(false, false, false, false, false)]
+    public void PaneRenderingFollowsSelectionParkingAndWindowState(
+        bool parked, bool hidden, bool active, bool paused, bool terminalActive)
+    {
+        using var window = Window();
+        var tab = window.Connect(new Session());
+        var presentation = new TabPresentation(parked, hidden, active, Suspended: false);
+        presentation.UpdateHeaders(window.FocusedGroup);
+        Assert.Equal(hidden, tab.IsWindowHidden);
+        Assert.Equal(active, tab.IsWindowActive);
+        Assert.Equal(paused, presentation.Paused(selected: true));
+        Assert.True(presentation.Paused(selected: false));
+        Assert.Equal(terminalActive, presentation.TerminalActive);
+    }
+
+    [Fact]
+    public void SwitchingPreservesTheLiveSplitAndPrunesOnlyEmptyParkedPanes()
+    {
+        using var window = Window();
+        var workspaces = new WindowWorkspaces(window);
+        var home = window.FocusedGroup;
+        var first = window.Connect(new Session());
+        var second = workspaces.Split(home, SplitDirection.Right);
+        var next = window.Connect(new Session(), second);
+        window.FocusedGroup = second;
+        var id = Guid.NewGuid();
+        var saved = workspaces.SwitchTo(id);
+        Assert.False(saved.Restored);
+        Assert.Same(saved.Focus, window.Groups.Single());
+        Assert.True(window.IsBackgroundGroup(second));
+        Assert.Equal([first, next], workspaces.HomeTabs);
+        Assert.False(workspaces.Prune(second));
+
+        var restored = workspaces.SwitchTo(WorkspaceParking.Home);
+        Assert.True(restored.Restored);
+        Assert.Same(second, restored.Focus);
+        Assert.Same(next, second.SelectedTab);
+        Assert.Equal([home, second], window.Groups);
+        window.FocusedGroup = second;
+        workspaces.SwitchTo(id);
+        window.DetachTab(next);
+        Assert.True(workspaces.Prune(second));
+        Assert.Null(second.Window);
+        Assert.Same(home, workspaces.SwitchTo(WorkspaceParking.Home).Focus);
+        Assert.Same(first, window.ShownTabs.Single());
+        Assert.False(workspaces.Parked.ContainsKey(workspaces.Shown));
+    }
+
+    [Fact]
+    public void AdoptingHomeLeavesOneEmptyHomeAndRefusesASecondAdoption()
+    {
+        using var window = Window();
+        var workspaces = new WindowWorkspaces(window);
+        var tab = window.Connect(new Session());
+        var id = Guid.NewGuid();
+        var parked = workspaces.AdoptHome(id);
+        Assert.Same(tab, window.ShownTabs.Single());
+        Assert.Empty(workspaces.HomeTabs);
+        Assert.False(workspaces.Prune(parked));
+        Assert.Throws<InvalidOperationException>(() => workspaces.AdoptHome(Guid.NewGuid()));
+        Assert.Same(parked, workspaces.SwitchTo(WorkspaceParking.Home).Focus);
+        Assert.Same(tab, workspaces.Parked[id].Tabs.Single());
+    }
+
+    [Fact]
+    public void RestoreReusesEachLiveTabOnceAndRepairsAMissingSelection()
+    {
+        var first = Tab();
+        var unused = Tab();
+        var id = first.Session.Id;
+        var layout = new WorkspaceLayout
+        {
+            Groups = [new WorkspaceGroup
+            {
+                ActiveTabIndex = 1,
+                Tabs = [new() { SessionId = id, Pinned = true }, new() { SessionId = Guid.NewGuid() }, new() { SessionId = id }],
+            }],
+        };
+        Session? Find(Guid key) => key == id ? first.Session : null;
+        var plan = WorkspaceRestorePlan.Create(layout, [first, unused], Find, additive: false);
+        var pane = Assert.Single(plan.Panes);
+        Assert.Equal(1, pane.ActiveIndex);
+        Assert.Single(plan.Missing);
+        Assert.Same(first, pane.Tabs[0].Existing);
+        Assert.True(pane.Tabs[0].Pinned);
+        Assert.Null(pane.Tabs[1].Existing);
+        Assert.Same(unused, Assert.Single(plan.Close));
+
+        var added = WorkspaceRestorePlan.Create(layout, [first, unused], Find, additive: true);
+        Assert.Empty(added.Close);
+        Assert.All(added.Panes[0].Tabs, placement => Assert.Null(placement.Existing));
+    }
+
+    [Fact]
+    public void MovingATabPreservesTheSourceNeighborAndRejectsAnotherWindow()
+    {
+        using var window = Window();
+        using var other = Window();
+        var source = window.FocusedGroup;
+        var first = window.Connect(new Session());
+        var second = window.Connect(new Session());
+        var target = new TabGroupViewModel();
+        window.Groups.Add(target);
+        Assert.Throws<ArgumentException>(() => window.PlaceTab(second, other.FocusedGroup, 0, true));
+        Assert.Same(source, window.PlaceTab(second, target, 0, true));
+        Assert.Same(first, source.SelectedTab);
+        Assert.Same(second, target.SelectedTab);
+        Assert.Same(target, window.GroupOf(second));
+    }
 
     [Fact]
     public void Summarize_ReportsTheMostUrgentAlert()

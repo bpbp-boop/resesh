@@ -7,6 +7,20 @@ namespace Resesh.Terminal.Tests;
 
 public sealed unsafe class NativeFrameTests
 {
+    [Fact]
+    public void SelectionWinsOverFindButNeitherSpillsIntoTheMargin()
+    {
+        var cell = new TerminalCell { Background = 123, Flags = TerminalCell.Match | TerminalCell.MatchCurrent };
+        var current = CellAppearance.BackgroundOf(cell, 42);
+        cell.Flags = TerminalCell.Match;
+        Assert.NotEqual(current, CellAppearance.BackgroundOf(cell, 42));
+        cell.Flags |= TerminalCell.Selected;
+        Assert.Equal(42u, CellAppearance.BackgroundOf(cell, 42));
+        Assert.Equal(123u, CellAppearance.MarginBackgroundOf(cell));
+        cell.Flags |= TerminalCell.DefaultBackground;
+        Assert.Null(CellAppearance.MarginBackgroundOf(cell));
+    }
+
     [WindowsNativeFact]
     public void HyperlinkHoverCoversEverySoftWrappedRow()
     {
@@ -73,6 +87,25 @@ public sealed unsafe class NativeFrameTests
             Assert.Equal(single.IsWrapped(line), batched.IsWrapped(line));
         }
         Assert.Contains(Enumerable.Range(0, batched.Length), batched.IsWrapped);
+    }
+
+    [WindowsNativeFact]
+    public void PrefetchPreservesWideTextAcrossByteAndRowLimits()
+    {
+        using var terminal = new NativeTerminal();
+        GhosttyNative.rvt_resize(terminal.Handle, 240, 36, 8, 16);
+        var rows = Enumerable.Range(0, 320)
+            .Select(i => i % 9 == 0 ? "" : $"{i} " + new string('\u754c', 110))
+            .ToArray();
+        terminal.Write(string.Join("\r\n", rows));
+        var buffer = new TerminalCommandBuffer(() => terminal.Handle);
+        buffer.Refresh();
+        buffer.Prefetch(0, rows.Length);
+        for (var i = 0; i < rows.Length; i++)
+        {
+            Assert.Equal(rows[i], buffer.LineText(i));
+            Assert.False(buffer.IsWrapped(i));
+        }
     }
 
     [WindowsNativeFact]
@@ -295,6 +328,97 @@ public sealed unsafe class NativeFrameTests
 
             Write("next\r\n");
             Assert.Equal(2, Asks());
+        }
+        finally
+        {
+            GhosttyNative.rvt_free(handle);
+            t_events = null;
+        }
+    }
+
+    [WindowsNativeFact]
+    public void ColdPagesShrinkDuringOutputAndAfterReadingHistory()
+    {
+        Assert.Null(GhosttyNative.TryLoad());
+        var events = t_events = [];
+        var handle = GhosttyNative.rvt_new(120, 36, 10000, &CollectEvent, IntPtr.Zero);
+        Assert.NotEqual(IntPtr.Zero, handle);
+        try
+        {
+            void Write(string text)
+            {
+                var bytes = Encoding.UTF8.GetBytes(text);
+                fixed (byte* data = bytes)
+                    GhosttyNative.rvt_write(handle, data, (nuint)bytes.Length);
+            }
+            int Asks() => events.Count(e => e.Kind == (int)GhosttyEventKind.Compress);
+            void Drain()
+            {
+                for (var i = 0; i < 1000; ++i)
+                    if (GhosttyNative.rvt_compress(handle) == GhosttyNative.CompressDone)
+                        return;
+                Assert.Fail("Compression did not finish");
+            }
+
+            Write("first line\r\n" + string.Concat(Enumerable.Repeat("running\r\n", 8000)));
+            var initial = GhosttyNative.rvt_resident_bytes(handle);
+            // The timer never sees a quiet interval. Each tick has more output.
+            for (var tick = 0; tick < 100; tick++)
+            {
+                Write("still running\r\n");
+                GhosttyNative.rvt_compress(handle);
+            }
+            Assert.True(GhosttyNative.rvt_resident_bytes(handle) < initial / 2);
+            Drain();
+
+            var buffer = new TerminalCommandBuffer(() => handle);
+            buffer.Refresh();
+            var before = Asks();
+            buffer.Prefetch(buffer.Length - buffer.Rows, buffer.Rows);
+            Assert.Equal(before, Asks());
+            buffer.Prefetch(0, 300);
+            Assert.Equal("first line", buffer.LineText(0));
+            Assert.Equal("running", buffer.LineText(299));
+            Assert.Equal(before + 1, Asks());
+            Drain();
+
+            fixed (byte* needle = "first line"u8)
+                Assert.Equal(0, GhosttyNative.rvt_search_set(handle, needle, 10));
+            Assert.Equal(before + 2, Asks());
+            Drain();
+            GhosttyNative.rvt_search_status(handle, out var total, out _);
+            Assert.Equal((nuint)1, total);
+            GhosttyNative.rvt_search_set(handle, null, 0);
+            Drain();
+
+            before = Asks();
+            Assert.Equal(0, GhosttyNative.rvt_select_all(handle));
+            var copy = GhosttyNative.rvt_selection_text(handle, out var length);
+            try
+            {
+                Assert.StartsWith("first line", Encoding.UTF8.GetString(copy, checked((int)length)));
+            }
+            finally
+            {
+                GhosttyNative.rvt_free_buffer(copy, length);
+            }
+            GhosttyNative.rvt_select_clear(handle);
+            Assert.Equal(before + 1, Asks());
+            Drain();
+            Assert.True(GhosttyNative.rvt_resident_bytes(handle) < initial / 2);
+
+            before = Asks();
+            var snapshot = GhosttyNative.rvt_format_vt(handle, out var size);
+            GhosttyNative.rvt_free_buffer(snapshot, size);
+            Assert.True(size > 0);
+            Assert.Equal(before + 1, Asks());
+            Drain();
+
+            GhosttyNative.rvt_scroll(handle, 0, 0);
+            buffer.Refresh();
+            Assert.Equal(0, buffer.ViewportTop);
+            Assert.Equal("first line", buffer.LineText(0));
+            Assert.Equal("still running", buffer.LineText(8100));
         }
         finally
         {
@@ -753,6 +877,59 @@ public sealed unsafe class NativeFrameTests
         replayBuffer.Refresh();
         Assert.Equal(liveBuffer.LineText(liveBuffer.CursorLine), replayBuffer.LineText(replayBuffer.CursorLine));
         Assert.Equal("reconnected$", replayBuffer.LineText(replayBuffer.CursorLine));
+    }
+
+    [WindowsNativeFact]
+    public void SearchStartsAtNewestAndClearingRemovesRulerTicks()
+    {
+        using var terminal = new NativeTerminal();
+        terminal.Write("hit\r\nskip\r\nhit");
+        var search = new NativeSearch();
+        search.Set(terminal.Handle, "hit");
+        var lines = search.Lines(terminal.Handle, out var current);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal(2, current);
+        search.Step(terminal.Handle, 1);
+        search.Lines(terminal.Handle, out current);
+        Assert.Equal(0, current);
+        Assert.Equal("2 of 2", search.CountText(terminal.Handle));
+        search.Set(terminal.Handle, "");
+        Assert.Empty(search.Lines(terminal.Handle, out current));
+        Assert.Equal(-1, current);
+        Assert.Equal(2, lines.Length);
+    }
+
+    [Fact]
+    public void CompressionReadsTheHandleUnderTheWriteGateAndStopsAfterTeardown()
+    {
+        var gate = new object();
+        using var compressor = new ScrollbackCompressor(gate, () =>
+        {
+            Assert.True(Monitor.IsEntered(gate));
+            return IntPtr.Zero;
+        });
+        Assert.Equal(GhosttyNative.CompressDone, compressor.Step());
+        Assert.False(Monitor.IsEntered(gate));
+    }
+
+    [Fact]
+    public void APartialWheelMovementIsDiscardedWhenDirectionReverses()
+    {
+        var pointer = new TerminalPointer();
+        Assert.Equal(0, pointer.ConsumeWheel(35, notches: false));
+        Assert.Equal(0, pointer.ConsumeWheel(-30, notches: false));
+        Assert.Equal(-1, pointer.ConsumeWheel(-10, notches: false));
+        Assert.Equal(0, pointer.ConsumeWheel(119, notches: true));
+        Assert.Equal(1, pointer.ConsumeWheel(1, notches: true));
+        Assert.Equal(3, pointer.ConsumeWheel(120, notches: false));
+    }
+
+    [Fact]
+    public void ShiftExtendsOnlyWhenPlainClicksSelect()
+    {
+        Assert.Equal(3, TerminalPointer.Flags(GestureKind.Press, alt: true, shift: true, shiftSelects: false));
+        Assert.Equal(1, TerminalPointer.Flags(GestureKind.Press, alt: true, shift: true, shiftSelects: true));
+        Assert.Equal(0, TerminalPointer.Flags(GestureKind.Drag, alt: false, shift: true, shiftSelects: false));
     }
 
     private sealed class NativeTerminal : IDisposable

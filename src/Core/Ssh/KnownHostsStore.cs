@@ -292,5 +292,5 @@ public sealed class KnownHostsStore
     }
 
     /// <summary>One key per server: "[::1]" saved by older quick connects is the same host as "::1".</summary>
-    private static string Key(string host, int port) => $"{HostPort.Unbracket(host)}:{port}";
+    internal static string Key(string host, int port) => $"{HostPort.Unbracket(host)}:{port}";
 }

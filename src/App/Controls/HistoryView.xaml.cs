@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Resesh.App.ViewModels;
 using Resesh.Core.History;
 using Resesh.Core.Input;
 using Windows.ApplicationModel.DataTransfer;
@@ -285,36 +286,9 @@ public sealed partial class HistoryView : UserControl
     private string? CurrentSessionName(CommandHistoryEntry entry) =>
         entry.SessionId is { } id ? _sessionNames.GetValueOrDefault(id) : null;
 
-    private CommandHistoryQuery BuildQuery()
-    {
-        var now = DateTimeOffset.Now;
-        // A picked day replaces the relative time range; the two are kept exclusive.
-        DateTimeOffset? day = DateFilter.Date is { } picked
-            ? new DateTimeOffset(picked.LocalDateTime.Date)
-            : null;
-        return new CommandHistoryQuery
-        {
-            Text = SearchBox.Text,
-            SessionId = (SessionFilter.SelectedItem as HistorySessionChoice)?.Id,
-            Status = StatusFilter.SelectedIndex switch
-            {
-                1 => CommandHistoryStatus.Failed,
-                2 => CommandHistoryStatus.Succeeded,
-                _ => CommandHistoryStatus.Any,
-            },
-            Until = day?.AddDays(1),
-            Since = day ?? TimeFilter.SelectedIndex switch
-            {
-                1 => now.AddHours(-1),
-                2 => new DateTimeOffset(DateTime.Today),
-                3 => now.AddDays(-7),
-                4 => now.AddDays(-30),
-                _ => null,
-            },
-            SearchOutput = SearchOutputBox.IsChecked == true,
-            SessionNames = _sessionNames,
-        };
-    }
+    private CommandHistoryQuery BuildQuery() => HistoryPresentation.Query(
+        SearchBox.Text, (SessionFilter.SelectedItem as HistorySessionChoice)?.Id, StatusFilter.SelectedIndex,
+        TimeFilter.SelectedIndex, DateFilter.Date, SearchOutputBox.IsChecked == true, _sessionNames, DateTimeOffset.Now);
 
     private void ScheduleSearch()
     {
@@ -388,20 +362,13 @@ public sealed partial class HistoryView : UserControl
             if (day != started.Date)
             {
                 day = started.Date;
-                items.Add(new HistoryListItem { IsHeader = true, HeaderText = DayLabel(started.Date) });
+                items.Add(new HistoryListItem { IsHeader = true, HeaderText = HistoryPresentation.DayLabel(started.Date) });
             }
             items.Add(CreateItem(hit));
         }
         ResultList.ItemsSource = items;
 
-        CountText.Text = results.TotalMatches switch
-        {
-            0 => "",
-            1 => "1 command",
-            var total when total > results.Hits.Count =>
-                $"Newest {results.Hits.Count:N0} of {total:N0} commands",
-            var total => $"{total:N0} commands",
-        };
+        CountText.Text = HistoryPresentation.CountText(results);
 
         var hasHits = items.Count > 0;
         _hasHits = hasHits;
@@ -415,15 +382,8 @@ public sealed partial class HistoryView : UserControl
             return;
         }
 
-        var target = previousId is null ? null : items.FirstOrDefault(item => item.Hit?.Entry.Id == previousId);
-        if (target is null && previousIndex >= 0)
-        {
-            // The selected entry was deleted: keep the cursor where it was.
-            target = items.Skip(Math.Min(previousIndex, items.Count - 1)).FirstOrDefault(item => !item.IsHeader)
-                ?? items.LastOrDefault(item => !item.IsHeader);
-        }
-        target ??= items.First(item => !item.IsHeader);
-        SelectItem(target);
+        var index = HistoryPresentation.Selection(items, item => item.Hit?.Entry.Id, previousId, previousIndex);
+        SelectItem(items[index]);
     }
 
     private void ShowEmptyState(CommandHistoryQuery query)
@@ -473,7 +433,7 @@ public sealed partial class HistoryView : UserControl
         {
             Hit = hit,
             // Newlines and tabs become spaces: same length, so match spans still line up.
-            Command = new HighlightedText(OneLine(entry.Command), hit.CommandSpans),
+            Command = new HighlightedText(HistoryPresentation.OneLine(entry.Command), hit.CommandSpans),
             Snippet = hit.Snippet is null ? HighlightedText.Empty : new HighlightedText(hit.Snippet, hit.SnippetSpans),
             SnippetVisibility = hit.Snippet is null ? Visibility.Collapsed : Visibility.Visible,
             OutputMatchText = hit.OutputMatches switch
@@ -491,8 +451,6 @@ public sealed partial class HistoryView : UserControl
         };
     }
 
-    private static string OneLine(string text) => text.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
-
     private (Brush? Brush, string Name) StatusOf(CommandHistoryEntry entry) =>
         entry.ExitCode switch
         {
@@ -500,17 +458,6 @@ public sealed partial class HistoryView : UserControl
             { } code => (ThemeResources.Brush(this, "SessionStatusCriticalBrush"), $"Failed, exit {code}"),
             null => (ThemeResources.Brush(this, "SessionStatusNeutralBrush"), "Result unknown"),
         };
-
-    private static string DayLabel(DateTime date)
-    {
-        var today = DateTime.Today;
-        if (date == today)
-            return "Today";
-        if (date == today.AddDays(-1))
-            return "Yesterday";
-        var format = date.Year == today.Year ? "dddd, d MMMM" : "dddd, d MMMM yyyy";
-        return date.ToString(format, CultureInfo.CurrentCulture);
-    }
 
     internal static string FormatDuration(TimeSpan duration) => ElapsedText.Short(duration);
 

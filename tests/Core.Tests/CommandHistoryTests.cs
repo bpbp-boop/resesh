@@ -307,6 +307,49 @@ public sealed class CommandHistoryTests : IDisposable
     }
 
     [Fact]
+    public void ComparisonKeepsTheSelectedRunAndItsNeighborsDeepInHistory()
+    {
+        var store = NewStore();
+        var id = Guid.NewGuid();
+        var rows = Enumerable.Range(0, 220).Select(i => Entry("show version", _now.AddMinutes(i), sessionId: id)).ToList();
+        foreach (var row in rows)
+            store.Append(row);
+        foreach (var i in new[] { 0, 1, 107, 169, 170, 219 })
+        {
+            var runs = store.Runs(rows[i]);
+            Assert.InRange(runs.Count, 2, 50);
+            var index = runs.ToList().FindIndex(run => run.Id == rows[i].Id);
+            Assert.True(index >= 0);
+            if (i > 0) Assert.Equal(rows[i - 1].Id, runs[index + 1].Id);
+            if (i < 219) Assert.Equal(rows[i + 1].Id, runs[index - 1].Id);
+        }
+        var moved = Entry("show version", _now, target: "other", sessionId: id);
+        store.Append(moved);
+        Assert.Single(store.Runs(moved));
+        Assert.Null(store.PreviousRun(moved));
+        store.Delete([rows[100].Id]);
+        Assert.Empty(store.Runs(rows[100]));
+    }
+
+    [Fact]
+    public async Task ClearInvalidatesPendingCapturesAndAllowsConcurrentSearch()
+    {
+        var store = NewStore();
+        var before = store.Generation;
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Task.Run(async () =>
+        {
+            await resume.Task;
+            store.Append(Entry("queued", _now), before);
+        });
+        store.Append(Entry("earlier", _now));
+        await Task.WhenAll(Task.Run(store.Clear), Task.Run(() => store.Search(new())));
+        resume.SetResult();
+        await Task.WhenAll(pending, Task.Run(() => store.Append(Entry("later", _now))), Task.Run(() => store.Search(new())));
+        Assert.Equal("later", Assert.Single(store.Snapshot()).Command);
+    }
+
+    [Fact]
     public void RunsOfUnsavedConnectionsMatchByTarget()
     {
         var store = NewStore();

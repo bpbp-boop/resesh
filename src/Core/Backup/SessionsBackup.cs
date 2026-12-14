@@ -157,7 +157,18 @@ public static class SessionsBackup
             .Select(session => session.PrivateKeyId!.Value)
             .Concat(selectedIdentities.Where(identity => identity.KeyId is not null).Select(identity => identity.KeyId!.Value))
             .ToHashSet();
-        var selectedKeys = sshKeys.Keys.Where(key => selectedKeyIds.Contains(key.Id)).ToList();
+        var allKeys = sshKeys.Keys;
+        if (options.Scope is null)
+            selectedKeyIds.UnionWith(allKeys.Select(key => key.Id));
+        var selectedKeys = allKeys.Where(key => selectedKeyIds.Contains(key.Id)).ToList();
+        var trusted = knownHosts.Entries;
+        if (options.Scope is not null)
+        {
+            var endpoints = selected.Where(s => s.Kind == SessionKind.Ssh)
+                .Select(s => KnownHostsStore.Key(s.Host, SessionEndpoint.EffectivePort(s))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            trusted = trusted.Where(pair => endpoints.Contains(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+        }
         var sessionData = new BackupSessionData
         {
             Sessions = selected,
@@ -181,7 +192,7 @@ public static class SessionsBackup
             WriteJson(zip, "sessions.json", sessionData);
             if (options.Scope is null)
                 WriteJson(zip, "settings.json", settings.Current);
-            WriteJson(zip, "known_hosts.json", knownHosts.Entries);
+            WriteJson(zip, "known_hosts.json", trusted);
             WriteJson(zip, "highlights.json", highlights.ExportBackup());
             WriteJson(zip, "ssh-keys.json", selectedKeys);
             if (selectedIdentities.Count > 0)
@@ -434,10 +445,22 @@ public static class SessionsBackup
     public static IReadOnlyList<BackupConflict> FindConflicts(SessionStore store, BackupPackage package)
     {
         var existing = store.Sessions;
+        // Reserve exact IDs first. Each local profile can absorb at most one incoming
+        // profile, including when several use the same host via different routes.
+        var byId = existing.ToDictionary(s => s.Id);
+        var reserved = package.Sessions.Select(s => s.Id).ToHashSet();
+        var endpoints = existing.Where(s => !s.IsLocal && !reserved.Contains(s.Id))
+            .GroupBy(Endpoint)
+            .ToDictionary(group => group.Key, group => new Queue<Session>(group));
+
+        static (SessionKind, string, int, string) Endpoint(Session session) => session.IsSerial
+            ? (session.Kind, session.Serial?.PortName?.ToUpperInvariant() ?? "", 0, "")
+            : (session.Kind, session.Host.ToUpperInvariant(), session.Port, session.Username);
+
         var conflicts = new List<BackupConflict>();
         foreach (var imported in package.Sessions)
         {
-            var match = existing.FirstOrDefault(s => s.Id == imported.Id);
+            var match = byId.GetValueOrDefault(imported.Id);
             if (match is not null)
             {
                 conflicts.Add(new BackupConflict
@@ -449,29 +472,9 @@ public static class SessionsBackup
                 continue;
             }
 
-            if (imported.IsSerial)
-            {
-                match = existing.FirstOrDefault(s => s.IsSerial
-                    && string.Equals(s.Serial?.PortName, imported.Serial?.PortName, StringComparison.OrdinalIgnoreCase));
-                if (match is not null)
-                    conflicts.Add(new BackupConflict { Imported = imported, Existing = match, Match = BackupConflictMatch.Endpoint });
-            }
-            else if (imported.Kind is SessionKind.Ssh or SessionKind.Telnet)
-            {
-                match = existing.FirstOrDefault(s => s.Kind == imported.Kind
-                    && s.Port == imported.Port
-                    && s.Host.Equals(imported.Host, StringComparison.OrdinalIgnoreCase)
-                    && s.Username.Equals(imported.Username, StringComparison.Ordinal));
-                if (match is not null)
-                {
-                    conflicts.Add(new BackupConflict
-                    {
-                        Imported = imported,
-                        Existing = match,
-                        Match = BackupConflictMatch.Endpoint,
-                    });
-                }
-            }
+            if (!imported.IsLocal && endpoints.TryGetValue(Endpoint(imported), out var candidates)
+                && candidates.TryDequeue(out var endpointMatch))
+                conflicts.Add(new BackupConflict { Imported = imported, Existing = endpointMatch, Match = BackupConflictMatch.Endpoint });
         }
         return conflicts;
     }
@@ -672,11 +675,28 @@ public static class SessionsBackup
         };
     }
 
-    private static IEnumerable<Session> SelectSessions(IEnumerable<Session> sessions, BackupScope? scope) =>
-        scope is null
-            ? sessions
-            : sessions.Where(s => s.FolderScope == scope.Kind
-                && FolderPaths.IsSelfOrDescendant(s.FolderPath, scope.FolderPath));
+    // Include the transitive route without exporting unrelated siblings of a jump host.
+    private static IEnumerable<Session> SelectSessions(IReadOnlyList<Session> sessions, BackupScope? scope)
+    {
+        if (scope is null)
+            return sessions;
+        var selected = sessions.Where(s => s.FolderScope == scope.Kind
+            && FolderPaths.IsSelfOrDescendant(s.FolderPath, scope.FolderPath)).ToList();
+        if (scope.Kind == SessionKind.Local)
+            return selected;
+        var byId = sessions.ToDictionary(s => s.Id);
+        var ids = selected.Select(s => s.Id).ToHashSet();
+        // Back up even a broken route. Every selected root is visited below, so a
+        // shared hop or cycle can stop at the first ID already included.
+        foreach (var target in selected)
+        {
+            var current = target;
+            while (current.JumpHostId is { } id && byId.TryGetValue(id, out var hop)
+                && hop.Kind == SessionKind.Ssh && ids.Add(id))
+                current = hop;
+        }
+        return sessions.Where(s => ids.Contains(s.Id));
+    }
 
     private static IReadOnlyList<FolderSettings> SelectFolderSettings(
         IEnumerable<FolderSettings> settings, BackupScope? scope) =>

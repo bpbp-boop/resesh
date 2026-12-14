@@ -57,9 +57,10 @@ public sealed partial class CommitConfirmedWatcher(TimeProvider? timeProvider = 
 
     /// <summary>A new connection starts: what was half-read from the old one is dropped,
     /// including a commit it echoed but never answered, which proves nothing. The timer
-    /// stays, because it runs on the device.</summary>
-    public void ResetConnection()
+    /// stays on the device. Pass its saved timer when switching devices.</summary>
+    public void ResetConnection(CommitTimer? timer = null)
     {
+        Timer = timer ?? Timer;
         _utf8.Reset();
         ClearLine();
         _escape = EscapeState.None;
@@ -186,15 +187,16 @@ public sealed partial class CommitConfirmedWatcher(TimeProvider? timeProvider = 
             if (Timeout(armed.Groups["minutes"].Value, TimeSpan.FromMinutes(1), minimum: 0) is { } left)
             {
                 var deadline = _time.GetUtcNow() + left;
+                // An explicit device reminder supersedes an inferred confirmation at the next prompt.
+                _pending = null;
                 if (Timer is not { Status: CommitTimerStatus.Armed, Deadline: { } current } || (deadline - current).Duration() >= TimeSpan.FromMinutes(1))
                     ArmAt(deadline);
             }
-            if (_pending is { Kind: PendingKind.Arm })
-                _pending = null;
             return;
         }
         if (JunosRolledBack().IsMatch(line))
         {
+            _pending = null;
             Timer = new CommitTimer(CommitTimerStatus.RolledBack, _time.GetUtcNow());
             return;
         }

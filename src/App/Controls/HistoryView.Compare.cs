@@ -110,6 +110,8 @@ public sealed partial class HistoryView
 
         _runs = runs;
         var (earlier, later) = Neighbors(entry);
+        if (earlier is null && later is null)
+            return;
         CompareText.Text = earlier is not null ? "Compare with Previous" : "Compare with Next";
         ToolTipService.SetToolTip(CompareButton, earlier is not null
             ? $"Compare with the previous run of this command on this host ({RunTime(earlier)})"

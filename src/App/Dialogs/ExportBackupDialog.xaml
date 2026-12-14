@@ -10,7 +10,7 @@
 
     <StackPanel Spacing="12" MinWidth="500">
         <TextBlock
-            Text="The backup includes sessions, folders, settings, known hosts, registered SSH key references, highlight rules, custom icons, and workspaces when present. Private-key files and recordings are not included."
+            Text="Folder exports include required jump hosts outside the folder and their logins. A full export also includes settings, workspaces and unused key references. Private-key files and recordings are excluded."
             TextWrapping="Wrap" />
         <ComboBox
             x:Name="ScopeBox"

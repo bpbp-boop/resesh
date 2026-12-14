@@ -156,7 +156,7 @@
             <li>all words must match the command, session, folder or output; quote a phrase with "…"</li>
             <li>filters: <span class="key">host:web01</span> <span class="key">in:/etc</span> <span class="key">exit:fail</span> <span class="key">exit:127</span>, plus session, result, time and a calendar day picker</li>
             <li>off by default because output can contain secrets; each session can opt out</li>
-            <li>local only, left out of backups, 90-day retention by default, deletes overwritten on disk</li>
+            <li>local only, left out of backups, 90-day retention by default</li>
             <li>a sqlite full-text index, so history never has to fit in memory</li>
           </ul>
         </div>
@@ -182,7 +182,7 @@
           <ul class="row__bullets">
             <li>timestamps are ignored by default; ignore numbers hides counters and uptimes</li>
             <li>unchanged stretches fold away; <span class="key">f7</span> and <span class="key">shift f7</span> step between changes</li>
-            <li>pick any two runs from the list of every run, each with how it differs</li>
+            <li>choose two of up to 50 nearby runs of the same command within a saved session or across quick connects to the same target</li>
             <li>paged (--More--), truncated and lost output is flagged, so a gap is never read as a change</li>
           </ul>
         </div>
@@ -331,6 +331,7 @@
             <li>cisco ios, ios xe and ios xr: configure and its submode, such as interface, routing or bgp neighbor; ios xr adds the route processor</li>
             <li>nokia sr os md-cli: global, exclusive, private or read-only, the path, and a star for uncommitted changes</li>
             <li>commit confirmed on junos, ios xr or md-cli counts down on the tab to the rollback, turns red in the last minute, and clears when the commit is confirmed</li>
+            <li>reconnecting to the same device through the same route brings back its rollback countdown</li>
             <li>read from the prompt on screen; nothing is sent to the device</li>
             <li>a bare host# is only read as cisco when the login banner or the session icon says so, so a linux root prompt is left alone</li>
           </ul>
@@ -724,6 +725,7 @@
         </div>
         <div class="row__body">
           <ul class="row__bullets">
+            <li>folder backups include available jump hosts and keep references to missing ones for repair after restore</li>
             <li>review an import in its own tab, as a folder tree, before anything is added</li>
             <li>logins that repeat are proposed as identities and attached to the folders where they dominate</li>
             <li>securecrt's global public key is picked up from its configuration</li>
@@ -891,7 +893,7 @@
       <div class="card">
         <span class="card__tag">history</span>
         <span class="card__name">full-text search that forgets properly</span>
-        <span class="card__note">history lives in one sqlite database with an fts5 trigram index kept in step by triggers, so any substring search stays fast at tens of thousands of commands. deletes run with secure_delete, then merge the index and truncate the write-ahead log, so removed text does not linger on disk.</span>
+        <span class="card__note">history lives in one sqlite database with an fts5 trigram index kept in step by triggers, so any substring search stays fast at tens of thousands of commands. individual deletions use SQLite secure_delete and index cleanup. clear history removes the database files and discards queued writes. physical erasure is not guaranteed.</span>
       </div>
       <div class="card">
         <span class="card__tag">compare</span>

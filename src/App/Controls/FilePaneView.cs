@@ -487,7 +487,7 @@ public sealed partial class FilePaneView : UserControl, IDisposable
             }
             else
             {
-                ShowStatus(ex.Message, isError: true);
+                ShowStatus(navigation.Notice is { } failure ? $"{failure} Refresh failed: {ex.Message}" : ex.Message, isError: true);
             }
             return false;
         }
@@ -640,6 +640,7 @@ public sealed partial class FilePaneView : UserControl, IDisposable
                 ShowStatus("Another file operation is still running.", isError: true);
             return;
         }
+        string? failure = null;
         _opCts = new CancellationTokenSource();
         using var efficiencyInhibitor = App.InhibitProcessEfficiencyMode();
         _transferProgress.Start();
@@ -655,7 +656,8 @@ public sealed partial class FilePaneView : UserControl, IDisposable
         }
         catch (Exception ex) when (IsExpected(ex))
         {
-            ShowStatus($"{failurePrefix}: {ex.Message}", isError: true);
+            failure = $"{failurePrefix}: {ex.Message}";
+            ShowStatus(failure, isError: true);
         }
         finally
         {
@@ -668,7 +670,7 @@ public sealed partial class FilePaneView : UserControl, IDisposable
             TransferProgressChanged?.Invoke(TerminalProgress.None);
         }
         if (refreshAfter && !IsDisposed)
-            await NavigateAsync(_currentPath);
+            await NavigateAsync(_currentPath, failure);
     }
 
     private static bool IsExpected(Exception ex) => SftpSession.IsSshError(ex)
@@ -765,40 +767,28 @@ public sealed partial class FilePaneView : UserControl, IDisposable
         {
             // Plan first off the UI thread so large dropped directory trees never freeze input,
             // then confirm overwrites once.
-            var (files, directories) = await Task.Run(() =>
-            {
-                var plannedFiles = new List<(string Local, string Remote, long Size)>();
-                var plannedDirectories = new List<string>();
-                foreach (var local in localPaths)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(local));
-                    if (Directory.Exists(local))
-                        PlanLocalDirectory(local, RemotePath.Join(target, name), plannedFiles, plannedDirectories, token);
-                    else if (File.Exists(local))
-                        plannedFiles.Add((local, RemotePath.Join(target, name), new FileInfo(local).Length));
-                }
-                return (plannedFiles, plannedDirectories);
-            }, token);
+            var (files, directories) = await Task.Run(() => FileTransferPlan.Upload(localPaths, target, token), token);
             if (files.Count == 0 && directories.Count == 0)
                 return;
 
             var clashes = await Task.Run(() =>
             {
-                var count = 0;
+                var paths = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var group in files.GroupBy(f => RemotePath.Parent(f.Remote)))
                 {
                     token.ThrowIfCancellationRequested();
                     if (!sftp.DirectoryExists(group.Key))
                         continue;
                     var taken = sftp.ListDirectory(group.Key).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-                    count += group.Count(f => taken.Contains(RemotePath.FileName(f.Remote)));
+                    foreach (var file in group)
+                        if (taken.Contains(RemotePath.FileName(file.Remote)))
+                            paths.Add(file.Remote);
                 }
-                return count;
+                return paths;
             }, token);
-            if (clashes > 0 && !await ConfirmAsync(
+            if (clashes.Count > 0 && !await ConfirmAsync(
                     "Overwrite Files",
-                    $"{clashes} file{(clashes == 1 ? " already exists" : "s already exist")} in {target} and will be overwritten.",
+                    $"{clashes.Count} file{(clashes.Count == 1 ? " already exists" : "s already exist")} in {target} and will be overwritten.",
                     "Overwrite"))
                 return;
 
@@ -817,25 +807,12 @@ public sealed partial class FilePaneView : UserControl, IDisposable
                     index++;
                     var name = RemotePath.FileName(remote);
                     ReportTransfer("Uploading", name, index, files.Count, 0, sizeBytes);
-                    sftp.Upload(local, remote, done => ReportTransfer("Uploading", name, index, files.Count, done, sizeBytes), token);
+                    sftp.Upload(local, remote, done => ReportTransfer("Uploading", name, index, files.Count, done, sizeBytes),
+                        token, overwrite: clashes.Contains(remote));
                 }
             }, token);
             ShowStatus($"Uploaded {files.Count} file{(files.Count == 1 ? "" : "s")}.", isError: false);
         });
-    }
-
-    private static void PlanLocalDirectory(
-        string localDir, string remoteDir, List<(string, string, long)> files, List<string> directories, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        directories.Add(remoteDir);
-        foreach (var dir in Directory.EnumerateDirectories(localDir))
-            PlanLocalDirectory(dir, RemotePath.Join(remoteDir, Path.GetFileName(dir)), files, directories, token);
-        foreach (var file in Directory.EnumerateFiles(localDir))
-        {
-            token.ThrowIfCancellationRequested();
-            files.Add((file, RemotePath.Join(remoteDir, Path.GetFileName(file)), new FileInfo(file).Length));
-        }
     }
 
     // ---- downloads ----
@@ -878,32 +855,11 @@ public sealed partial class FilePaneView : UserControl, IDisposable
         await RunOperationAsync("Download failed", async (sftp, token) =>
         {
             // Plan the full file list up front (recursing into directories) for stable progress.
-            var files = new List<(RemoteFileEntry Entry, string Local)>();
-            var openTargets = new List<string>();
             var writtenPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            await Task.Run(() =>
+            var plan = await Task.Run(() =>
             {
-                var plannedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var entry in entries)
-                {
-                    var safeName = WindowsDownloadPath.ValidateName(entry.Name);
-                    var localName = RemotePath.UniqueName(
-                        safeName,
-                        name =>
-                        {
-                            var candidate = WindowsDownloadPath.Combine(targetDir, targetDir, name);
-                            return plannedPaths.Contains(candidate) || File.Exists(candidate) || Directory.Exists(candidate);
-                        });
-                    var localPath = WindowsDownloadPath.Combine(targetDir, targetDir, localName);
-                    plannedPaths.Add(localPath);
-                    if (entry.IsDirectory && !entry.IsSymlink)
-                        PlanRemoteDirectory(sftp, entry.FullPath, localPath, targetDir, files, token);
-                    else
-                        files.Add((entry, localPath));
-                    if (openAfter)
-                        openTargets.Add(localPath);
-                }
-
+                var download = FileTransferPlan.Download(entries, targetDir, sftp.ListDirectory, token);
+                var files = download.Files;
                 var index = 0;
                 foreach (var (entry, local) in files)
                 {
@@ -919,40 +875,18 @@ public sealed partial class FilePaneView : UserControl, IDisposable
                         token);
                     writtenPaths[local] = written;
                 }
+                return download;
             }, token);
 
-            ShowStatus($"Downloaded {files.Count} file{(files.Count == 1 ? "" : "s")} to {targetDir}", isError: false);
-            foreach (var planned in openTargets)
+            ShowStatus($"Downloaded {plan.Files.Count} file{(plan.Files.Count == 1 ? "" : "s")} to {targetDir}", isError: false);
+            if (!openAfter)
+                return;
+            foreach (var planned in plan.Targets)
             {
                 var path = writtenPaths.GetValueOrDefault(planned, planned);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
             }
         }, refreshAfter: false);
-    }
-
-    private static void PlanRemoteDirectory(
-        SftpSession sftp, string remoteDir, string localDir, string targetRoot,
-        List<(RemoteFileEntry, string)> files, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        Directory.CreateDirectory(localDir);
-        var plannedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var child in sftp.ListDirectory(remoteDir))
-        {
-            var localName = RemotePath.UniqueName(
-                WindowsDownloadPath.ValidateName(child.Name),
-                name =>
-                {
-                    var candidate = WindowsDownloadPath.Combine(targetRoot, localDir, name);
-                    return plannedPaths.Contains(candidate) || File.Exists(candidate) || Directory.Exists(candidate);
-                });
-            var childLocalPath = WindowsDownloadPath.Combine(targetRoot, localDir, localName);
-            plannedPaths.Add(childLocalPath);
-            if (child.IsDirectory && !child.IsSymlink)
-                PlanRemoteDirectory(sftp, child.FullPath, childLocalPath, targetRoot, files, token);
-            else
-                files.Add((child, childLocalPath));
-        }
     }
 
     private async Task RunLocalOperationAsync(string failurePrefix, Action<LocalFileSystem> work)
@@ -965,20 +899,22 @@ public sealed partial class FilePaneView : UserControl, IDisposable
                 ShowStatus("Another file operation is still running.", isError: true);
             return;
         }
+        string? failure = null;
         try
         {
             await Task.Run(() => work(localFiles));
         }
         catch (Exception ex) when (IsExpected(ex))
         {
-            ShowStatus($"{failurePrefix}: {ex.Message}", isError: true);
+            failure = $"{failurePrefix}: {ex.Message}";
+            ShowStatus(failure, isError: true);
         }
         finally
         {
             _activity.EndOperation();
         }
         if (!IsDisposed)
-            await NavigateAsync(_currentPath);
+            await NavigateAsync(_currentPath, failure);
     }
 
     /// <summary>Takes the trimmed name. Local names follow the download rule, so trailing dots
