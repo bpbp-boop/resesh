@@ -263,6 +263,80 @@ public sealed class TabStripActionStateTests
             ApplySessionSettings = _ => { }, ReportError = _ => { },
         });
 
+    private sealed class TerminalActions : ITabActionSource
+    {
+        public event Action? FilePaneOpenChanged;
+        public event Action? CommandsPanelOpenChanged;
+        public event Action? CaptureStateChanged;
+        public bool IsFilePaneOpen => true;
+        public bool IsCommandsPanelOpen => true;
+        public bool IsRecording => true;
+        public bool CanRecord => true;
+        public bool IsRewinding => false;
+        public bool CanRewind => true;
+        public bool HasFileExplorer => true;
+
+        public void NotifyAll()
+        {
+            FilePaneOpenChanged?.Invoke();
+            CommandsPanelOpenChanged?.Invoke();
+            CaptureStateChanged?.Invoke();
+        }
+    }
+
+    [Fact]
+    public void ActionsFollowOnlyTheCurrentTabAndItsLatestView()
+    {
+        var updates = 0;
+        using var actions = new TabActions(() => updates++);
+        var first = Tab();
+        var second = Tab();
+        var oldView = new TerminalActions();
+        var newView = new TerminalActions();
+        actions.Observe(first);
+        Assert.False(actions.CanRecord);
+        first.View = oldView;
+        Assert.Equal(1, updates);
+        actions.Observe(first);
+        oldView.NotifyAll();
+        Assert.Equal(4, updates);
+        first.View = newView;
+        Assert.Equal(5, updates);
+        oldView.NotifyAll();
+        Assert.Equal(5, updates);
+        newView.NotifyAll();
+        Assert.Equal(8, updates);
+        actions.Observe(second);
+        first.View = null;
+        newView.NotifyAll();
+        Assert.Equal(8, updates);
+        second.View = newView;
+        Assert.Equal(9, updates);
+        actions.Dispose();
+        second.View = null;
+        newView.NotifyAll();
+        Assert.Equal(9, updates);
+    }
+
+    [Fact]
+    public void LockingATabKeepsIndicatorsButDisablesItsTerminalActions()
+    {
+        var tab = Tab();
+        tab.View = new TerminalActions();
+        using var actions = new TabActions(() => { });
+        actions.Observe(tab);
+        Assert.True(actions.CanRecord && actions.CanRewind && actions.CanShowCommands && actions.CanShowFiles);
+        tab.MarkConnected();
+        tab.Lock("secret");
+        Assert.False(actions.CanRecord);
+        Assert.False(actions.CanRewind);
+        Assert.False(actions.CanShowCommands);
+        Assert.False(actions.CanShowFiles);
+        Assert.True(actions.IsRecording);
+        Assert.True(actions.IsFilePaneOpen);
+        Assert.True(actions.IsCommandsPanelOpen);
+    }
+
     [Fact]
     public void ActionButtonsDimOnlyInAnUnfocusedGroup()
     {

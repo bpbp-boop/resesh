@@ -13,6 +13,7 @@ const sizing = fs.readFileSync(path.join(controls, "TabStripSizing.cs"), "utf8")
 const terminalView = fs.readFileSync(
   path.join(__dirname, "..", "src", "App", "Terminal", "TerminalTabView.cs"),
   "utf8");
+const actions = fs.readFileSync(path.join(controls, "..", "ViewModels", "TabActions.cs"), "utf8");
 const mainWindow = require("./support/mainWindowSource");
 
 function xamlDouble(key) {
@@ -160,7 +161,8 @@ test("record controls follow the button foreground instead of using warning red"
 });
 
 test("action buttons refresh when their group gains or loses focus", () => {
-  assert.match(code, /nameof\(TabViewModel\.IsGroupFocused\)[\s\S]{0,80}?UpdateTabActionButtons\(\)/);
+  assert.match(code, /new TabActions\(UpdateTabActionButtons\)/);
+  assert.match(actions, /nameof\(TabViewModel\.IsGroupFocused\)[\s\S]{0,80}?refresh\(\)/);
 });
 
 test("the current-folder action uses the host action", () => {
@@ -168,8 +170,10 @@ test("the current-folder action uses the host action", () => {
 });
 
 test("the tab-bar toggle follows selection and all file-pane open and close routes", () => {
-  assert.match(code, /nameof\(TabGroupViewModel\.SelectedTab\)[\s\S]*?ObserveFilePaneButtonTab\(\)/);
-  assert.match(code, /FilePaneOpenChanged \+= ActionButtonView_StateChanged/);
+  assert.match(code, /nameof\(TabGroupViewModel\.SelectedTab\)[\s\S]*?UpdateTabActionButtons\(\)/);
+  assert.match(code, /var tab = Group\.SelectedTab;\s*_actions\.Observe\(tab\);/);
+  assert.match(code, /_actions\.Dispose\(\)/);
+  assert.match(actions, /FilePaneOpenChanged \+= refresh/);
   assert.match(code, /FilePaneToggle\.IsChecked = isOpen/);
   assert.match(terminalView, /public event Action\? FilePaneOpenChanged/);
   assert.match(terminalView, /new TerminalFilePane\([\s\S]*?\(\) => FilePaneOpenChanged\?\.Invoke\(\)/);

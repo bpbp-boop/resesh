@@ -109,8 +109,7 @@ public sealed partial class TabGroupView : UserControl
     private readonly SolidColorBrush _focusEdgeBrush = new(Microsoft.UI.Colors.Transparent);
     private bool _showsFocusEdge;
     private double _focusEdgeThickness = 1;
-    private TabViewModel? _filePaneButtonTab;
-    private Terminal.TerminalTabView? _filePaneButtonView;
+    private readonly TabActions _actions;
     private double _expandedTabActionsWidth = TabStripSizing.ExpandedTabActionsFallbackWidth;
     private bool _terminalVisibilityDeferred;
 
@@ -120,6 +119,7 @@ public sealed partial class TabGroupView : UserControl
     {
         Group = group;
         _host = host;
+        _actions = new TabActions(UpdateTabActionButtons);
         _tabBackgroundBrush = new SolidColorBrush(_themePalette.InactiveTab);
         _tabDividerBrush = new SolidColorBrush(_themePalette.Divider);
         InitializeComponent();
@@ -129,7 +129,7 @@ public sealed partial class TabGroupView : UserControl
         _dragScrollTimer.OnTick(ScrollDraggedTabs);
         _tabMenu = BuildTabMenu();
         _tabMenu.Closed += TabMenu_Closed;
-        ObserveFilePaneButtonTab();
+        UpdateTabActionButtons();
 
         // Source changes refresh the layout and action buttons. WinUI's native tab-items
         // event runs when it has received the new collection state; use that event to
@@ -210,18 +210,7 @@ public sealed partial class TabGroupView : UserControl
         Group.Tabs.CollectionChanged -= GroupTabs_CollectionChanged;
         Group.PropertyChanged -= Group_PropertyChanged;
         _tabMenu.Closed -= TabMenu_Closed;
-        if (_filePaneButtonTab is not null)
-        {
-            _filePaneButtonTab.PropertyChanged -= FilePaneButtonTab_PropertyChanged;
-            _filePaneButtonTab = null;
-        }
-        if (_filePaneButtonView is not null)
-        {
-            _filePaneButtonView.FilePaneOpenChanged -= ActionButtonView_StateChanged;
-            _filePaneButtonView.CommandsPanelOpenChanged -= ActionButtonView_StateChanged;
-            _filePaneButtonView.CaptureStateChanged -= ActionButtonView_StateChanged;
-            _filePaneButtonView = null;
-        }
+        _actions.Dispose();
         _menuTab = null;
         _middleClickTab = null;
         _previewTab = null;
@@ -247,7 +236,7 @@ public sealed partial class TabGroupView : UserControl
         {
             SyncTerminalVisibility();
             _host.ViewModel.NotifyActiveTabChanged();
-            ObserveFilePaneButtonTab();
+            UpdateTabActionButtons();
             FocusTerminal(Group.SelectedTab);
             QueueTabDividerRefresh();
         }
@@ -777,52 +766,17 @@ public sealed partial class TabGroupView : UserControl
 
     // ---- tab-bar action buttons (show commands, current folder, file pane) ----
 
-    private void ObserveFilePaneButtonTab()
-    {
-        if (_filePaneButtonTab is not null)
-            _filePaneButtonTab.PropertyChanged -= FilePaneButtonTab_PropertyChanged;
-        if (_filePaneButtonView is not null)
-        {
-            _filePaneButtonView.FilePaneOpenChanged -= ActionButtonView_StateChanged;
-            _filePaneButtonView.CommandsPanelOpenChanged -= ActionButtonView_StateChanged;
-            _filePaneButtonView.CaptureStateChanged -= ActionButtonView_StateChanged;
-        }
-
-        _filePaneButtonTab = Group.SelectedTab;
-        _filePaneButtonView = _filePaneButtonTab?.View as Terminal.TerminalTabView;
-
-        if (_filePaneButtonTab is not null)
-            _filePaneButtonTab.PropertyChanged += FilePaneButtonTab_PropertyChanged;
-        if (_filePaneButtonView is not null)
-        {
-            _filePaneButtonView.FilePaneOpenChanged += ActionButtonView_StateChanged;
-            _filePaneButtonView.CommandsPanelOpenChanged += ActionButtonView_StateChanged;
-            _filePaneButtonView.CaptureStateChanged += ActionButtonView_StateChanged;
-        }
-
-        UpdateTabActionButtons();
-    }
-
-    private void FilePaneButtonTab_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(TabViewModel.View))
-            ObserveFilePaneButtonTab();
-        else if (e.PropertyName is nameof(TabViewModel.Session) or nameof(TabViewModel.IsLocked)
-                 or nameof(TabViewModel.State) or nameof(TabViewModel.IsGroupFocused))
-            UpdateTabActionButtons();
-    }
-
-    private void ActionButtonView_StateChanged() => UpdateTabActionButtons();
-
     /// <summary>The window split, zoomed or restored: the zoom button follows.</summary>
     public void RefreshLayoutActions() => UpdateTabActionButtons();
 
     private void UpdateTabActionButtons()
     {
+        var tab = Group.SelectedTab;
+        _actions.Observe(tab);
         // An empty group has nothing the buttons could act on: hide the whole cluster.
         // App pages get no terminal actions, only zoom while the window has panes.
         var zoomAvailable = _host.ViewModel.IsSplit || _host.ViewModel.IsZoomed;
-        var terminalTab = Group.SelectedTab is { IsAppPage: false };
+        var terminalTab = tab is { IsAppPage: false };
         TabStripActions.Visibility = Group.Tabs.Count > 0 && (terminalTab || zoomAvailable)
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -837,24 +791,20 @@ public sealed partial class TabGroupView : UserControl
         ToolTipService.SetToolTip(ZoomButton, AppShortcuts.ToolTip(zoomLabel, ShortcutIds.ZoomTab));
         AutomationProperties.SetName(ZoomButton, zoomLabel);
         ZoomOverflowItem.Text = zoomLabel;
-        TabStripActions.Opacity = TabStripActionState.Opacity(Group.SelectedTab?.IsGroupFocused);
+        TabStripActions.Opacity = TabStripActionState.Opacity(tab?.IsGroupFocused);
         UpdateTabActionLayout();
 
-        var tab = Group.SelectedTab;
-        var isOpen = tab?.View is Terminal.TerminalTabView { IsFilePaneOpen: true };
-        var commandsOpen = tab?.View is Terminal.TerminalTabView { IsCommandsPanelOpen: true };
-        var recording = tab?.View is Terminal.TerminalTabView { IsRecording: true };
-        var rewinding = tab?.View is Terminal.TerminalTabView { IsRewinding: true };
-        ShowCommandsButton.IsEnabled = tab is not null && !tab.IsLocked && tab.View is Terminal.TerminalTabView;
-        FilePaneToggle.IsEnabled = tab?.Capabilities.FilePane == true
-            && !tab.IsLocked
-            && tab.View is Terminal.TerminalTabView;
+        var isOpen = _actions.IsFilePaneOpen;
+        var commandsOpen = _actions.IsCommandsPanelOpen;
+        var recording = _actions.IsRecording;
+        var rewinding = _actions.IsRewinding;
+        ShowCommandsButton.IsEnabled = _actions.CanShowCommands;
+        FilePaneToggle.IsEnabled = _actions.CanShowFiles;
         CurrentFolderOverflowItem.IsEnabled = TabStripActionState.CurrentFolderEnabled(tab);
-        var explorerAvailable = tab?.View is Terminal.TerminalTabView { HasFileExplorer: true };
-        OpenInExplorerOverflowItem.Visibility = explorerAvailable ? Visibility.Visible : Visibility.Collapsed;
+        OpenInExplorerOverflowItem.Visibility = _actions.HasFileExplorer ? Visibility.Visible : Visibility.Collapsed;
         OpenInExplorerOverflowItem.IsEnabled = CurrentFolderOverflowItem.IsEnabled;
-        RecordButton.IsEnabled = tab?.View is Terminal.TerminalTabView { CanRecord: true } && !tab.IsLocked;
-        RewindButton.IsEnabled = tab?.View is Terminal.TerminalTabView { CanRewind: true } && !tab.IsLocked;
+        RecordButton.IsEnabled = _actions.CanRecord;
+        RewindButton.IsEnabled = _actions.CanRewind;
         RecordOverflowItem.IsEnabled = RecordButton.IsEnabled;
         RewindOverflowItem.IsEnabled = RewindButton.IsEnabled;
         ShowCommandsOverflowItem.IsEnabled = ShowCommandsButton.IsEnabled;

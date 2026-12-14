@@ -25,7 +25,7 @@ namespace Resesh.App.Terminal;
 /// restart). The live shell is an
 /// <see cref="ITerminalBackend"/>; SSH-only surfaces keep a typed reference beside it.
 /// </summary>
-public sealed partial class TerminalTabView : Grid, IDisposable
+public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSource
 {
     private readonly TabViewModel _tab;
     private readonly ICredentialService _credentials;
