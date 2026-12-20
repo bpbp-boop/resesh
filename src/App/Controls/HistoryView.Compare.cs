@@ -195,7 +195,7 @@ public sealed partial class HistoryView
         NewerRunBox.SelectedItem = choices.FirstOrDefault(choice => choice.Entry.Id == newer.Id);
         _suppressCompareEvents = false;
         BuildKeyHints();
-        _ = RefreshComparisonAsync(older, newer);
+        _ = RefreshComparisonAsync(older, newer, entering: true);
         DispatcherQueue.TryPost(() => CompareBackButton.Focus(FocusState.Programmatic));
     }
 
@@ -206,6 +206,7 @@ public sealed partial class HistoryView
         _compareMode = false;
         _compareVersion++;
         DiffList.ItemsSource = null;
+        ComparisonTable.Clear();
         ApplyModeVisibility();
         BuildKeyHints();
         if (IsOpen)
@@ -228,13 +229,44 @@ public sealed partial class HistoryView
 
     private void RefreshCurrent()
     {
-        if (_compareMode && OlderRunBox.SelectedItem is HistoryRunChoice older && NewerRunBox.SelectedItem is HistoryRunChoice newer)
+        if (!_suppressCompareEvents && _compareMode && OlderRunBox.SelectedItem is HistoryRunChoice older && NewerRunBox.SelectedItem is HistoryRunChoice newer)
             _ = RefreshComparisonAsync(older.Entry, newer.Entry);
     }
 
-    private async Task RefreshComparisonAsync(CommandHistoryEntry older, CommandHistoryEntry newer)
+    private bool ShowTableComparison(CommandHistoryEntry older, CommandHistoryEntry newer, bool entering)
+    {
+        var before = ReferenceEquals(older, _selected) ? _outputTable : JunosTable.Parse(older);
+        var after = ReferenceEquals(newer, _selected) ? _outputTable : JunosTable.Parse(newer);
+        var available = before is not null && after is not null && before.IsBgp == after.IsBgp && older.Id != newer.Id;
+        _suppressCompareEvents = true;
+        TableLayoutItem.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        if (entering && available && TableToggle.IsChecked == true)
+            CompareLayoutBar.SelectedItem = TableLayoutItem;
+        else if (CompareLayoutBar.SelectedItem is null || ((entering || !available) && CompareLayoutBar.SelectedItem == TableLayoutItem))
+            CompareLayoutBar.SelectedItem = UnifiedLayoutItem;
+        _suppressCompareEvents = false;
+        var show = available && CompareLayoutBar.SelectedItem == TableLayoutItem;
+        ComparisonTable.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        DiffList.Visibility = ChangeNavigation.Visibility = IgnoreNumbersBox.Visibility =
+            IgnoreTimestampsBox.Visibility = ShowAllLinesBox.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        if (!show)
+        {
+            ComparisonTable.Clear();
+            return false;
+        }
+
+        DiffList.ItemsSource = null;
+        CompareWarning.IsOpen = false;
+        CompareSummary.Text = FormatApart(newer.StartedAt - older.StartedAt);
+        ComparisonTable.Show(after!, before);
+        return true;
+    }
+
+    private async Task RefreshComparisonAsync(CommandHistoryEntry older, CommandHistoryEntry newer, bool entering = false)
     {
         var version = ++_compareVersion;
+        if (ShowTableComparison(older, newer, entering))
+            return;
         var options = CompareOptions;
         var sideBySide = ReferenceEquals(CompareLayoutBar.SelectedItem, SideBySideLayoutItem);
         var context = ShowAllLinesBox.IsChecked == true ? -1 : CompareContext;

@@ -105,6 +105,11 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 - Put a command back at the prompt, or reopen the session it ran in.
 - **Compare runs:** diff two runs of `show bgp summary` from yesterday and today, with changed words marked.
   Timestamps and counters can be ignored so only the real change is left.
+- **Junos tables (prototype).** Select a complete `show bgp summary` or `show interfaces terse` run
+  in history and choose **Table**. Filter by peer, interface, address or state. Choose **Compare
+  with Previous** to see changed rows first. BGP comparison checks the peer address, AS, state
+  and flap count. Use **Unified** or **Side by side** to check route counts, timers and packet totals.
+  **Copy Output** always copies the original text.
 - Off by default, local only, never in backups. Clearing history also discards queued writes.
 
 ### Rewind and recording

@@ -498,6 +498,10 @@
                                     <FontIcon Glyph="&#xE70D;" FontSize="11" />
                                 </Button>
                                 <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0">
+                                    <ToggleButton x:Name="TableToggle" Height="28" Padding="8,0"
+                                                  Content="Table" Visibility="Collapsed" Click="TableToggle_Click"
+                                                  ToolTipService.ToolTip="Show Junos output as a table"
+                                                  AutomationProperties.AutomationId="HistoryTable" />
                                     <ToggleButton
                                         x:Name="WrapToggle"
                                         Height="28"
@@ -533,6 +537,7 @@
                                     BorderBrush="{StaticResource SessionChromeFrameBrush}"
                                     BorderThickness="1">
                                     <Grid>
+                                        <controls:JunosTableView x:Name="OutputTable" Visibility="Collapsed" />
                                         <ScrollViewer
                                             x:Name="OutputScroller"
                                             Padding="12,10"
@@ -661,7 +666,7 @@
                                 Foreground="{StaticResource SessionTreeForegroundBrush}"
                                 AutomationProperties.LiveSetting="Polite"
                                 AutomationProperties.AutomationId="HistoryCompareSummary" />
-                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4">
+                            <StackPanel x:Name="ChangeNavigation" Grid.Column="4" Orientation="Horizontal" Spacing="4">
                                 <TextBlock
                                     x:Name="ChangePosition"
                                     Margin="0,0,4,0"
@@ -692,8 +697,10 @@
                         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16">
                             <SelectorBar x:Name="CompareLayoutBar" SelectionChanged="CompareLayout_Changed"
                                          AutomationProperties.Name="Layout">
-                                <SelectorBarItem x:Name="UnifiedLayoutItem" Text="Unified" IsSelected="True" />
+                                <SelectorBarItem x:Name="UnifiedLayoutItem" Text="Unified" />
                                 <SelectorBarItem x:Name="SideBySideLayoutItem" Text="Side by side" />
+                                <SelectorBarItem x:Name="TableLayoutItem" Text="Table" Visibility="Collapsed"
+                                                 AutomationProperties.AutomationId="HistoryCompareTable" />
                             </SelectorBar>
                             <CheckBox
                                 x:Name="IgnoreTimestampsBox"
@@ -732,23 +739,26 @@
                             Background="{StaticResource SessionInputBrush}"
                             BorderBrush="{StaticResource SessionChromeFrameBrush}"
                             BorderThickness="1">
-                            <ListView
-                                x:Name="DiffList"
-                                SelectionMode="None"
-                                IsItemClickEnabled="True"
-                                ItemClick="DiffList_ItemClick"
-                                ItemTemplateSelector="{StaticResource DiffRowTemplateSelector}"
-                                AutomationProperties.Name="Differences"
-                                AutomationProperties.AutomationId="HistoryDiff">
-                                <ListView.ItemContainerStyle>
-                                    <Style TargetType="ListViewItem">
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="MinHeight" Value="0" />
-                                        <Setter Property="Padding" Value="0" />
-                                        <Setter Property="Margin" Value="0" />
-                                    </Style>
-                                </ListView.ItemContainerStyle>
-                            </ListView>
+                            <Grid>
+                                <controls:JunosTableView x:Name="ComparisonTable" Visibility="Collapsed" />
+                                <ListView
+                                    x:Name="DiffList"
+                                    SelectionMode="None"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="DiffList_ItemClick"
+                                    ItemTemplateSelector="{StaticResource DiffRowTemplateSelector}"
+                                    AutomationProperties.Name="Differences"
+                                    AutomationProperties.AutomationId="HistoryDiff">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="MinHeight" Value="0" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Margin" Value="0" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                </ListView>
+                            </Grid>
                         </Border>
                     </Grid>
                 </Grid>
