@@ -117,6 +117,7 @@ public sealed partial class HistoryView : UserControl
     private DispatcherQueueTimer? _searchDebounce;
     private DispatcherQueueTimer? _feedbackTimer;
     private CommandHistoryEntry? _selected;
+    private JunosTable? _outputTable;
     private HistoryListItem? _selectedItem;
     private IReadOnlyList<TextSpan> _outputSpans = [];
     private int _activeMatch = -1;
@@ -509,6 +510,7 @@ public sealed partial class HistoryView : UserControl
 
     private void ShowDetail(CommandHistoryEntry? entry)
     {
+        var sameRun = entry is not null && entry.Id == _selected?.Id;
         _selected = entry;
         if (entry is null)
         {
@@ -559,7 +561,7 @@ public sealed partial class HistoryView : UserControl
         OpenSessionText.Text = sessionName is null ? "Open Session" : $"Open {sessionName}";
         ToolTipService.SetToolTip(OpenSessionButton, AppShortcuts.ToolTip("Connect in a new tab", ShortcutIds.HistoryOpenSession));
 
-        SetOutput(entry);
+        SetOutput(entry, sameRun);
         _ = LoadRunsAsync(entry);
     }
 
@@ -589,8 +591,17 @@ public sealed partial class HistoryView : UserControl
         FactsGrid.Children.Add(text);
     }
 
-    private void SetOutput(CommandHistoryEntry? entry)
+    private void SetOutput(CommandHistoryEntry? entry, bool sameRun = false)
     {
+        // History refreshes when other tabs finish commands. Preserve the current table filter.
+        if (!sameRun)
+        {
+            _outputTable = JunosTable.Parse(entry);
+            TableToggle.Visibility = _outputTable is null ? Visibility.Collapsed : Visibility.Visible;
+            TableToggle.IsChecked = false;
+            OutputTable.Clear();
+            ShowOutputTable(false);
+        }
         OutputText.Blocks.Clear();
         OutputText.TextHighlighters.Clear();
         _outputRun = null;
@@ -635,10 +646,25 @@ public sealed partial class HistoryView : UserControl
             // Layout must exist before a match position can be measured.
             DispatcherQueue.TryPost(DispatcherQueuePriority.Low, () =>
             {
-                if (_activeMatch < 0 && _outputSpans.Count > 0 && ReferenceEquals(entry, _selected))
+                if (TableToggle.IsChecked != true && _activeMatch < 0 && _outputSpans.Count > 0 && ReferenceEquals(entry, _selected))
                     GoToMatch(0);
             });
         }
+    }
+
+    private void TableToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (TableToggle.IsChecked == true && _outputTable is { } table)
+            OutputTable.Show(table);
+        ShowOutputTable(TableToggle.IsChecked == true);
+        UpdateMatchNavigation();
+    }
+
+    private void ShowOutputTable(bool show)
+    {
+        OutputTable.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        OutputScroller.Visibility = WrapToggle.Visibility = MatchPosition.Visibility =
+            show ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateMatchNavigation()
@@ -651,8 +677,8 @@ public sealed partial class HistoryView : UserControl
             _ when _activeMatch < 0 => $"{count:N0} matches",
             _ => $"{_activeMatch + 1:N0} of {count:N0}",
         };
-        PreviousMatchButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        NextMatchButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PreviousMatchButton.Visibility = NextMatchButton.Visibility =
+            count > 0 && TableToggle.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void GoToMatch(int index)
@@ -878,16 +904,28 @@ public sealed partial class HistoryView : UserControl
                 ExitCompare();
                 break;
             case ShortcutIds.HistoryNextChange:
-                GoToChange(_changeCursor + 1);
+                if (ComparisonTable.Visibility == Visibility.Visible)
+                    ComparisonTable.Step(1, changesOnly: true);
+                else
+                    GoToChange(_changeCursor + 1);
                 break;
             case ShortcutIds.HistoryPreviousChange:
-                GoToChange(_changeCursor - 1);
+                if (ComparisonTable.Visibility == Visibility.Visible)
+                    ComparisonTable.Step(-1, changesOnly: true);
+                else
+                    GoToChange(_changeCursor - 1);
                 break;
             case ShortcutIds.HistoryNextMatch:
-                GoToMatch(_activeMatch + 1);
+                if (TableToggle.IsChecked == true)
+                    OutputTable.Step(1, changesOnly: false);
+                else
+                    GoToMatch(_activeMatch + 1);
                 break;
             case ShortcutIds.HistoryPreviousMatch:
-                GoToMatch(_activeMatch - 1);
+                if (TableToggle.IsChecked == true)
+                    OutputTable.Step(-1, changesOnly: false);
+                else
+                    GoToMatch(_activeMatch - 1);
                 break;
             // The table lists the backward chord (↑, PgUp) first.
             case ShortcutIds.HistorySelect when inNavigator:

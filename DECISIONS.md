@@ -3474,3 +3474,16 @@ so a failed dial elsewhere cannot erase it. Reset the parser on every attempt.
 A folder backup must still work when the route cannot connect. Walk available
 SSH references once, preserving missing links and cycles for repair after restore.
 Keep strict route validation on the connection path.
+
+## 2026-12-21 - Derive Junos tables from command history
+
+Network devices can report prompts without shell integration. Use the command and
+the output format together to recognise a complete listing. Accept the optional
+`run` prefix and `| no-more` suffix. Reject filters, paging, failed commands, lost or
+truncated output, duplicate keys and inconsistent peer counts. Keep the original
+text as the only stored copy. Table mode needs no new device commands or store migration.
+
+Junos can report route counts in the state column for an established peer.
+Compare peer address, AS, state and flap count. Keep route and packet counters
+and elapsed time out of the change decision. Users can check those fields in
+the text comparison. Keep protocol and address continuations with their interface.

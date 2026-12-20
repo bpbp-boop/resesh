@@ -8,6 +8,10 @@ and the git history.
 
 ## Shipped
 
+- **Junos tables (prototype)** — filter complete `show bgp summary` and `show interfaces terse`
+  results in command history. Compare peers by address and interfaces by name. The original
+  output and both text comparison layouts remain available.
+
 - **Session reliability** - visible rollback badges keep ticking, even on unselected tabs.
   Additive workspace restores keep existing tabs in place. History comparison follows
   older selections and new Quick Connect runs. Folder exports carry required jump routes.

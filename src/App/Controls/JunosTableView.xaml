@@ -1,0 +1,72 @@
+<UserControl
+    x:Class="Resesh.App.Controls.JunosTableView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Resesh.App.Controls"
+    Foreground="{StaticResource SessionTreeForegroundBrush}">
+    <Grid RowDefinitions="Auto,Auto,*">
+        <Grid Margin="12,8" ColumnDefinitions="*,*" ColumnSpacing="8">
+            <TextBlock x:Name="Summary" VerticalAlignment="Center" FontWeight="SemiBold"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <TextBox x:Name="Filter" Grid.Column="1" PlaceholderText="Filter rows"
+                     TextChanged="Filter_TextChanged" AutomationProperties.Name="Filter table rows"
+                     AutomationProperties.AutomationId="JunosFilter" />
+        </Grid>
+        <Grid Grid.Row="1" Background="{StaticResource SessionShellBrush}" Padding="12,6"
+              ColumnDefinitions="1.65*,0.8*,1.45*,0.8*,1.55*" ColumnSpacing="8">
+            <Grid.Resources>
+                <Style TargetType="TextBlock">
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                    <Setter Property="FontSize" Value="12" />
+                    <Setter Property="TextWrapping" Value="Wrap" />
+                    <Setter Property="Foreground" Value="{StaticResource SessionTreeMutedForegroundBrush}" />
+                </Style>
+            </Grid.Resources>
+            <TextBlock x:Name="NameHeader" />
+            <TextBlock x:Name="AttributeHeader" Grid.Column="1" />
+            <TextBlock x:Name="StateHeader" Grid.Column="2" />
+            <TextBlock x:Name="FlapsHeader" Grid.Column="3" Text="Flaps" />
+            <TextBlock x:Name="DetailsHeader" Grid.Column="4" />
+        </Grid>
+        <ListView x:Name="Rows" Grid.Row="2" SelectionMode="Single"
+                  AutomationProperties.AutomationId="JunosRows">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="controls:JunosDisplayRow">
+                    <Grid Padding="12,7" ColumnDefinitions="1.65*,0.8*,1.45*,0.8*,1.55*" ColumnSpacing="8"
+                          BorderThickness="0,0,0,1" BorderBrush="{StaticResource SessionChromeFrameBrush}"
+                          AutomationProperties.Name="{x:Bind Description}">
+                        <Grid.Resources>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource SessionTreeForegroundBrush}" />
+                                <Setter Property="FontSize" Value="13" />
+                                <Setter Property="TextWrapping" Value="Wrap" />
+                            </Style>
+                        </Grid.Resources>
+                        <StackPanel>
+                            <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" />
+                            <TextBlock Text="{x:Bind Change}" Visibility="{x:Bind ChangeVisibility}"
+                                       Foreground="{StaticResource SessionTreeMutedForegroundBrush}" FontSize="12" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{x:Bind Attribute}" />
+                        <Grid Grid.Column="2" ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <Ellipse Width="7" Height="7" Margin="0,6,0,0" VerticalAlignment="Top" Fill="{x:Bind Dot}" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind State}" />
+                        </Grid>
+                        <TextBlock Grid.Column="3" Text="{x:Bind Flaps}" />
+                        <TextBlock Grid.Column="{x:Bind DetailsColumn}" Grid.ColumnSpan="2" Text="{x:Bind Details}" />
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <TextBlock Grid.Row="2" x:Name="Empty" Margin="12" Visibility="Collapsed"
+                   Foreground="{StaticResource SessionTreeMutedForegroundBrush}" />
+    </Grid>
+</UserControl>
