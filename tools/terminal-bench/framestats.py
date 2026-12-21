@@ -4,10 +4,17 @@
 # surface), unless --all. Times are microseconds; "cpu" is the UI thread's time for the whole
 # frame (read the grid, prepare, record, EndDraw, copy, Present); "gpu" is timestamp-query time
 # from just before Direct2D's work to just after the canvas copy.
+import argparse
 import csv
 import glob
+import json
+import math
 import os
+from pathlib import Path
 import sys
+
+BENCH_DIR = Path(__file__).resolve().parents[2] / '.artifacts' / 'bench'
+DIFF_KEYS = ('fps', 'cpu p50', 'cpu p99', 'gpu p50', 'ui lag p99', 'ui lag max', 'gaps>50ms', 'gc ms/s', 'out MB/s')
 
 
 def pct(values, p):
@@ -120,10 +127,38 @@ def summarize(run, keep_all):
     }
 
 
+def sanitize(row):
+    return {k: (None if isinstance(v, float) and math.isnan(v) else round(v, 3) if isinstance(v, float) else v)
+            for k, v in row.items()}
+
+
+def print_diff(base_rows, current_rows):
+    by_run = {r['run']: r for r in base_rows}
+    print('\n### Delta vs baseline')
+    print('| run | metric | base | current | delta |')
+    print('|---|---|---:|---:|---:|')
+    for cur in current_rows:
+        b = by_run.get(cur['run'])
+        if not b:
+            continue
+        for k in DIFF_KEYS:
+            bv, cv = b.get(k), cur.get(k)
+            if isinstance(bv, (int, float)) and isinstance(cv, (int, float)) and not math.isnan(cv):
+                delta = f'{(cv - bv) / bv * 100:+.1f}%' if bv != 0 else '-'
+                fmt = lambda x: f'{x:.0f}' if abs(x) >= 100 else f'{x:.1f}'
+                print(f"| {cur['run']} | {k} | {fmt(bv)} | {fmt(cv)} | {delta} |")
+
+
 def main():
-    keep_all = '--all' in sys.argv
-    runs = [a for a in sys.argv[1:] if a != '--all']
-    results = [s for s in (summarize(r, keep_all) for r in runs) if s]
+    parser = argparse.ArgumentParser(description='Summarize RESESH_FRAME_STATS output.')
+    parser.add_argument('runs', nargs='+', help='Run directories containing frames-*.csv')
+    parser.add_argument('--all', dest='keep_all', action='store_true', help='Include idle frames outside output window')
+    parser.add_argument('--json', dest='json_path', help='Write summary JSON to path')
+    parser.add_argument('--save', help='Save baseline under .artifacts/bench/framestats-<name>.json')
+    parser.add_argument('--base', help='Compare against saved baseline name')
+    args = parser.parse_args()
+
+    results = [s for s in (summarize(r, args.keep_all) for r in args.runs) if s]
     if not results:
         print('no frames found')
         return
@@ -136,6 +171,20 @@ def main():
             v = s[k]
             cells.append(v if isinstance(v, str) else f'{v:.0f}' if abs(v) >= 100 or isinstance(v, int) else f'{v:.1f}')
         print('| ' + ' | '.join(cells) + ' |')
+
+    clean = [sanitize(r) for r in results]
+    if args.base:
+        base_path = BENCH_DIR / f'framestats-{args.base}.json'
+        if not base_path.is_file():
+            raise SystemExit(f'baseline not found: {base_path}')
+        print_diff(json.loads(base_path.read_text(encoding='utf-8')), clean)
+    if args.json_path:
+        Path(args.json_path).write_text(json.dumps(clean, indent=2), encoding='utf-8')
+    if args.save:
+        BENCH_DIR.mkdir(parents=True, exist_ok=True)
+        out = BENCH_DIR / f'framestats-{args.save}.json'
+        out.write_text(json.dumps(clean, indent=2), encoding='utf-8')
+        print(f'\nSaved baseline to {out}')
 
 
 if __name__ == '__main__':
