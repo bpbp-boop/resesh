@@ -24,7 +24,9 @@ internal static partial class FrameStats
     private static readonly StringBuilder Frames = new();
     private static readonly StringBuilder Gpu = new();
     private static readonly StringBuilder Ui = new();
+    private static readonly StringBuilder Input = new();
     private static string? s_uiPath;
+    private static string? s_inputPath;
     private static readonly long Start = Stopwatch.GetTimestamp();
     private static string? s_framesPath;
     private static string? s_gpuPath;
@@ -46,6 +48,8 @@ internal static partial class FrameStats
             File.WriteAllText(s_gpuPath, "surface,frame,gpu_us\n");
             s_uiPath = Path.Combine(dir, $"ui-{pid}.csv");
             File.WriteAllText(s_uiPath, "t_ms,lag_us\n");
+            s_inputPath = Path.Combine(dir, $"input-{pid}.csv");
+            File.WriteAllText(s_inputPath, "surface,frame,t_ms,latency_us\n");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -118,25 +122,38 @@ internal static partial class FrameStats
             Gpu.Append(line);
     }
 
+    /// <summary>Keystroke-to-present latency from user input dispatch to the first frame
+    /// that drew subsequent parsed output.</summary>
+    public static void InputLatency(int surface, long frame, long inputTicks, long presentTicks)
+    {
+        var line = string.Create(CultureInfo.InvariantCulture,
+            $"{surface},{frame},{Microseconds(Start, inputTicks) / 1000:F3},{Microseconds(inputTicks, presentTicks):F1}\n");
+        lock (Gate)
+            Input.Append(line);
+    }
+
     private static void Flush()
     {
-        string frames, gpu, ui;
+        string frames, gpu, ui, input;
         lock (Gate)
         {
-            if (Frames.Length == 0 && Gpu.Length == 0 && Ui.Length == 0)
+            if (Frames.Length == 0 && Gpu.Length == 0 && Ui.Length == 0 && Input.Length == 0)
                 return;
             frames = Frames.ToString();
             gpu = Gpu.ToString();
             ui = Ui.ToString();
+            input = Input.ToString();
             Frames.Clear();
             Gpu.Clear();
             Ui.Clear();
+            Input.Clear();
         }
         try
         {
-            File.AppendAllText(s_framesPath!, frames);
-            File.AppendAllText(s_gpuPath!, gpu);
-            File.AppendAllText(s_uiPath!, ui);
+            if (frames.Length > 0) File.AppendAllText(s_framesPath!, frames);
+            if (gpu.Length > 0) File.AppendAllText(s_gpuPath!, gpu);
+            if (ui.Length > 0) File.AppendAllText(s_uiPath!, ui);
+            if (input.Length > 0) File.AppendAllText(s_inputPath!, input);
         }
         catch (IOException)
         {

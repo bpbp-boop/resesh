@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 
 BENCH_DIR = Path(__file__).resolve().parents[2] / '.artifacts' / 'bench'
-DIFF_KEYS = ('fps', 'cpu p50', 'cpu p99', 'gpu p50', 'ui lag p99', 'ui lag max', 'gaps>50ms', 'gc ms/s', 'out MB/s')
+DIFF_KEYS = ('fps', 'cpu p50', 'cpu p99', 'gpu p50', 'ui lag p99', 'ui lag max', 'input p50', 'input p95', 'gaps>50ms', 'gc ms/s', 'out MB/s')
 
 
 def pct(values, p):
@@ -78,11 +78,20 @@ def load_ui(run, frames):
     return kept
 
 
+def load_input(run):
+    samples = []
+    for path in glob.glob(os.path.join(run, 'input-*.csv')):
+        with open(path, newline='') as f:
+            samples += [float(r['latency_us']) for r in csv.DictReader(f) if r.get('latency_us')]
+    return samples
+
+
 def summarize(run, keep_all):
     frames = load(run, keep_all)
     if not frames:
         return None
     ui = load_ui(run, frames)
+    inp = load_input(run)
     col = lambda k: [r[k] for r in frames]
     gpu = [r['gpu_us'] for r in frames if r['gpu_us'] is not None]
     span_ms = (max(col('t_ms')) - min(col('t_ms'))) or 1
@@ -114,6 +123,9 @@ def summarize(run, keep_all):
         'ui lag p50': pct(ui, 50),
         'ui lag p99': pct(ui, 99),
         'ui lag max': max(ui) if ui else float('nan'),
+        'input p50': pct(inp, 50),
+        'input p95': pct(inp, 95),
+        'input max': max(inp) if inp else float('nan'),
         'gaps>50ms': sum(1 for i in intervals if i > 50),
         'annot max': max(col('annotations_us')) if 'annotations_us' in first else float('nan'),
         'annot ms/s': sum(col('annotations_us')) / span_ms if 'annotations_us' in first else float('nan'),

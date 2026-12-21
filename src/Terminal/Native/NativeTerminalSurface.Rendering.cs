@@ -490,10 +490,12 @@ public sealed unsafe partial class NativeTerminalSurface
     {
         var end = FrameStats.Now();
         var timings = _renderer.LastTimings;
+        var parsedBytes = Interlocked.Exchange(ref _statsParsedBytes, 0);
+        var frameNumber = _renderer.FrameNumber - 1;
         FrameStats.Frame(new FrameRecord
         {
             Surface = _renderer.StatsSurface,
-            Frame = _renderer.FrameNumber - 1,
+            Frame = frameNumber,
             Started = frameStart,
             IntervalMs = _statsLastFrame == 0 ? 0 : FrameStats.Microseconds(_statsLastFrame, frameStart) / 1000,
             Columns = Columns,
@@ -509,11 +511,17 @@ public sealed unsafe partial class NativeTerminalSurface
             CopyUs = timings.CopyUs,
             PresentUs = timings.PresentUs,
             TotalUs = FrameStats.Microseconds(frameStart, end),
-            ParsedBytes = Interlocked.Exchange(ref _statsParsedBytes, 0),
+            ParsedBytes = parsedBytes,
             ParseUs = FrameStats.Microseconds(0, Interlocked.Exchange(ref _statsParseTicks, 0)),
             AnnotationsUs = FrameStats.Microseconds(0, Interlocked.Exchange(ref _statsAnnotationTicks, 0)),
             KeyframeUs = FrameStats.Microseconds(0, Interlocked.Exchange(ref _statsKeyframeTicks, 0)),
         });
+        if (parsedBytes > 0)
+        {
+            var inputTicks = Interlocked.Exchange(ref _statsPendingInputTicks, 0);
+            if (inputTicks != 0)
+                FrameStats.InputLatency(_renderer.StatsSurface, frameNumber, inputTicks, end);
+        }
         _statsLastFrame = frameStart;
     }
 }
