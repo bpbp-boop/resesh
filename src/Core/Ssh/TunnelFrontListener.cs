@@ -144,10 +144,10 @@ internal sealed class TunnelFrontListener : IDisposable
                 await destination.WriteAsync(buffer.AsMemory(0, read), deadline.Token);
             }
             try { destinationSocket.Shutdown(SocketShutdown.Send); }
-            catch (Exception exception) when (exception is SocketException or ObjectDisposedException) { }
+            catch (Exception exception) when (exception is SocketException or ObjectDisposedException or InvalidOperationException) { }
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException
-            or ObjectDisposedException)
+            or ObjectDisposedException or InvalidOperationException)
         {
             if (!outerToken.IsCancellationRequested)
                 deadline.Cancel();

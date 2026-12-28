@@ -579,7 +579,7 @@ public sealed class TftpServer : IDisposable
     {
         var safeName = EscapeForLog(fileName);
         var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} {client.Address}:{client.Port} {operation} {safeName} {bytes} bytes {(success ? "ok" : "failed")}"
-            + (detail is null ? "" : $" ({detail})");
+            + (detail is null ? "" : $" ({EscapeForLog(detail)})");
         lock (_logGate)
         {
             if (!string.IsNullOrWhiteSpace(_options.LogPath))

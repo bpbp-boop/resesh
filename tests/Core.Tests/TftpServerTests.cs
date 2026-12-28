@@ -118,6 +118,21 @@ public sealed class TftpServerTests : IDisposable
     }
 
     [Fact]
+    public async Task RefusedPathEscapesControlCharactersInTheTransferLog()
+    {
+        var server = Start();
+        using var client = new TftpClient(server.Port);
+
+        var error = await client.Request(2, "../bad\ninjected", "octet");
+        Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(error));
+        await WaitFor(() => File.Exists(Path.Combine(_root, "tftp.log"))
+            && File.ReadAllText(Path.Combine(_root, "tftp.log")).Contains("path refused", StringComparison.Ordinal));
+        var log = File.ReadAllText(Path.Combine(_root, "tftp.log"));
+        Assert.Contains(@"../bad\x0Ainjected", log);
+        Assert.DoesNotContain("../bad\ninjected", log);
+    }
+
+    [Fact]
     public async Task UploadsCanBeDisabledAndPathTraversalIsRefused()
     {
         var server = Start(allowUpload: false);
