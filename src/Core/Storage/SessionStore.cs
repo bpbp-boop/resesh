@@ -645,6 +645,7 @@ public sealed class SessionStore
                     || local.Arguments is null || local.Arguments.Any(argument => argument is null)
                     || local.Environment?.Any(pair => pair.Value is null) == true)
                 || session.Proxy is { } proxy && (proxy.Host is null || proxy.Username is null)
+                || session.LogonActions?.Any(action => action is null) == true
                 || session.Tunnels?.Any(tunnel => tunnel is null || tunnel.BindAddress is null || tunnel.DestinationHost is null) == true) == true
             || folders?.Any(folder => folder is null) == true
             || localFolders?.Any(folder => folder is null) == true

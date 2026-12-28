@@ -18,6 +18,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        LaunchStats.MarkMain();
         if (Profile.Error is { } error)
         {
             // Never fall back to the real data when a scratch folder was asked for.
@@ -65,6 +66,7 @@ internal static class Program
                 registered.Activated += OnActivated;
             }
 
+            LaunchStats.Mark("com_ready");
             App.StartLoadingStores();
             Application.Start(_ =>
             {

@@ -19,8 +19,16 @@ internal static partial class Win32FileDialog
     /// is used only when there is no last-used folder yet.
     /// Returns the picked path, or null if cancelled.
     /// </summary>
-    public static string? PickFile(IntPtr owner, Guid clientId, string defaultFolder, string? title = null)
+    public static string? PickFile(IntPtr owner, Guid clientId, string defaultFolder, string? title = null) =>
+        Pick(owner, clientId, defaultFolder, title, folders: false);
+
+    /// <summary>Shows the shell folder picker; null when cancelled.</summary>
+    public static string? PickFolder(IntPtr owner, Guid clientId, string defaultFolder, string? title = null) =>
+        Pick(owner, clientId, defaultFolder, title, folders: true);
+
+    private static string? Pick(IntPtr owner, Guid clientId, string defaultFolder, string? title, bool folders)
     {
+        const uint pickFolders = 0x20, forceFileSystem = 0x40;
         var dialog = ComObjects.Create<IFileDialog>(FileOpenDialogClass);
         IShellItem? folder = null;
         IShellItem? item = null;
@@ -29,6 +37,11 @@ internal static partial class Win32FileDialog
             dialog.SetClientGuid(in clientId);
             if (title is not null)
                 dialog.SetTitle(title);
+            if (folders)
+            {
+                dialog.GetOptions(out var options);
+                dialog.SetOptions(options | pickFolders | forceFileSystem);
+            }
             if (Directory.Exists(defaultFolder)
                 && SHCreateItemFromParsingName(defaultFolder, IntPtr.Zero, typeof(IShellItem).GUID, out var folderPointer) == 0)
             {

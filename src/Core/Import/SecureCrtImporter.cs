@@ -113,7 +113,8 @@ public static class SecureCrtImporter
             var configRoot = Path.GetFullPath(Path.Combine(sessionsDir, ".."));
             var personalRoot = personalSessionsDir is null ? configRoot
                 : Path.GetFullPath(Path.Combine(personalSessionsDir, ".."));
-            if (!OffersPublicKey(content))
+            if (candidate.Protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol
+                || !OffersPublicKey(content))
                 candidate = candidate with { PrivateKeyPath = null };
             else if (UsesGlobalKey(content))
                 candidate = candidate with { PrivateKeyPath = GlobalIdentity(configRoot, personalRoot) };
@@ -144,12 +145,21 @@ public static class SecureCrtImporter
 
     public static ImportCandidate Parse(string iniContent, string name, string folderPath, string relativePath)
     {
-        string host = "", username = "", protocol = "";
+        string host = "", username = "", protocol = "", description = "";
+        string? serialPort = null, pipeName = null;
+        int? baudRate = null, dataBits = null, parity = null, stopBits = null;
+        var ctsFlow = false;
+        var rtsFlow = 0;
+        var xonFlow = false;
+        var dsrFlow = false;
+        var dtrFlow = 0;
+        var hasMultilineDescription = false;
         var ports = new Dictionary<string, int>();
+        var lines = iniContent.Split('\n');
 
-        foreach (var rawLine in iniContent.Split('\n'))
+        for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
         {
-            var line = rawLine.TrimEnd('\r').Trim();
+            var line = lines[lineIndex].TrimEnd('\r').Trim();
             if (!TryParseLine(line, out var kind, out var key, out var value))
                 continue;
 
@@ -160,14 +170,42 @@ public static class SecureCrtImporter
                     case "Hostname": host = value; break;
                     case "Username": username = value; break;
                     case "Protocol Name": protocol = value.Trim().ToUpperInvariant(); break;
+                    case "Description" when !hasMultilineDescription: description = value.Trim(); break;
+                    case "Com Port": serialPort = value.Trim(); break;
+                    case "Name Of Pipe": pipeName = value.Trim(); break;
                 }
             }
-            else if (kind == 'D' && key is "[SSH2] Port" or "[SSH1] Port" or "Port" && !ports.ContainsKey(key))
+            else if (kind == 'Z' && key == "Description")
             {
-                if (int.TryParse(value.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed)
-                    && parsed is > 0 and <= 65535)
+                // Real session files store nonempty descriptions as Z:"Description"=<count>
+                // followed by that many indented lines; 00000000 means no description.
+                // The count is untrusted: grow only as lines are actually consumed.
+                var count = TryParseDHex(value, out var parsedCount) ? Math.Max(0, parsedCount) : 0;
+                var parts = new List<string>();
+                for (var part = 0; part < count && lineIndex + 1 < lines.Length; part++)
+                    parts.Add(lines[++lineIndex].TrimEnd('\r').Trim());
+                description = string.Join('\n', parts);
+                hasMultilineDescription = true;
+            }
+            else if (kind == 'D')
+            {
+                var number = TryParseDHex(value, out var parsed) ? parsed : (int?)null;
+                if (number is null)
+                    continue;
+                switch (key)
                 {
-                    ports[key] = parsed;
+                    case "[SSH2] Port" or "[SSH1] Port" or "Port" when number is > 0 and <= 65535:
+                        ports.TryAdd(key, number.Value);
+                        break;
+                    case "Baud Rate": baudRate = number; break;
+                    case "Data Bits": dataBits = number; break;
+                    case "Parity": parity = number; break;
+                    case "Stop Bits": stopBits = number; break;
+                    case "CTS Flow": ctsFlow = number != 0; break;
+                    case "RTS Flow Control": rtsFlow = number ?? 0; break;
+                    case "XON Flow": xonFlow = number != 0; break;
+                    case "DSR Flow": dsrFlow = number != 0; break;
+                    case "DTR Flow Control": dtrFlow = number ?? 0; break;
                 }
             }
         }
@@ -188,21 +226,102 @@ public static class SecureCrtImporter
             _ => ports.GetValueOrDefault("Port"),
         };
 
+        var serial = protocol == ImportCandidate.SerialProtocol
+            ? ParseSerial(serialPort ?? pipeName, serialPort is not null, baudRate, dataBits, parity, stopBits,
+                ctsFlow, rtsFlow, xonFlow, dsrFlow, dtrFlow)
+            : null;
+        if (serial is not null)
+        {
+            // SecureCRT lets RTS/CTS, DTR/DSR and XON/XOFF be enabled together; resesh's
+            // single flow-control mode keeps one in a fixed precedence. Tell the user what
+            // was dropped rather than silently narrowing the session.
+            var dropped = new List<string>();
+            var rts = ctsFlow || rtsFlow == 2;
+            var dtr = dsrFlow || dtrFlow == 2;
+            if (rts)
+            {
+                if (dtr) dropped.Add("DTR/DSR");
+                if (xonFlow) dropped.Add("XON/XOFF");
+            }
+            else if (dtr && xonFlow)
+            {
+                dropped.Add("XON/XOFF");
+            }
+            if (dropped.Count > 0)
+            {
+                var kept = serial.FlowControl switch
+                {
+                    SerialFlowControl.RtsCts => "RTS/CTS",
+                    SerialFlowControl.DtrDsr => "DTR/DSR",
+                    SerialFlowControl.XonXoff => "XON/XOFF",
+                    _ => "none",
+                };
+                var note = $"Flow control: kept {kept}; not imported: {string.Join(", ", dropped)}.";
+                description = string.IsNullOrEmpty(description) ? note : description + "\n" + note;
+            }
+        }
+
         return new ImportCandidate
         {
             Name = name,
             FolderPath = folderPath,
             RelativePath = relativePath,
-            Host = host.Trim(),
+            Host = serial is not null ? "" : host.Trim(),
             Port = port > 0 ? port : ImportCandidate.DefaultPort(protocol),
-            Username = protocol == ImportCandidate.TelnetProtocol ? "" : username.Trim(),
+            Username = protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol ? "" : username.Trim(),
             Protocol = protocol,
-            PrivateKeyPath = GetIdentity(iniContent),
-            PasswordFingerprint = protocol == ImportCandidate.TelnetProtocol
-                ? null
-                : PasswordFingerprint(GetStringValue(iniContent, "Password V2")),
+            PrivateKeyPath = protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol
+                ? null : GetIdentity(iniContent),
+            PasswordFingerprint = protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol
+                ? null : PasswordFingerprint(GetStringValue(iniContent, "Password V2")),
+            Serial = serial,
+            Notes = description,
         };
     }
+
+    /// <summary>SecureCRT stores serial line settings as D: hex numbers. Simple values are
+    /// referenced directly; invalid or out-of-range values fall back to the documented defaults
+    /// for the protocol rather than making the whole session unusable.</summary>
+    private static SerialTarget? ParseSerial(string? port, bool isComPort, int? baudRate, int? dataBits,
+        int? parity, int? stopBits, bool ctsFlow, int rtsFlow, bool xonFlow, bool dsrFlow, int dtrFlow)
+    {
+        if (!isComPort)
+            return null;
+        var portName = SerialTarget.NormalizePortName(port);
+        if (portName is null)
+            return null;
+        var speed = baudRate is >= SerialTarget.MinBaudRate and <= SerialTarget.MaxBaudRate ? baudRate.Value : 38400;
+        var bits = dataBits is >= 5 and <= 8 ? dataBits.Value : 8;
+        var stop = stopBits switch
+        {
+            1 => SerialStopBits.OnePointFive,
+            2 => SerialStopBits.Two,
+            _ => SerialStopBits.One,
+        };
+        var flow = ctsFlow || rtsFlow == 2
+            ? SerialFlowControl.RtsCts
+            : dsrFlow || dtrFlow == 2 ? SerialFlowControl.DtrDsr
+            : xonFlow ? SerialFlowControl.XonXoff : SerialFlowControl.None;
+        return new SerialTarget
+        {
+            PortName = portName,
+            BaudRate = speed,
+            DataBits = bits,
+            Parity = parity switch
+            {
+                1 => SerialParity.Odd,
+                2 => SerialParity.Even,
+                3 => SerialParity.Mark,
+                4 => SerialParity.Space,
+                _ => SerialParity.None,
+            },
+            StopBits = stop,
+            FlowControl = flow,
+        };
+    }
+
+    private static bool TryParseDHex(string value, out int result) =>
+        int.TryParse(value.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out result);
 
     /// <summary>
     /// Lets sessions be grouped by saved password without decrypting anything. SecureCRT's

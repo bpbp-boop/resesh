@@ -27,6 +27,9 @@ public sealed class SessionStoreTests : IDisposable
         var environment = new Dictionary<string, string> { ["TEST"] = "original" };
         var tunnel = new Tunnel { BindPort = 8080, DestinationHost = "original", DestinationPort = 80 };
         var algorithms = new SshAlgorithms { DisabledCiphers = new List<string> { "original" } };
+        var antiIdle = new AntiIdleSettings { Enabled = true, Text = "original" };
+        var action = new LogonAction { Expect = "login:", Send = "original" };
+        var compatibility = new TerminalCompatibility { Answerback = "original" };
         var session = NewSession(folder: "Folder") with
         {
             Local = new LocalTarget { Executable = "original", Arguments = args, Environment = environment },
@@ -35,6 +38,9 @@ public sealed class SessionStoreTests : IDisposable
             Tunnels = [tunnel],
             Algorithms = algorithms,
             Overrides = new TerminalOverrides { EnabledRules = new List<string> { "original" } },
+            AntiIdle = antiIdle,
+            LogonActions = [action],
+            Compatibility = compatibility,
         };
         var store = NewStore();
         store.Add(session);
@@ -47,6 +53,9 @@ public sealed class SessionStoreTests : IDisposable
         environment["TEST"] = "changed input";
         tunnel.DestinationHost = "changed input";
         algorithms.DisabledCiphers = ["changed input"];
+        antiIdle.Text = "changed input";
+        action.Send = "changed input";
+        compatibility.Answerback = "changed input";
 
         foreach (var copy in new[] { store.Find(session.Id)!, store.Sessions[0], store.SessionsInFolder("Folder")[0] })
         {
@@ -59,6 +68,9 @@ public sealed class SessionStoreTests : IDisposable
             copy.Tunnels![0].DestinationHost = "changed read";
             copy.Algorithms!.DisabledCiphers = ["changed read"];
             ((string[])copy.Overrides!.EnabledRules!)[0] = "changed read";
+            copy.AntiIdle!.Text = "changed read";
+            copy.LogonActions![0].Send = "changed read";
+            copy.Compatibility!.Answerback = "changed read";
         }
 
         var stored = store.Find(session.Id)!;
@@ -71,6 +83,9 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Equal("original", stored.Tunnels![0].DestinationHost);
         Assert.Equal(["original"], stored.Algorithms!.DisabledCiphers);
         Assert.Equal(["original"], stored.Overrides!.EnabledRules);
+        Assert.Equal("original", stored.AntiIdle!.Text);
+        Assert.Equal("original", stored.LogonActions![0].Send);
+        Assert.Equal("original", stored.Compatibility!.Answerback);
         Assert.Equal(file, File.ReadAllText(StorePath));
         Assert.Equal(0, writes);
         store.Update(stored with { Name = "saved" });
@@ -105,6 +120,38 @@ public sealed class SessionStoreTests : IDisposable
         var recovered = NewStore();
         Assert.Equal(good.Id, Assert.Single(recovered.Sessions).Id);
         Assert.Equal(StoreLoadState.RecoveredFromBackup, recovered.LoadState);
+    }
+
+    [Fact]
+    public void NullLogonActionInFileFallsBackToBackup()
+    {
+        var good = NewSession() with { LogonActions = [new LogonAction { Expect = "login:", Send = "\\s" }] };
+        var store = NewStore();
+        store.Add(good);
+        File.Copy(StorePath, StorePath + ".bak", overwrite: true);
+        File.WriteAllText(StorePath, "{\"sessions\":[{\"name\":\"bad\",\"logonActions\":[null]}]}");
+
+        var recovered = NewStore();
+        Assert.Equal(good.Id, Assert.Single(recovered.Sessions).Id);
+        Assert.Equal(StoreLoadState.RecoveredFromBackup, recovered.LoadState);
+    }
+
+    [Fact]
+    public void NullLogonActionEntryIsRejectedBeforePublishingOrWriting()
+    {
+        var store = NewStore();
+        var good = NewSession();
+        store.Add(good);
+        var file = File.ReadAllText(StorePath);
+        var invalid = NewSession("bad") with { LogonActions = [null!] };
+
+        Assert.Throws<InvalidDataException>(() => store.Add(invalid));
+        Assert.Equal([good], store.Sessions);
+        Assert.Equal(file, File.ReadAllText(StorePath));
+
+        Assert.Throws<InvalidDataException>(() => store.Update(good with { LogonActions = [null!] }));
+        Assert.Equal([good], store.Sessions);
+        Assert.Equal(file, File.ReadAllText(StorePath));
     }
 
     [Fact]

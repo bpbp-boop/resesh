@@ -122,6 +122,8 @@ public sealed partial class MainWindow
     Task IMainWindowServices.ShowKeyboardShortcutsAsync() =>
         ShowThenRefocusAsync(ShowKeyboardShortcutsAsync, InvokedFromTerminal);
 
+    Task IMainWindowServices.ShowTftpServerAsync() => Dialogs.TftpServerDialog.ManageAsync(Root.XamlRoot);
+
     void IMainWindowServices.ShowCommandPalette() => ShowCommandPalette();
 
     void IMainWindowServices.ShowHistory(Guid? sessionId) =>

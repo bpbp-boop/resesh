@@ -192,6 +192,7 @@
                                     <x:String>None</x:String>
                                     <x:String>XON/XOFF</x:String>
                                     <x:String>RTS/CTS</x:String>
+                                    <x:String>DTR/DSR</x:String>
                                 </ComboBox>
                             </Grid>
                             <TextBlock x:Name="SerialFramingError" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
@@ -300,6 +301,7 @@
                             <ComboBoxItem Content="Directly" />
                             <ComboBoxItem Content="Through a jump host" />
                             <ComboBoxItem x:Name="ViaProxyItem" Content="Through a proxy" />
+                            <ComboBoxItem x:Name="ViaCommandItem" Content="Using a local command" />
                         </ComboBox>
                         <TextBlock
                             x:Name="ViaDescription"
@@ -367,6 +369,20 @@
                             Style="{ThemeResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Text="The proxy password is stored in Windows Credential Manager."
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="CommandPanel" Spacing="4" Visibility="Collapsed">
+                        <TextBox
+                            x:Name="ProxyCommandBox"
+                            Header="Local command"
+                            PlaceholderText="cloudflared access ssh --hostname %h"
+                            AutomationProperties.AutomationId="SessionProxyCommandBox" />
+                        <TextBlock x:Name="ProxyCommandError" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="The command's standard input and output carry the SSH stream. %h and %p expand to this host and port, %r to the username."
                             TextWrapping="Wrap" />
                     </StackPanel>
 
@@ -467,11 +483,129 @@
                             SpinButtonPlacementMode="Compact"
                             AutomationProperties.AutomationId="PasteCharacterDelayBox" />
                     </Grid>
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox
+                            x:Name="PastePromptBox"
+                            Grid.Column="0"
+                            Header="Wait for prompt text between lines (optional)"
+                            PlaceholderText="# or ]"
+                            AutomationProperties.AutomationId="PastePromptBox" />
+                        <NumberBox
+                            x:Name="PastePromptTimeoutBox"
+                            Grid.Column="1"
+                            Header="Prompt timeout (ms)"
+                            Minimum="100"
+                            Maximum="60000"
+                            SmallChange="250"
+                            LargeChange="1000"
+                            Value="5000"
+                            SpinButtonPlacementMode="Compact"
+                            AutomationProperties.AutomationId="PastePromptTimeoutBox" />
+                    </Grid>
                     <TextBlock
                         Style="{ThemeResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Text="Slows pastes for devices that drop characters from a fast paste, such as switches and routers on a console line. Try 50 to 200 ms per line. Typing any key stops a slow paste; Esc stops it without sending anything. 0 pastes at once."
                         TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel x:Name="AntiIdlePanel" Spacing="4">
+                    <ToggleSwitch
+                        x:Name="AntiIdleToggle"
+                        Header="Anti-idle"
+                        AutomationProperties.AutomationId="AntiIdleToggle"
+                        Toggled="AntiIdleToggle_Toggled" />
+                    <Grid x:Name="AntiIdleFields" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <NumberBox
+                            x:Name="AntiIdleSecondsBox"
+                            Grid.Column="0"
+                            Header="Every (seconds)"
+                            Minimum="1"
+                            Maximum="86400"
+                            SmallChange="10"
+                            LargeChange="60"
+                            Value="300"
+                            SpinButtonPlacementMode="Compact"
+                            AutomationProperties.AutomationId="AntiIdleSecondsBox" />
+                        <ComboBox
+                            x:Name="AntiIdleModeBox"
+                            Grid.Column="1"
+                            Header="Send"
+                            SelectedIndex="0"
+                            HorizontalAlignment="Stretch">
+                            <x:String>Text</x:String>
+                            <x:String>Protocol NO-OP (SSH/Telnet)</x:String>
+                        </ComboBox>
+                    </Grid>
+                    <TextBox
+                        x:Name="AntiIdleTextBox"
+                        Header="Text (\r, \e, \xHH)"
+                        PlaceholderText="space, or \r"
+                        AutomationProperties.AutomationId="AntiIdleTextBox" />
+                    <TextBlock x:Name="AntiIdleError" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+
+                <StackPanel x:Name="LogonPanel" Spacing="4">
+                    <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="Logon actions" />
+                    <ToggleSwitch
+                        x:Name="LogonInitialCrToggle"
+                        Header="Send initial carriage return"
+                        AutomationProperties.AutomationId="LogonInitialCrToggle" />
+                    <StackPanel x:Name="LogonActionList" Spacing="4" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox
+                            x:Name="LogonExpectBox"
+                            Grid.Column="0"
+                            Header="Expect"
+                            PlaceholderText="login:"
+                            AutomationProperties.AutomationId="LogonExpectBox" />
+                        <TextBox
+                            x:Name="LogonSendBox"
+                            Grid.Column="1"
+                            Header="Send (\s, \w, \r)"
+                            PlaceholderText="admin"
+                            AutomationProperties.AutomationId="LogonSendBox" />
+                        <CheckBox
+                            x:Name="LogonHiddenCheck"
+                            Grid.Column="2"
+                            Content="Hide"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,4" />
+                        <Button
+                            Grid.Column="3"
+                            Content="Add"
+                            VerticalAlignment="Bottom"
+                            AutomationProperties.AutomationId="LogonAddButton"
+                            Click="LogonAdd_Click" />
+                    </Grid>
+                    <TextBlock x:Name="LogonError" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+
+                <StackPanel x:Name="CompatibilityPanel" Spacing="4">
+                    <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="Legacy terminal" />
+                    <ToggleSwitch x:Name="LocalEchoToggle" Header="Local echo" />
+                    <ToggleSwitch x:Name="StripEighthBitToggle" Header="Strip 8th bit on output" />
+                    <ToggleSwitch x:Name="TranslateCrToggle" Header="Translate incoming CR to CRLF" />
+                    <ToggleSwitch x:Name="IgnoreTitleToggle" Header="Ignore title changes" />
+                    <TextBox
+                        x:Name="AnswerbackBox"
+                        Header="Answerback (ENQ reply, optional)"
+                        AutomationProperties.AutomationId="AnswerbackBox" />
+                    <TextBlock x:Name="CompatibilityError" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
 
                 <StackPanel x:Name="PersistentPanel" Spacing="4">

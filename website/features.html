@@ -238,11 +238,11 @@
         <div class="row__body">
           <ul class="row__bullets">
             <li>the port picker names each adapter (usb serial device, prolific, ftdi) instead of a bare com number</li>
-            <li>speed, data bits, parity, stop bits and flow control (none, xon/xoff, rts/cts); 9600 8N1 by default</li>
+            <li>speed, data bits, parity, stop bits and flow control (none, xon/xoff, rts/cts, dtr/dsr); 9600 8N1 by default</li>
             <li>send break (ctrl break) for rommon, boot loaders and password recovery</li>
             <li>pull the cable and the tab says so; plug it back in and the tab reconnects by itself</li>
             <li>type serial COM5 115200 in quick connect for a one-off session</li>
-            <li>putty serial sessions come across on import</li>
+            <li>putty and securecrt serial sessions come across with their line settings</li>
           </ul>
         </div>
         <div class="row__media">
@@ -268,7 +268,7 @@
           <ul class="row__bullets">
             <li>pasting more than one line shows the lines and the session they will run on, with cancel as the default</li>
             <li>no question when the program handles pasted lines itself (bracketed paste), as shells do</li>
-            <li>per session, wait after each line or each character, for console lines and devices with small input buffers</li>
+            <li>wait for the device prompt between lines, or set a delay per line or character for devices with small input buffers</li>
             <li>a slow paste shows its progress in the status bar; typing any key stops it</li>
             <li>turn the question off in settings, or from the question itself</li>
           </ul>
@@ -679,6 +679,7 @@
             <li>drag the divider to size the pane; the width is remembered for every tab</li>
             <li>local shells get the same pane for local folders, which also open straight in explorer</li>
             <li>remote folders open in explorer through sshfs-win when it's installed</li>
+            <li>file › tftp server serves one folder for config backups and firmware loads, with up to 32 transfers at once</li>
           </ul>
         </div>
         <div class="row__media">

@@ -111,6 +111,7 @@ internal sealed class FakeMainWindowServices : IMainWindowServices
     public Task ShowSettingsAsync(GlobalSettingsTarget target) => RecordAsync($"ShowSettings {target}");
     public Task ShowSshKeysAsync() => RecordAsync("ShowSshKeys");
     public Task ShowKeyboardShortcutsAsync() => RecordAsync("ShowKeyboardShortcuts");
+    public Task ShowTftpServerAsync() => RecordAsync("ShowTftpServer");
     public void ShowCommandPalette() => Record("ShowCommandPalette");
     public void ShowHistory(Guid? sessionId) => Record(sessionId is null ? "ShowHistory" : "ShowSessionHistory");
     public void OpenWelcome() => Record("OpenWelcome");

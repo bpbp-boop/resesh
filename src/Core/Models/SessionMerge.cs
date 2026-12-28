@@ -13,11 +13,12 @@ public static class SessionMerge
     /// list references and would reapply unchanged terminal settings after every save.</summary>
     public static bool SameValue(Session first, Session second) =>
         ReferenceEquals(first, second)
-        || first with { Local = second.Local, Tunnels = second.Tunnels, Algorithms = second.Algorithms, Overrides = second.Overrides } == second
+        || first with { Local = second.Local, Tunnels = second.Tunnels, Algorithms = second.Algorithms, Overrides = second.Overrides, LogonActions = second.LogonActions } == second
             && SameLocal(first.Local, second.Local)
             && SameList(first.Tunnels, second.Tunnels)
             && SameAlgorithms(first.Algorithms, second.Algorithms)
-            && SameOverrides(first.Overrides, second.Overrides);
+            && SameOverrides(first.Overrides, second.Overrides)
+            && SameList(first.LogonActions, second.LogonActions);
 
     private static bool SameOverrides(TerminalOverrides? first, TerminalOverrides? second) =>
         first is null || second is null
@@ -40,7 +41,8 @@ public static class SessionMerge
 
         var loginEdited = !SameLogin(edited, original);
         var login = loginEdited ? edited : latest;
-        var routeEdited = edited.JumpHostId != original.JumpHostId || edited.Proxy != original.Proxy;
+        var routeEdited = edited.JumpHostId != original.JumpHostId || edited.Proxy != original.Proxy
+            || edited.ProxyCommand != original.ProxyCommand;
         var route = routeEdited ? edited : latest;
         var persistenceEdited = edited.Persistent != original.Persistent || edited.SessionAgent != original.SessionAgent;
         var persistence = persistenceEdited ? edited : latest;
@@ -64,6 +66,7 @@ public static class SessionMerge
             PassphraseRequired = login.PassphraseRequired,
             JumpHostId = route.JumpHostId,
             Proxy = route.Proxy,
+            ProxyCommand = route.ProxyCommand,
             Tunnels = Pick(s => s.Tunnels, SameList),
             TerminalType = Pick(s => s.TerminalType),
             TelnetEncoding = Pick(s => s.TelnetEncoding),
@@ -72,6 +75,12 @@ public static class SessionMerge
             Algorithms = Pick(s => s.Algorithms, SameAlgorithms),
             PasteLineDelay = Pick(s => s.PasteLineDelay),
             PasteCharacterDelay = Pick(s => s.PasteCharacterDelay),
+            PastePromptText = Pick(s => s.PastePromptText),
+            PastePromptTimeoutMs = Pick(s => s.PastePromptTimeoutMs),
+            AntiIdle = Pick(s => s.AntiIdle),
+            LogonActions = Pick(s => s.LogonActions, SameList),
+            LogonSendInitialCarriageReturn = Pick(s => s.LogonSendInitialCarriageReturn),
+            Compatibility = Pick(s => s.Compatibility),
             Persistent = persistence.Persistent,
             SessionAgent = persistence.SessionAgent,
             DetachedSessions = Pick(s => s.DetachedSessions),

@@ -14,6 +14,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <ComboBox
                 x:Name="KindBox"
@@ -66,6 +67,38 @@
                 VerticalAlignment="Bottom"
                 AutomationProperties.AutomationId="TunnelAddButton"
                 Click="Add_Click" />
+            <TextBox
+                x:Name="SourceFilterBox"
+                Grid.Row="2"
+                Grid.Column="0"
+                Grid.ColumnSpan="4"
+                Header="Allow sources (optional)"
+                PlaceholderText="allow,127.0.0.0/8,0 deny,0.0.0.0/0,0"
+                AutomationProperties.AutomationId="TunnelSourceFilterBox" />
+        </Grid>
+        <TextBlock
+            x:Name="SourceFilterHint"
+            Style="{ThemeResource CaptionTextBlockStyle}"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Text="Empty allows every source. Otherwise first match wins; unmatched addresses are denied. CIDR, subnets and IP addresses are accepted."
+            TextWrapping="Wrap" />
+        <Grid x:Name="LaunchRow" ColumnSpacing="8" RowSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBox
+                x:Name="LaunchApplicationBox"
+                Grid.Column="0"
+                Header="Start application (optional)"
+                PlaceholderText="C:\Program Files\…\app.exe"
+                AutomationProperties.AutomationId="TunnelLaunchApplicationBox" />
+            <TextBox
+                x:Name="LaunchArgumentsBox"
+                Grid.Column="1"
+                Header="Arguments"
+                PlaceholderText="%h %p"
+                AutomationProperties.AutomationId="TunnelLaunchArgumentsBox" />
         </Grid>
         <TextBlock
             x:Name="ErrorText"

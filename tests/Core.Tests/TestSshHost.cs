@@ -83,6 +83,10 @@ internal sealed class TestSshHost : IDisposable
         {
             try { socket.Send(data.Span); } catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
         };
+        channel.EofReceived += (_, _) =>
+        {
+            try { socket.Shutdown(SocketShutdown.Send); } catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+        };
         channel.CloseReceived += (_, _) => socket.Dispose();
         _ = Task.Run(() =>
         {

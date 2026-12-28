@@ -16,13 +16,15 @@ public enum SerialStopBits
     Two,
 }
 
-/// <summary>Flow control the port can do. DSR/DTR is left out: System.IO.Ports has no
-/// handshake for it, and console ports almost never use it.</summary>
+/// <summary>Flow control the port can do. DTR/DSR is managed in software because
+/// System.IO.Ports has no driver handshake for it on Windows.</summary>
 public enum SerialFlowControl
 {
     None,
     XonXoff,
     RtsCts,
+    /// <summary>Software-managed DTR/DSR handshake: the sender pauses while DSR is low.</summary>
+    DtrDsr,
 }
 
 /// <summary>
@@ -82,6 +84,7 @@ public sealed record SerialTarget
     {
         SerialFlowControl.XonXoff => " XON/XOFF",
         SerialFlowControl.RtsCts => " RTS/CTS",
+        SerialFlowControl.DtrDsr => " DTR/DSR",
         _ => "",
     };
 

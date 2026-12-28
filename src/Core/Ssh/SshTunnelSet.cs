@@ -40,11 +40,18 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
     /// where a real start blocks outside the lock.</summary>
     internal Action<Tunnel>? BeforeListen { get; init; }
 
+    private sealed class Binding(ForwardedPort port)
+    {
+        public ForwardedPort Port { get; } = port;
+        /// <summary>The public listener in front of a filtered local/SOCKS forward.</summary>
+        public TunnelFrontListener? Front { get; set; }
+    }
+
     private sealed class Entry(Tunnel tunnel)
     {
         public Tunnel Tunnel { get; } = tunnel;
         /// <summary>Written only under the gate, and only once a start has settled.</summary>
-        public ForwardedPort? Port { get; set; }
+        public Binding? Binding { get; set; }
         public TunnelStatus Status { get; set; } = new(tunnel, TunnelState.Stopped);
         public bool Starting { get; set; }
         /// <summary>Stop, Remove or Dispose arrived while starting.</summary>
@@ -59,7 +66,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
     public TunnelStatus Start(Tunnel tunnel)
     {
         Entry entry;
-        ForwardedPort? replaced;
+        Binding? replaced;
         lock (_gate)
         {
             if (_disposed)
@@ -75,20 +82,37 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
         // Before the new one binds: an edit may keep the same local port.
         Release(replaced);
 
-        ForwardedPort? port = null;
+        Binding? binding = null;
         string? error = null;
         try
         {
             if (tunnel.Validate() is { } invalid)
                 throw new ArgumentException(invalid);
-            port = Create(tunnel);
+            TunnelSourceFilter.TryParse(tunnel.SourceFilter, out var rules, out var filterError);
+            if (filterError is not null)
+                throw new ArgumentException(filterError);
+            var filtered = rules.Count > 0 && tunnel.Kind is TunnelKind.Local or TunnelKind.Dynamic;
+            var port = filtered ? CreateFiltered(tunnel) : Create(tunnel);
+            binding = new Binding(port);
             port.Exception += (_, e) => Report(entry, e.Exception.Message);
             client.AddForwardedPort(port);
             BeforeListen?.Invoke(tunnel);
             port.Start();
+            if (filtered)
+            {
+                var upstreamPort = port switch
+                {
+                    ForwardedPortLocal local => (int)local.BoundPort,
+                    ForwardedPortDynamic dynamic => (int)dynamic.BoundPort,
+                    HalfCloseForwardedPort halfClose => halfClose.BoundPort,
+                    _ => throw new InvalidOperationException("A filtered tunnel needs a loopback listener."),
+                };
+                binding.Front = new TunnelFrontListener(tunnel, rules, upstreamPort);
+                binding.Front.Start();
+            }
         }
         catch (Exception ex) when (ex is SshException or System.Net.Sockets.SocketException or ArgumentException
-            or InvalidOperationException or ObjectDisposedException or IOException)
+            or InvalidOperationException or ObjectDisposedException or IOException or NotSupportedException)
         {
             error = Explain(tunnel, ex);
         }
@@ -99,10 +123,21 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
         {
             entry.Starting = false;
             silent = _disposed;
+            if (error is null && !entry.StopRequested && !_disposed && !string.IsNullOrWhiteSpace(tunnel.LaunchApplication))
+            {
+                try
+                {
+                    TunnelApplication.Launch(tunnel);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    error = ex.Message;
+                }
+            }
             if (error is null && !entry.StopRequested && !_disposed)
             {
-                entry.Port = port;
-                port = null; // the entry owns it now
+                entry.Binding = binding;
+                binding = null; // the entry owns it now
                 status = entry.Status = new TunnelStatus(tunnel, TunnelState.Listening);
             }
             else
@@ -115,7 +150,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
                 entry.Status = status;
             }
         }
-        Release(port);
+        Release(binding);
         if (!silent)
             changed(status);
         return status;
@@ -124,9 +159,9 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
     public void Stop(Guid tunnelId)
     {
         TunnelStatus? status;
-        ForwardedPort? port;
-        lock (_gate) (status, port) = StopLocked(tunnelId, remove: false);
-        Release(port);
+        Binding? binding;
+        lock (_gate) (status, binding) = StopLocked(tunnelId, remove: false);
+        Release(binding);
         if (status is not null)
             changed(status);
     }
@@ -135,9 +170,9 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
     public void Remove(Guid tunnelId)
     {
         TunnelStatus? status;
-        ForwardedPort? port;
-        lock (_gate) (status, port) = StopLocked(tunnelId, remove: true);
-        Release(port);
+        Binding? binding;
+        lock (_gate) (status, binding) = StopLocked(tunnelId, remove: true);
+        Release(binding);
         if (status is not null)
             changed(status);
     }
@@ -146,7 +181,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
 
     /// <summary>Detaches the tunnel's port for the caller to release outside the lock. A
     /// starting tunnel is only marked: its start reports the stop when it settles.</summary>
-    private (TunnelStatus? Status, ForwardedPort? Port) StopLocked(Guid tunnelId, bool remove)
+    private (TunnelStatus? Status, Binding? Binding) StopLocked(Guid tunnelId, bool remove)
     {
         var entry = Find(tunnelId);
         if (entry is null)
@@ -158,12 +193,12 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
             entry.StopRequested = true;
             return (null, null);
         }
-        var port = entry.Port;
-        entry.Port = null;
+        var binding = entry.Binding;
+        entry.Binding = null;
         if (entry.Status.State == TunnelState.Stopped)
-            return (null, port);
+            return (null, binding);
         entry.Status = new TunnelStatus(entry.Tunnel, TunnelState.Stopped);
-        return (entry.Status, port);
+        return (entry.Status, binding);
     }
 
     private static ForwardedPort Create(Tunnel tunnel) => tunnel.Kind switch
@@ -171,8 +206,16 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
         TunnelKind.Remote => new ForwardedPortRemote(
             tunnel.BindAddress.Trim(), (uint)tunnel.BindPort, tunnel.DestinationHost.Trim(), (uint)tunnel.DestinationPort),
         TunnelKind.Dynamic => new ForwardedPortDynamic(tunnel.BindAddress.Trim(), (uint)tunnel.BindPort),
-        _ => new ForwardedPortLocal(
+        _ => new HalfCloseForwardedPort(
             tunnel.BindAddress.Trim(), (uint)tunnel.BindPort, tunnel.DestinationHost.Trim(), (uint)tunnel.DestinationPort),
+    };
+
+    /// <summary>The loopback-only forward behind a public filtered listener.</summary>
+    private static ForwardedPort CreateFiltered(Tunnel tunnel) => tunnel.Kind switch
+    {
+        TunnelKind.Dynamic => new ForwardedPortDynamic(Tunnel.Loopback, 0),
+        _ => new HalfCloseForwardedPort(
+            Tunnel.Loopback, 0, tunnel.DestinationHost.Trim(), (uint)tunnel.DestinationPort),
     };
 
     private static string Explain(Tunnel tunnel, Exception ex) => ex switch
@@ -199,10 +242,13 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
         changed(status);
     }
 
-    private void Release(ForwardedPort? port)
+    private void Release(Binding? binding)
     {
-        if (port is null)
+        if (binding is null)
             return;
+        try { binding.Front?.Dispose(); }
+        catch (ObjectDisposedException) { }
+        var port = binding.Port;
         try
         {
             if (port.IsStarted)
@@ -218,7 +264,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
     /// tunnel still starting closes its own port when its start settles.</summary>
     public void Dispose()
     {
-        List<ForwardedPort> ports = [];
+        List<Binding> bindings = [];
         lock (_gate)
         {
             if (_disposed)
@@ -226,12 +272,12 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
             _disposed = true;
             foreach (var entry in _entries)
             {
-                if (entry.Port is { } port)
-                    ports.Add(port);
-                entry.Port = null;
+                if (entry.Binding is { } binding)
+                    bindings.Add(binding);
+                entry.Binding = null;
             }
         }
-        foreach (var port in ports)
-            Release(port);
+        foreach (var binding in bindings)
+            Release(binding);
     }
 }

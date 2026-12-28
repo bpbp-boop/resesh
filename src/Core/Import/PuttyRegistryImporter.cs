@@ -144,8 +144,7 @@ public static class PuttyRegistryImporter
 
     /// <summary>PuTTY's serial settings: SerialLine, SerialSpeed, SerialDataBits,
     /// SerialStopHalfbits (2, 3 or 4 half bits), SerialParity (none, odd, even, mark,
-    /// space) and SerialFlowControl (none, XON/XOFF, RTS/CTS, DSR/DTR). DSR/DTR has no
-    /// equivalent here and imports as none.</summary>
+    /// space) and SerialFlowControl (none, XON/XOFF, RTS/CTS, DSR/DTR).</summary>
     private static ImportCandidate ParseSerial(string name, IReadOnlyDictionary<string, object?> values)
     {
         var portName = SerialTarget.NormalizePortName(GetString(values, "SerialLine"));
@@ -182,6 +181,7 @@ public static class PuttyRegistryImporter
                 {
                     1 => SerialFlowControl.XonXoff,
                     2 => SerialFlowControl.RtsCts,
+                    3 => SerialFlowControl.DtrDsr,
                     _ => SerialFlowControl.None,
                 } : SerialFlowControl.XonXoff,
             },

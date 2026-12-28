@@ -8,6 +8,7 @@ using Resesh.Core.Agents;
 using Resesh.Core.Backend;
 using Resesh.Core.Credentials;
 using Resesh.Core.Identities;
+using Resesh.Core.Input;
 using Resesh.Core.Local;
 using Resesh.Core.Models;
 using Resesh.Core.Sftp;
@@ -172,6 +173,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         _terminal.TypedInputFilter = StopsPacedPaste;
         _terminal.InputReceived += data =>
         {
+            if (Session.Compatibility?.LocalEcho == true && _tab.State == TabConnectionState.Connected)
+                _terminal.WriteOutput(data);
             _transport.Write(data);
             // A command runs in the folder it was typed in. Read it at Enter: a command found
             // without shell integration is only marked once its echo settles, and a quick cd
@@ -181,7 +184,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         };
         // Only what the user typed or pasted: the focus report the terminal sends when the tab
         // is selected would otherwise read as an answer and restart a finished agent's badge.
-        _terminal.UserInputSent += () => ApplyAgent(tracker => tracker.ObserveUserInput());
+        _terminal.UserInputSent += () =>
+        {
+            ApplyAgent(tracker => tracker.ObserveUserInput());
+            NoteUserActivity();
+        };
         _terminal.Resized += (cols, rows) =>
         {
             ResizeBackend(cols, rows);
@@ -218,7 +225,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             if (!_disposed)
                 FocusReady?.Invoke();
         };
-        _terminal.TitleChanged += title => DispatcherQueue.TryPost(() => _tab.ApplyTerminalTitle(SplitTmuxStatus(title, out _)));
+        _terminal.TitleChanged += title => DispatcherQueue.TryPost(() =>
+        {
+            if (!IgnoreTitleChanges)
+                _tab.ApplyTerminalTitle(SplitTmuxStatus(title, out _));
+        });
         _terminal.CommandChanged += (text, exact) => DispatcherQueue.TryPost(() => _tab.ApplyRunningCommand(text, exact));
         _terminal.CommandExecutionChanged += execution => DispatcherQueue.TryPost(() =>
         {
@@ -438,6 +449,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             ApplyAgent(tracker => tracker.ObserveEvent(AgentOsc.Bell()));
         _terminal.TitleChanged += title =>
         {
+            if (IgnoreTitleChanges)
+                return;
             var clean = SplitTmuxStatus(title, out var report);
             ApplyAgent(tracker => tracker.ObserveTitle(clean));
             ObserveTmuxStatus(report, clean);
@@ -490,14 +503,17 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 {
                     _progress.CommandEnded();
                     _tmuxStatusReport = null; // accept a repeated report after reattaching
+                    ClearConsoleLogon();
                 }
                 _files.ConnectionChanged();
+                UpdateAntiIdle();
             }
             else if (e.PropertyName == nameof(TabViewModel.Session))
             {
                 ApplyPromptPlatform();
                 _terminal.SetFixed80Columns(Session.IsTelnet && Session.TelnetFixed80Columns);
                 OnSessionEditedForSerialWatch();
+                UpdateAntiIdle();
             }
         });
     }
@@ -695,6 +711,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
 
     private void PrepareConnection()
     {
+        PrepareConsoleConnection();
         _spinner.IsActive = true;
         // Keep the composition terminal visible while progress or credential UI owns input.
         UpdateInputEnabled();
@@ -752,15 +769,37 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         Session target, IReadOnlyList<Session> jumps)
     {
         _transport.Follow(backend);
-        _commits.Begin(target, jumps, connection.Token);
+        var console = _console ??= new ConsoleConnection(new TerminalCompatibilityFilter(target.Compatibility));
+        console.Write = bytes => WriteToConnection(connection, backend, bytes);
+        // SSH and jumped telnet wait for their resolved logins before binding commit state.
+        if (target.Kind is SessionKind.Local or SessionKind.Serial
+            || (target.Kind == SessionKind.Telnet && jumps.Count == 0))
+            _commits.Begin(target, jumps, connection.Token);
         SyncCommitClock();
         backend.OutputReceived += data =>
         {
             if (connection.Token.IsCancellationRequested) return;
-            _terminal.WriteOutput(data);
+            LogonAutomation? logon;
+            TerminalCompatibilityFilter compatibility;
+            PastePromptWaiter? waiter;
+            lock (console.Gate)
+            {
+                if (!ReferenceEquals(_console, console) || connection.Token.IsCancellationRequested)
+                    return;
+                logon = console.Logon;
+                compatibility = console.Compatibility;
+                waiter = console.PromptWaiter;
+            }
+            logon?.Receive(data);
+            var filtered = compatibility.Output(data, out var answerback);
+            if (answerback is not null)
+                console.Write(answerback);
+            var output = filtered is null ? data : filtered.AsSpan();
+            waiter?.Feed(output);
+            _terminal.WriteOutput(output);
             try
             {
-                if (_commits.Feed(data, connection.Token))
+                if (_commits.Feed(output, connection.Token))
                     DispatcherQueue.TryPost(SyncCommitClock);
             }
             catch (Exception exception)
@@ -888,6 +927,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
 
             var telnet = new TelnetTerminalSession();
             FollowOutput(telnet, connection, target, jumpSessions);
+            CreateLogonAutomation(target, null);
             // The server closing and a jump host dying can both be reported; the first says it.
             var ended = false;
             string? jumpLost = null;
@@ -915,6 +955,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                     {
                         var login = ResolveJumpLoginBlocking(hop, jumps, jumpSessions, connection.Token);
                         credentialDeclined = login is null;
+                        if (login is not null && jumps.Count == jumpSessions.Count)
+                        {
+                            _commits.Begin(target, jumps.Select(jump => jump.Session).ToList(), connection.Token);
+                            DispatcherQueue.TryPost(SyncCommitClock);
+                        }
                         return login;
                     });
                 // TCP keepalive on telnet's socket only reaches the loopback forward, so a
@@ -948,6 +993,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 ? $"telnet • {telnet.RemoteEndPoint} • unencrypted"
                 : $"telnet • {target.Host}:{SessionEndpoint.EffectivePort(target)} via {jumpSessions[^1].Name} • unencrypted past the jump host");
             _terminal.NotifyConnected();
+            StartConsoleFeatures();
         }
         catch (Exception ex) when (ex is TelnetSessionException or SshSessionException)
         {
@@ -1009,6 +1055,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                         targetLogin = resolved;
                         proxyPassword = ProxyPassword(target);
                         authenticatingWith = resolved.IdentitySecret;
+                        CreateLogonAutomation(resolved.Session,
+                            resolved.SecretIsKeyPassphrase ? null : resolved.Secret);
+                        _commits.Begin(resolved.Session, jumps.Select(jump => jump.Session).ToList(), connection.Token);
+                        SyncCommitClock();
                         _terminal.WriteNotice(
                             $"Connecting to {resolved.Session.Username}@{target.Host}:{SessionEndpoint.EffectivePort(target)}{RouteDescription(target)} …");
                         return new SshHop(resolved.Session, resolved.Secret, proxyPassword, resolved.PrivateKeyPath);
@@ -1081,6 +1131,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             _tunnels.UpdateSshSummary();
             _tunnels.NotifyChanged();
             _terminal.NotifyConnected();
+            StartConsoleFeatures();
 
             // Icon auto-suggest: only for sessions where the user never chose anything
             // (null; an explicit "none" also blocks this).
@@ -1348,7 +1399,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     /// <summary>The session to connect as (login applied), its secret, and the identity
     /// whose stored or remembered password supplied it (so a rejection can offer an update).</summary>
     private sealed record ResolvedSshCredential(
-        Session Session, string Secret, Identity? IdentitySecret = null, string? PrivateKeyPath = null);
+        Session Session, string Secret, Identity? IdentitySecret = null, string? PrivateKeyPath = null)
+    {
+        public bool SecretIsKeyPassphrase { get; init; }
+    }
 
     public event Action? TunnelsChanged
     {
@@ -1428,6 +1482,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         {
             return "";
         }
+        if (JumpRoute.ActiveProxyCommand(session) is not null)
+            return " via local command";
         return JumpRoute.ActiveProxy(session) is { } proxy ? $" via {proxy.Label}" : "";
     }
 
@@ -1627,7 +1683,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             }
         }
 
-        return new ResolvedSshCredential(session, secret ?? "", PrivateKeyPath: validated.Path);
+        return new ResolvedSshCredential(session, secret ?? "", PrivateKeyPath: validated.Path)
+        {
+            SecretIsKeyPassphrase = true,
+        };
     }
 
     private async Task<(SshKeyReference Key, string Secret)?> PromptAndValidateKeyAsync(
@@ -2253,6 +2312,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         _tabHandlers.Clear();
         _progress.Dispose();
         CancelPacedPaste();
+        _antiIdleTimer?.Stop();
+        _antiIdleTimer = null;
+        _console?.Clear();
+        _console = null;
         StopSerialPortWatch();
         _localAgents.Dispose();
         _commitTick?.Stop();

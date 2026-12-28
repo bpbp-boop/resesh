@@ -61,7 +61,10 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 - **Serial consoles:** a port picker that names the adapter (FTDI, Prolific, USB Serial Device), full line
   settings, Send Break, and a tab that **reconnects by itself** when you plug the cable back in.
 - **Jump hosts** (chainable, each hop with its own login and host key check), **SOCKS5/SOCKS4/HTTP proxies**,
-  and saved **local, remote and dynamic tunnels** that open with the session.
+  **local `ProxyCommand`** programs (including OpenSSH import), and saved **local, remote and dynamic
+  tunnels** that open with the session. Local and SOCKS tunnels can filter source addresses
+  (first-match allow/deny); local tunnels can start an application (for example a browser or RDP
+  client) with `%h`/`%p`.
 - **Persistent remote shells:** close the tab or lose Wi-Fi and the shell keeps running on the host.
   Reconnect and you're back, scrollback and all. Kept alive by a tiny resesh agent or by tmux.
 - Per-session **SSH algorithm choices**, legacy ones marked, with one click to harden.
@@ -92,7 +95,13 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
   and clears when the commit is confirmed. Reconnect to the same device through the same
   route in that tab to see its countdown again.
 - **Safe paste:** a paste that would press Enter shows you the lines and the target session first.
-- **Slow paste** per line or per character for devices with tiny input buffers, with progress and Esc to stop.
+- **Slow paste** per line or per character, or wait for a chosen prompt between lines, for devices
+  with tiny input buffers, with progress and Esc to stop.
+- **Anti-idle, Logon Actions, legacy terminal modes and DTR/DSR** for console work: keep
+  network-device exec timers alive with a string or protocol NO-OP, answer login prompts
+  automatically, translate CR/8-bit/answerback for old gear, and hold uploads while DSR is low.
+- **TFTP server** (File › TFTP Server…) serving one folder for config backups and firmware loads.
+  Up to 32 transfers can run at once. If a device reports “Server busy”, retry after a transfer finishes.
 
 ### Command history and compare
 
@@ -178,8 +187,9 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
 
 ## Bring your sessions with you
 
-Import from **SecureCRT**, **PuTTY** (including serial and proxy settings), **OpenSSH `~/.ssh/config`**
-(including `ProxyJump` and algorithm options) or a **resesh backup**. Review everything as a folder tree
+Import from **SecureCRT** (including serial line settings), **PuTTY** (including serial and proxy
+settings), **OpenSSH `~/.ssh/config`** (including `ProxyJump`, `ProxyCommand` and algorithm options)
+or a **resesh backup**. Review everything as a folder tree
 before it's added; repeated logins are suggested as shared identities. Passwords are not imported.
 
 ## Install
@@ -323,7 +333,7 @@ Choose **File › New Serial Session…**, or type `serial COM5`, `serial COM5 1
 `serial COM5 115200 7E1` in quick connect. The port picker lists the ports present now
 with their device names ("COM5 — USB Serial Device"); **Refresh** picks up a cable plugged
 in after the editor opened. Speed, data bits, parity, stop bits and flow control (none,
-XON/XOFF, RTS/CTS) are set per session; the default is 9600 8N1 with no flow control.
+XON/XOFF, RTS/CTS, or software-managed DTR/DSR) are set per session; the default is 9600 8N1 with no flow control.
 
 - **Send Break** (Session menu, tab menu, command palette, Ctrl+Break) holds the line in
   the break state for 300 ms, after whatever was typed before it has gone out.
@@ -331,8 +341,8 @@ XON/XOFF, RTS/CTS) are set per session; the default is 9600 8N1 with no flow con
   reconnects when it returns. A session whose port is missing when it opens waits the same way.
 - DTR and RTS are raised on open (RTS is left to the driver with RTS/CTS), as PuTTY and
   SecureCRT do; some adapters send nothing until they see them.
-- PuTTY serial sessions import with their line settings. DSR/DTR flow control has no
-  equivalent here and imports as none.
+- PuTTY and SecureCRT serial sessions import with their line settings, including DTR/DSR
+  (resesh pauses the sender while DSR is low; `System.IO.Ports` has no driver handshake for it).
 
 </details>
 

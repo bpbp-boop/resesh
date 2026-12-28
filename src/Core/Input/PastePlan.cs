@@ -21,6 +21,15 @@ public static class PastePlan
     /// <summary>How many Enters the paste presses.</summary>
     public static int LineBreaks(string text) => Normalize(text).Count(c => c == '\n');
 
+    /// <summary>True when a line break is followed by more pasted content, so prompt-paced
+    /// sending has a boundary to wait at. A trailing newline alone does not count.</summary>
+    public static bool HasLineBreakBeforeContent(string text)
+    {
+        var normalized = Normalize(text);
+        var newline = normalized.IndexOf('\n');
+        return newline >= 0 && newline < normalized.Length - 1;
+    }
+
     /// <summary>A paste asks first when it would press Enter: unless the program turned on
     /// bracketed paste (then it decides what a pasted line break does), each line runs.</summary>
     public static bool NeedsConfirmation(string text, bool bracketedPaste) =>
@@ -84,12 +93,13 @@ public static class PastePlan
     /// state; so the waits must not use ConfigureAwait(false).</summary>
     public static async Task SendAsync(IReadOnlyList<PasteChunk> chunks, Action<PasteChunk> write,
         IProgress<int>? linesSent = null, CancellationToken cancellationToken = default,
-        TimeProvider? time = null)
+        TimeProvider? time = null, Func<CancellationToken, Task>? waitAfterLine = null)
     {
         time ??= TimeProvider.System;
         var lines = 0;
-        foreach (var chunk in chunks)
+        for (var index = 0; index < chunks.Count; index++)
         {
+            var chunk = chunks[index];
             if (cancellationToken.IsCancellationRequested)
                 return;
             write(chunk);
@@ -106,6 +116,9 @@ public static class PastePlan
                     return;
                 }
             }
+            if (chunk.EndsLine && index < chunks.Count - 1 && waitAfterLine is not null
+                && !cancellationToken.IsCancellationRequested)
+                await waitAfterLine(cancellationToken);
         }
     }
 }

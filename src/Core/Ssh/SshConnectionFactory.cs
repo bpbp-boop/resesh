@@ -99,8 +99,11 @@ internal static class SshConnectionFactory
 
     /// <summary>Like <see cref="Classify(Exception)"/>, but a connection made through a jump
     /// that never got as far as the host reports what the jump said about reaching it.</summary>
-    internal static SshSessionException Classify(Exception ex, Session session, SshJumpChain? via)
+    internal static SshSessionException Classify(Exception ex, Session session, SshJumpChain? via,
+        SshProxyCommandRoute? proxyCommand = null)
     {
+        if (proxyCommand?.Failure is { } commandFailure && ex is not SshAuthenticationException)
+            return new SshSessionException(SshFailureKind.HostUnreachable, commandFailure, ex);
         if (via is not null && ex is (SshConnectionException or System.Net.Sockets.SocketException))
         {
             var reason = via.ForwardFailure ?? ex.Message;
@@ -111,15 +114,17 @@ internal static class SshConnectionFactory
         return Classify(ex);
     }
 
-    /// <summary>The address SSH.NET dials: the jump chain's forwarded port, the proxy (which
-    /// is told the real host), or the host itself.</summary>
+    /// <summary>The address SSH.NET dials: the jump chain's forwarded port, the loopback relay
+    /// carrying a local ProxyCommand, the proxy (which is told the real host), or the host itself.</summary>
     internal static ConnectionInfo CreateConnectionInfo(
         Session session, AuthenticationMethod[] auth, TimeSpan timeout, SshJumpChain? via, string? proxyPassword,
-        KnownHostsStore? knownHosts = null)
+        KnownHostsStore? knownHosts = null, SshProxyCommandRoute? proxyCommand = null)
     {
         ConnectionInfo info;
         if (via is not null)
             info = new ConnectionInfo(via.Host, via.Port, session.Username, auth);
+        else if (proxyCommand is not null)
+            info = new ConnectionInfo(proxyCommand.Host, proxyCommand.Port, session.Username, auth);
         else if (ActiveProxy(session) is { } proxy)
         {
             var type = proxy.Kind switch
@@ -243,7 +248,7 @@ internal static class SshConnectionFactory
     /// which reports on the hop that failed.
     /// </summary>
     internal static void Connect(BaseClient client, Session session, SshJumpChain? via, TimeSpan reachTimeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, SshProxyCommandRoute? proxyCommand = null)
     {
         if (via is not null || ActiveProxy(session) is not null)
         {
@@ -251,6 +256,8 @@ internal static class SshConnectionFactory
             client.ConnectAsync(cancellationToken).GetAwaiter().GetResult();
             return;
         }
+        // A ProxyCommand is already a local loopback relay; it gets the same host-key
+        // phase timeout as a direct connection, and its relay reports a command failure.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(reachTimeout);
         var reached = false;
@@ -263,12 +270,14 @@ internal static class SshConnectionFactory
         catch (OperationCanceledException ex) when (!reached && !cancellationToken.IsCancellationRequested)
         {
             throw new SshSessionException(
-                SshFailureKind.HostUnreachable, $"Could not reach {session.Host}:{Models.SessionEndpoint.EffectivePort(session)} (connection timed out).", ex);
+                SshFailureKind.HostUnreachable,
+                proxyCommand?.Failure ?? $"Could not reach {session.Host}:{Models.SessionEndpoint.EffectivePort(session)} (connection timed out).", ex);
         }
         catch (System.Net.Sockets.SocketException ex) when (!reached)
         {
             throw new SshSessionException(
-                SshFailureKind.HostUnreachable, $"Could not reach {session.Host}:{Models.SessionEndpoint.EffectivePort(session)}: {ex.Message}", ex);
+                SshFailureKind.HostUnreachable,
+                proxyCommand?.Failure ?? $"Could not reach {session.Host}:{Models.SessionEndpoint.EffectivePort(session)}: {ex.Message}", ex);
         }
         finally
         {

@@ -125,6 +125,9 @@ public abstract partial class TerminalSurface : Grid, IDisposable
     /// break reaches it as text rather than as Enter.</summary>
     public abstract bool BracketedPaste { get; }
 
+    /// <summary>True while the alternate screen is active (vim, htop, pagers).</summary>
+    public virtual bool IsAlternateScreen => false;
+
     /// <summary>Sends bytes as if typed, scrolling to the bottom as typing does. Used to send
     /// a paste a piece at a time. <paramref name="pressesEnter"/> marks a piece that ends a
     /// pasted line, so the command it runs is detected as a typed Enter's would be.</summary>

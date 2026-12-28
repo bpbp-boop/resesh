@@ -33,11 +33,15 @@ public sealed partial class TunnelForm : UserControl
     private void UpdateFields()
     {
         // SelectionChanged fires mid-InitializeComponent, before later controls exist.
-        if (DestinationHostBox is null || DestinationPortBox is null || HintText is null || BindAddressBox is null)
+        if (DestinationHostBox is null || DestinationPortBox is null || HintText is null || BindAddressBox is null
+            || SourceFilterBox is null || SourceFilterHint is null || LaunchRow is null)
             return;
         var kind = Kind;
         DestinationHostBox.Visibility = DestinationPortBox.Visibility =
             kind == TunnelKind.Dynamic ? Visibility.Collapsed : Visibility.Visible;
+        SourceFilterBox.Visibility = SourceFilterHint.Visibility =
+            kind == TunnelKind.Remote ? Visibility.Collapsed : Visibility.Visible;
+        LaunchRow.Visibility = kind == TunnelKind.Local ? Visibility.Visible : Visibility.Collapsed;
         BindAddressBox.Header = kind == TunnelKind.Remote ? "Listen on (on the host)" : "Listen on";
         DestinationHostBox.PlaceholderText = kind == TunnelKind.Remote
             ? "localhost, or a host this computer can reach"
@@ -64,6 +68,9 @@ public sealed partial class TunnelForm : UserControl
             DestinationPort = kind == TunnelKind.Dynamic || double.IsNaN(DestinationPortBox.Value)
                 ? 0
                 : (int)DestinationPortBox.Value,
+            SourceFilter = kind == TunnelKind.Remote ? "" : SourceFilterBox.Text.Trim(),
+            LaunchApplication = kind == TunnelKind.Local ? LaunchApplicationBox.Text.Trim() : "",
+            LaunchArguments = kind == TunnelKind.Local ? LaunchArgumentsBox.Text.Trim() : "",
         };
         if (tunnel.Validate() is { } invalid)
         {
@@ -89,6 +96,9 @@ public sealed partial class TunnelForm : UserControl
         BindPortBox.Value = double.NaN;
         DestinationHostBox.Text = "";
         DestinationPortBox.Value = double.NaN;
+        SourceFilterBox.Text = "";
+        LaunchApplicationBox.Text = "";
+        LaunchArgumentsBox.Text = "";
     }
 
     /// <summary>Why <paramref name="tunnel"/> cannot join <paramref name="existing"/>: two

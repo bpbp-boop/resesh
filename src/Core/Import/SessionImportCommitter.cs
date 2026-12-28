@@ -49,7 +49,9 @@ public static class SessionImportCommitter
             session = session with
             {
                 Proxy = session.Kind == SessionKind.Ssh ? candidate.Proxy : null,
+                ProxyCommand = session.Kind == SessionKind.Ssh ? candidate.ProxyCommand : null,
                 Algorithms = session.Kind == SessionKind.Ssh && candidate.Algorithms is { IsEmpty: false } ? candidate.Algorithms : null,
+                Notes = candidate.Notes,
             };
             added.Add((session, candidate.JumpHostName));
         }

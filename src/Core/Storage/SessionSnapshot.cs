@@ -16,6 +16,9 @@ internal static class SessionSnapshot
         Serial = session.Serial is { } serial ? serial with { } : null,
         Proxy = session.Proxy is { } proxy ? proxy with { } : null,
         Tunnels = session.Tunnels?.Select(tunnel => tunnel with { }).ToArray(),
+        AntiIdle = session.AntiIdle is { } antiIdle ? antiIdle with { } : null,
+        LogonActions = session.LogonActions?.Select(action => action with { }).ToArray(),
+        Compatibility = session.Compatibility is { } compatibility ? compatibility with { } : null,
         Algorithms = session.Algorithms is { } algorithms ? algorithms with
         {
             DisabledKeyExchange = algorithms.DisabledKeyExchange?.ToArray(),

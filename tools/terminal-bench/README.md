@@ -60,4 +60,31 @@ python framestats.py <run dir> ...
 ```
 
 Sizes are window placements written to the data dir's settings before each launch (the app
-clamps them to the work area). Results: `RESULTS.md`.
+clamps them to the work area). Pass `--save <name>` and `--base <name>` to `framestats.py`
+to save baselines under `.artifacts/bench/` and print a delta table. Results: `RESULTS.md`.
+
+## Startup (`RESESH_LAUNCH_STATS`)
+
+Set `RESESH_LAUNCH_STATS=<file>` (and optionally `RESESH_EXIT_AFTER_FIRST_FRAME=1`) to record
+startup phase marks (`com_ready`, `stores_loaded`, `window_created`, `layout_restored`,
+`first_frame`, `interactive`). `app/launchbench.py` runs `empty`, `tree` (80 sessions), and
+`reopen` (20 loopback Telnet tabs) profiles in `--background` mode and prints `p50 / p95 / max`:
+
+```powershell
+python tools/terminal-bench/app/launchbench.py --runs 10 --save base
+python tools/terminal-bench/app/launchbench.py --runs 10 --base base --target-ms 1500
+```
+
+## Interactive workloads (`app/interactivebench.py`)
+
+Runs strictly in `--background` mode with `RESESH_FRAME_STATS` enabled:
+
+- `tabswitch`: switches across N connected flooding Telnet tabs via UIA (`SelectionItemPattern.Select`)
+- `resize`: steps window sizes via `SetWindowPos(..., SWP_NOACTIVATE)` while tabs flood
+- `echo`: sends keystrokes to a foreground loopback echo tab while background tabs flood, measuring `input-<pid>.csv` keystroke-to-present latency
+- `soak`: sustained flood + tab switching + resize churn sampling private bytes, working set, GDI/USER objects, and kernel handles
+
+```powershell
+python tools/terminal-bench/app/interactivebench.py --mode all --save base
+python tools/terminal-bench/app/interactivebench.py --mode tabswitch,resize --base base
+```

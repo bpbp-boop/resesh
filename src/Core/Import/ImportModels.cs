@@ -23,6 +23,9 @@ public sealed record ImportCandidate
     /// <summary>A SOCKS or HTTP proxy the source connects through. Its password is not imported.</summary>
     public ProxySettings? Proxy { get; init; }
 
+    /// <summary>A local command the source connects through (OpenSSH ProxyCommand).</summary>
+    public string? ProxyCommand { get; init; }
+
     /// <summary>
     /// Opaque, in-memory-only token equal for sessions whose source stored the same password
     /// (see <see cref="SecureCrtImporter.PasswordFingerprint"/>). Never decrypted, never saved;
@@ -32,6 +35,9 @@ public sealed record ImportCandidate
 
     /// <summary>The serial line, for a serial session (<see cref="SerialProtocol"/>).</summary>
     public SerialTarget? Serial { get; init; }
+
+    /// <summary>The source's session description, when it has one.</summary>
+    public string Notes { get; init; } = "";
 
     /// <summary>Algorithms the source turns off for this host (from OpenSSH KexAlgorithms etc.).</summary>
     public SshAlgorithms? Algorithms { get; init; }
@@ -54,8 +60,12 @@ public sealed record ImportCandidate
     public const string SerialProtocol = "SERIAL";
 
     /// <summary>The port to assume when the source stores none.</summary>
-    public static int DefaultPort(string protocol) =>
-        SessionEndpoint.DefaultPort(protocol == TelnetProtocol ? SessionKind.Telnet : SessionKind.Ssh);
+    public static int DefaultPort(string protocol) => protocol switch
+    {
+        TelnetProtocol => SessionEndpoint.DefaultPort(SessionKind.Telnet),
+        SerialProtocol => 0,
+        _ => SessionEndpoint.DefaultPort(SessionKind.Ssh),
+    };
 }
 
 public sealed record ImportScanResult

@@ -375,6 +375,82 @@ public sealed class SshConnectivityTests : IDisposable
     }
 
     [Fact]
+    public async Task SourceFilterAllowsListedSourcesAndDropsOthers()
+    {
+        using var host = new TestSshHost("host");
+        using var echo = new EchoServer();
+        using var session = Connect(host);
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = echo.Port,
+            SourceFilter = "allow,127.0.0.0/8,0 deny,0.0.0.0/0,0",
+        };
+
+        var status = session.StartTunnel(tunnel);
+        Assert.Equal(TunnelState.Listening, status.State);
+        Assert.Equal("hello", await RoundTripAsync(tunnel.BindPort, "hello"));
+        session.StopTunnel(tunnel.Id);
+
+        var denied = tunnel with
+        {
+            Id = Guid.NewGuid(),
+            BindPort = TestSshHost.FreePort(),
+            SourceFilter = "deny,127.0.0.1,0 allow,0.0.0.0/0,0",
+        };
+        Assert.Equal(TunnelState.Listening, session.StartTunnel(denied).State);
+        using var probe = new TcpClient();
+        await probe.ConnectAsync(IPAddress.Loopback, denied.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+        var buffer = new byte[1];
+        // The front listener accepts and immediately closes a refused source.
+        Assert.Equal(0, await probe.GetStream().ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void ProxyCommandCarriesTheConnectionAndFailuresNameTheCommand()
+    {
+        using var target = new TestSshHost("target");
+        var script = Path.Combine(_dir, "proxy.ps1");
+        File.WriteAllText(script, """
+            param([string]$HostName, [int]$Port)
+            $client = [System.Net.Sockets.TcpClient]::new()
+            $client.Connect($HostName, $Port)
+            $standardInput = [Console]::OpenStandardInput()
+            $standardOutput = [Console]::OpenStandardOutput()
+            $stream = $client.GetStream()
+            $toClient = $stream.CopyToAsync($standardOutput)
+            $toRemote = $standardInput.CopyToAsync($stream)
+            [System.Threading.Tasks.Task]::WaitAny(@($toClient, $toRemote)) | Out-Null
+            $client.Dispose()
+            """);
+        var session = SessionFor(target) with
+        {
+            ProxyCommand = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\" %h %p",
+        };
+
+        using var connected = Connect(session);
+
+        Assert.Equal("target", connected.RunCommand("whoami")?.Output);
+    }
+
+    [Fact]
+    public void ProxyCommandThatCannotStartFailsWithItsCommandName()
+    {
+        var session = new Session
+        {
+            Name = "x", Host = "127.0.0.1", Port = 22, Username = "test",
+            ProxyCommand = "resesh-no-such-proxy-command %h",
+        };
+
+        var failure = Assert.Throws<SshSessionException>(() => Connect(session));
+
+        Assert.Equal(SshFailureKind.HostUnreachable, failure.Kind);
+        Assert.Contains("proxy command", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task LocalTunnelCarriesConnectionsToTheDestination()
     {
         using var host = new TestSshHost("host");
@@ -436,6 +512,103 @@ public sealed class SshConnectivityTests : IDisposable
     }
 
     [Fact]
+    public async Task FilteredTunnelThroughSshDoesNotReportErrorWhenDestinationClosesFirst()
+    {
+        using var host = new TestSshHost("host");
+        using var destination = new ReplyThenCloseServer();
+        using var session = Connect(host);
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = destination.Port,
+            SourceFilter = "allow,127.0.0.0/8,0",
+        };
+        Assert.Equal(TunnelState.Listening, session.StartTunnel(tunnel).State);
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, tunnel.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+            var stream = client.GetStream();
+            var buffer = new byte[5];
+            await stream.ReadExactlyAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("hello", Encoding.UTF8.GetString(buffer));
+            Assert.Equal(0, await stream.ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+            await Task.Delay(200);
+
+            var status = Assert.Single(session.Tunnels);
+            Assert.Equal(TunnelState.Listening, status.State);
+            Assert.Null(status.Error);
+        }
+        finally
+        {
+            session.StopTunnel(tunnel.Id);
+        }
+    }
+
+    [Fact]
+    public async Task FilteredTunnelThroughSshDeliversReplyAfterClientHalfClose()
+    {
+        using var host = new TestSshHost("host");
+        using var destination = new ReplyAfterEofServer();
+        using var session = Connect(host);
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = destination.Port,
+            SourceFilter = "allow,127.0.0.0/8,0",
+        };
+        Assert.Equal(TunnelState.Listening, session.StartTunnel(tunnel).State);
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, tunnel.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+            var stream = client.GetStream();
+            await stream.WriteAsync("upload"u8.ToArray());
+            client.Client.Shutdown(SocketShutdown.Send);
+            using var response = new MemoryStream();
+            await stream.CopyToAsync(response).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal("upload", await destination.Received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("reply:upload", Encoding.UTF8.GetString(response.ToArray()));
+        }
+        finally
+        {
+            session.StopTunnel(tunnel.Id);
+        }
+    }
+
+    [Fact]
+    public async Task FilteredTunnelRelaysAfterDestinationHalfClose()
+    {
+        using var upstream = new HalfCloseServer();
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindAddress = "127.0.0.1",
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = upstream.Port,
+            SourceFilter = "allow,127.0.0.0/8,0",
+        };
+        Assert.True(TunnelSourceFilter.TryParse(tunnel.SourceFilter, out var rules, out _));
+        using var front = new TunnelFrontListener(tunnel, rules, upstream.Port);
+        front.Start();
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, tunnel.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+        var stream = client.GetStream();
+        Assert.Equal(0, await stream.ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+        await stream.WriteAsync("upload"u8.ToArray());
+        client.Client.Shutdown(SocketShutdown.Send);
+
+        Assert.Equal("upload", await upstream.Received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public void TunnelsEndWithTheSession()
     {
         using var host = new TestSshHost("host");
@@ -466,6 +639,105 @@ public sealed class SshConnectivityTests : IDisposable
         var buffer = new byte[bytes.Length];
         await stream.ReadExactlyAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         return Encoding.UTF8.GetString(buffer);
+    }
+
+    /// <summary>Sends a reply and closes its sending side without waiting for the client.</summary>
+    private sealed class ReplyThenCloseServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public ReplyThenCloseServer()
+        {
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    var stream = client.GetStream();
+                    await stream.WriteAsync("hello"u8.ToArray());
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    await Task.Delay(2000);
+                }
+                catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+                {
+                }
+            });
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    /// <summary>Reads until the client half-closes, then sends a delayed reply.</summary>
+    private sealed class ReplyAfterEofServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public ReplyAfterEofServer()
+        {
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    var stream = client.GetStream();
+                    using var buffer = new MemoryStream();
+                    await stream.CopyToAsync(buffer);
+                    var text = Encoding.UTF8.GetString(buffer.ToArray());
+                    Received.TrySetResult(text);
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes("reply:" + text));
+                    client.Client.Shutdown(SocketShutdown.Send);
+                }
+                catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+                {
+                    Received.TrySetException(exception);
+                }
+            });
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public TaskCompletionSource<string> Received { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    /// <summary>Closes its send side immediately, then reads until the peer closes too.</summary>
+    private sealed class HalfCloseServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public HalfCloseServer()
+        {
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    var stream = client.GetStream();
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    var buffer = new MemoryStream();
+                    await stream.CopyToAsync(buffer);
+                    Received.TrySetResult(Encoding.UTF8.GetString(buffer.ToArray()));
+                }
+                catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+                {
+                    Received.TrySetException(exception);
+                }
+            });
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public TaskCompletionSource<string> Received { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Dispose() => _listener.Dispose();
     }
 
     /// <summary>Accepts connections and sends back whatever arrives.</summary>

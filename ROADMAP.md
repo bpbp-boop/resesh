@@ -81,11 +81,20 @@ and the git history.
   waiting), Ctrl+Shift+1–9, autosave on switch and close, and reopening the last shown
   workspace at startup. Not yet: dragging a tab onto a workspace button to move it there.
 - **Jump hosts, proxies and tunnels** — reach a session through another saved SSH session
-  (chains allowed, each hop with its own login and host key; telnet too), or through a
-  SOCKS5, SOCKS4 or HTTP proxy. Local, remote and dynamic (SOCKS) port forwards saved per
+  (chains allowed, each hop with its own login and host key; telnet too), a
+  SOCKS5, SOCKS4 or HTTP proxy, or a local `ProxyCommand` program (`%h`/`%p`/`%r`; OpenSSH
+  `ProxyCommand` imports). Local, remote and dynamic (SOCKS) port forwards saved per
   session and started with the connection, with a Tunnels dialog to add, stop and restart
-  them on a live tab. OpenSSH `ProxyJump` and PuTTY proxy settings import; bulk edit sets
-  a jump host for many sessions.
+  them on a live tab; local and SOCKS forwards can filter source addresses, and local
+  forwards can start a local application after listening. OpenSSH `ProxyJump` and PuTTY
+  proxy settings import;
+  bulk edit sets a jump host for many sessions.
+- **Console workflow** — SecureCRT serial sessions import with their line settings (including
+  DTR/DSR). Per-session anti-idle (string or SSH/Telnet protocol NO-OP), ordered Logon
+  Actions with `\s`/`\w` substitution, prompt-paced pastes, and legacy local echo, 8-bit strip,
+  CR-to-CRLF and answerback translations. A built-in TFTP server (File › TFTP Server…)
+  serves one folder with block-size/timeout/tsize negotiation, uploads, overwrite control and
+  a transfer log.
 
 ---
 
@@ -96,6 +105,14 @@ Goal: `AuthMethod.Gssapi` — log in with the Windows AD ticket, no password or 
 **The problem:** SSH.NET has no `gssapi-with-mic` (RFC 4462) support, and
 `AuthenticationMethod.Authenticate(Session)` is `internal`, so we can't subclass from
 outside the assembly.
+
+**SecureCRT 9.7 reference behaviour:** supports `gssapi-with-mic`; a deprecated
+non-MIC `gssapi` mode is opt-in and warns it is vulnerable to man-in-the-middle
+attacks. It also offers `gssapi-keyex` and GSSAPI key exchange
+(`gss-group1-sha1-*`, `gss-gex-sha1-*`) for older servers. Providers are Windows SSPI
+(“MS Kerberos”) or a generic GSSAPI library, auto-detected; delegation is none, limited
+or full. The SPN is a template with `$(HOST)`, `$(PORT)` and `$(FQDN)` (their sample
+`S:"GSSAPI SPN"=host@$(HOST)`); verify the separator against SSPI before copying it.
 
 **Spike (timeboxed, do early — the only item with real feasibility risk):** prove a
 `GssapiWithMicAuthenticationMethod` built on .NET 8's `NegotiateAuthentication` (SSPI —
@@ -420,14 +437,16 @@ Built as `SessionKind.Serial` with a `SerialTarget` on the session (Host and Por
 in the SSH folder tree; `Core/Serial` holds the `System.IO.Ports` backend and the SetupAPI
 port list. Differences from the plan below: the editor's port list refreshes with a button,
 not on device arrival; a missing port is not marked in the tree, but its tab polls every 1.5 s
-and reconnects when the port returns (opened or unplugged). DSR/DTR flow control is left out
-because `System.IO.Ports` has no handshake for it. Verified on an onboard COM1 with nothing
-attached (open, write, break, close, reopen, in-use error, missing-port wait); **still to do
-on real hardware:** a switch console through a USB adapter, unplug and replug, and Break into
-ROMMON. SecureCRT serial import is not done: its session keys for serial were not confirmed.
+and reconnects when the port returns (opened or unplugged). `System.IO.Ports` has no DTR/DSR
+handshake on Windows, so that flow control is managed in software: the sender pauses while DSR
+is low. Verified on an onboard COM1 with nothing attached (open, write, break, close, reopen,
+in-use error, missing-port wait); **still to do on real hardware:** a switch console through a
+USB adapter, unplug and replug, and Break into ROMMON. SecureCRT serial sessions now import
+their `Protocol Name`, `Com Port`, `Baud Rate`, `Data Bits`, `Parity`, `Stop Bits`, `CTS Flow`,
+`RTS Flow Control`, `DSR Flow`/`DTR Flow Control` and `XON Flow` keys.
 
 - **Target:** COM port, baud (default 9600), data bits, parity, stop bits, flow control
-  (none / XON-XOFF / RTS-CTS).
+  (none / XON-XOFF / RTS-CTS / DTR-DSR).
 - **Transport:** `System.IO.Ports.SerialPort` feeding the existing byte path. No resize
   semantics, no remote cwd — capability flags hide all of it.
 - **Port picker:** enumerate with friendly names ("USB Serial Device (COM5)" via SetupAPI/
@@ -822,18 +841,19 @@ have `synchronize-panes` if they truly want it.
   the key, also through the SSH agent once it lands) and trust hosts signed by a certificate
   authority (`@cert-authority` lines from `known_hosts`, or a CA key added in Settings)
   instead of trusting each host key one by one. Teams that run an SSH CA expect both.
-  Check what SSH.NET 2026.0.0 supports for user certificates; host CA trust is ours to
-  implement in the host-key check.
-- **Anti-idle** — per session or folder, send a chosen keystroke (none, space+backspace,
-  Enter, or a NUL) after N seconds without input, so network gear with an exec timeout
-  keeps the session. SSH keepalives don't reset a device's own idle timer. Off by default;
-  never while a full-screen program or a paste is running.
-- **Console file transfer** — XMODEM, YMODEM and ZMODEM send and receive on serial and
-  telnet tabs (and over SSH for ZMODEM `rz`/`sz`), for ROMMON recovery and image pushes over a
-  console cable, with progress on the tab bar (OSC 9;4 path). Plus an optional built-in
-  TFTP server bound to a chosen interface, serving one folder, for config backups and
-  firmware loads from devices that only speak TFTP. Both are reasons engineers keep
-  SecureCRT installed.
+  SecureCRT's X.509 host-cert auto-accept is a useful checklist: certificate CN/SAN matches
+  the target hostname, current date is within validity, the chain reaches a trusted root in
+  the Windows certificate store, and an optional CRL check passes. User certificates come
+  from the personal CAPI store or a PKCS#11 provider; “use certificate as raw SSH2 key” is
+  on by default, username can come from CN/UPN, and trusted OpenSSH certificates, private
+  keys, and Teleport-style cert/key files are separate choices. Expired-certificate warnings
+  are dismissible. Check what SSH.NET 2026.0.0 supports for user certificates; host CA
+  trust is ours to implement in the host-key check.
+- **Console file transfer (modem protocols)** — XMODEM, YMODEM and ZMODEM send and receive on
+  serial and telnet tabs (and over SSH for ZMODEM `rz`/`sz`), for ROMMON recovery and image
+  pushes over a console cable, with progress on the tab bar (OSC 9;4 path). The built-in
+  TFTP server for config backups and firmware loads has shipped; these modem protocols are
+  still open.
 - **Team rollout: updates and managed settings** — an update check against GitHub releases
   (off by setting, never automatic install) with a note in the title bar, and settings an
   admin can set for every user through the registry (ADMX template for Group Policy and

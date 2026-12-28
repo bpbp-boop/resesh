@@ -102,6 +102,11 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private long _statsLastFrame;
     private long _statsAnnotationTicks;
     private long _statsKeyframeTicks;
+    private long _statsPendingInputTicks;
+    private long _statsRecordedParsedBytes;
+    private long _statsRecordedParseTicks;
+    private long _statsRecordedAnnotationTicks;
+    private long _statsRecordedKeyframeTicks;
     private volatile bool _disposed;
     private bool _initialized;
     private bool _readyRaised;
@@ -1302,6 +1307,8 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             return false;
         if (typed && TypedInputFilter?.Invoke(bytes, isEscape) == true)
             return false;
+        if (FrameStats.Enabled && typed)
+            Interlocked.Exchange(ref _statsPendingInputTicks, FrameStats.Now());
         InputReceived?.Invoke(bytes);
         UserInputSent?.Invoke();
         if (_lastInfo.ScrollOffset + _lastInfo.ScrollLength < _lastInfo.ScrollTotal)
@@ -1819,6 +1826,15 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
             return;
         PasteText(text);
     });
+
+    public override bool IsAlternateScreen
+    {
+        get
+        {
+            RefreshCommands();
+            return _commandBuffer?.IsAlternate == true;
+        }
+    }
 
     public override bool BracketedPaste =>
         !_disposed && _term != IntPtr.Zero && GhosttyNative.rvt_bracketed_paste(_term) == 1;

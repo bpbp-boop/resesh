@@ -26,6 +26,7 @@ public sealed class SftpSession : IDisposable
     // them (cutting the handshake short) and Connect, finding the stop, closes the rest.
     private SftpClient? _client;
     private SshJumpChain? _jumpChain;
+    private SshProxyCommandRoute? _proxyCommand;
 
     public SftpSession(KnownHostsStore knownHosts)
     {
@@ -74,7 +75,10 @@ public sealed class SftpSession : IDisposable
             Interlocked.Exchange(ref _jumpChain, via);
             ThrowIfAbandoned(cancellationToken);
             connecting?.Invoke(session);
-            var client = ConnectClient(session, secret, interactiveResponder, via, proxyPassword, privateKeyPath, cancellationToken);
+            var commandRoute = via is null ? SshProxyCommandRoute.Open(session, cancellationToken) : null;
+            Interlocked.Exchange(ref _proxyCommand, commandRoute);
+            ThrowIfAbandoned(cancellationToken);
+            var client = ConnectClient(session, secret, interactiveResponder, via, proxyPassword, privateKeyPath, cancellationToken, commandRoute);
             Interlocked.Exchange(ref _client, client);
             ThrowIfAbandoned(cancellationToken);
             HomeDirectory = RemotePath.Normalize(client.WorkingDirectory);
@@ -99,11 +103,12 @@ public sealed class SftpSession : IDisposable
 
     private SftpClient ConnectClient(Session session, string? secret,
         Func<IReadOnlyList<KeyboardInteractivePrompt>, IReadOnlyList<string>?>? interactiveResponder,
-        SshJumpChain? via, string? proxyPassword, string? privateKeyPath, CancellationToken cancellationToken)
+        SshJumpChain? via, string? proxyPassword, string? privateKeyPath, CancellationToken cancellationToken,
+        SshProxyCommandRoute? commandRoute)
     {
         var auth = SshConnectionFactory.BuildAuthMethods(session, secret, interactiveResponder, privateKeyPath);
         var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
-            session, auth, TimeSpan.FromSeconds(30), via, proxyPassword, _knownHosts);
+            session, auth, TimeSpan.FromSeconds(30), via, proxyPassword, _knownHosts, commandRoute);
 
         var client = new SftpClient(connectionInfo)
         {
@@ -134,7 +139,7 @@ public sealed class SftpSession : IDisposable
 
         try
         {
-            SshConnectionFactory.Connect(client, session, via, TimeSpan.FromSeconds(10), cancellationToken);
+            SshConnectionFactory.Connect(client, session, via, TimeSpan.FromSeconds(10), cancellationToken, commandRoute);
         }
         catch (Exception ex)
         {
@@ -142,7 +147,7 @@ public sealed class SftpSession : IDisposable
             ThrowIfAbandoned(cancellationToken);
             if (hostKeyFailure is not null)
                 throw hostKeyFailure;
-            throw ex as SshSessionException ?? SshConnectionFactory.Classify(ex, session, via);
+            throw ex as SshSessionException ?? SshConnectionFactory.Classify(ex, session, via, commandRoute);
         }
         finally
         {
@@ -475,8 +480,9 @@ public sealed class SftpSession : IDisposable
             catch (Exception e) when (e is SshConnectionException or ObjectDisposedException or IOException) { }
             client.Dispose();
         }
-        // After the client: the jumps carry its connection.
+        // After the client: the jumps and the proxy command carry its connection.
         Interlocked.Exchange(ref _jumpChain, null)?.Dispose();
+        Interlocked.Exchange(ref _proxyCommand, null)?.Dispose();
     }
 
     public void Dispose() => Disconnect();

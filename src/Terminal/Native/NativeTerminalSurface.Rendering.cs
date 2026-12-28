@@ -408,6 +408,7 @@ public sealed unsafe partial class NativeTerminalSurface
         var frameStart = FrameStats.Enabled ? FrameStats.Now() : 0;
         var rows = GhosttyNative.rvt_read_frame(_term, _cells, (ushort)Columns, (ushort)Rows, _dirty, full ? 1 : 0, &info);
         var readEnd = FrameStats.Enabled ? FrameStats.Now() : 0;
+        var stats = CaptureFrameStats();
         // Synchronized output: poll through the native timeout even without more output.
         // Rows read during a hold are a frame that completed before the current one began
         // (back-to-back frames); with none, nothing is published, not even cursor/scroll metadata.
@@ -474,7 +475,7 @@ public sealed unsafe partial class NativeTerminalSurface
         }
         effects.Drew = true;
         if (FrameStats.Enabled)
-            RecordFrameStats(frameStart, readEnd, drawStart, full);
+            RecordFrameStats(frameStart, readEnd, drawStart, full, stats);
         if (_renderer.MarginColor != _marginColor)
         {
             _marginColor = _renderer.MarginColor;
@@ -486,14 +487,33 @@ public sealed unsafe partial class NativeTerminalSurface
         return effects;
     }
 
-    private void RecordFrameStats(long frameStart, long readEnd, long drawStart, bool full)
+    private readonly record struct FrameStatsSnapshot(long ParsedBytes, long ParseTicks, long AnnotationTicks,
+        long KeyframeTicks, long PendingInputTicks);
+
+    private FrameStatsSnapshot CaptureFrameStats() => new(
+        Interlocked.Read(ref _statsParsedBytes),
+        Interlocked.Read(ref _statsParseTicks),
+        Interlocked.Read(ref _statsAnnotationTicks),
+        Interlocked.Read(ref _statsKeyframeTicks),
+        Volatile.Read(ref _statsPendingInputTicks));
+
+    private void RecordFrameStats(long frameStart, long readEnd, long drawStart, bool full, FrameStatsSnapshot stats)
     {
         var end = FrameStats.Now();
         var timings = _renderer.LastTimings;
+        var parsedBytes = stats.ParsedBytes - _statsRecordedParsedBytes;
+        var parseTicks = stats.ParseTicks - _statsRecordedParseTicks;
+        var annotationTicks = stats.AnnotationTicks - _statsRecordedAnnotationTicks;
+        var keyframeTicks = stats.KeyframeTicks - _statsRecordedKeyframeTicks;
+        _statsRecordedParsedBytes = stats.ParsedBytes;
+        _statsRecordedParseTicks = stats.ParseTicks;
+        _statsRecordedAnnotationTicks = stats.AnnotationTicks;
+        _statsRecordedKeyframeTicks = stats.KeyframeTicks;
+        var frameNumber = _renderer.FrameNumber - 1;
         FrameStats.Frame(new FrameRecord
         {
             Surface = _renderer.StatsSurface,
-            Frame = _renderer.FrameNumber - 1,
+            Frame = frameNumber,
             Started = frameStart,
             IntervalMs = _statsLastFrame == 0 ? 0 : FrameStats.Microseconds(_statsLastFrame, frameStart) / 1000,
             Columns = Columns,
@@ -509,11 +529,17 @@ public sealed unsafe partial class NativeTerminalSurface
             CopyUs = timings.CopyUs,
             PresentUs = timings.PresentUs,
             TotalUs = FrameStats.Microseconds(frameStart, end),
-            ParsedBytes = Interlocked.Exchange(ref _statsParsedBytes, 0),
-            ParseUs = FrameStats.Microseconds(0, Interlocked.Exchange(ref _statsParseTicks, 0)),
-            AnnotationsUs = FrameStats.Microseconds(0, Interlocked.Exchange(ref _statsAnnotationTicks, 0)),
-            KeyframeUs = FrameStats.Microseconds(0, Interlocked.Exchange(ref _statsKeyframeTicks, 0)),
+            ParsedBytes = parsedBytes,
+            ParseUs = FrameStats.Microseconds(0, parseTicks),
+            AnnotationsUs = FrameStats.Microseconds(0, annotationTicks),
+            KeyframeUs = FrameStats.Microseconds(0, keyframeTicks),
         });
+        if (parsedBytes > 0 && stats.PendingInputTicks != 0 && stats.PendingInputTicks <= readEnd)
+        {
+            // A key typed during Draw belongs to the next frame, but this sample is still valid.
+            Interlocked.CompareExchange(ref _statsPendingInputTicks, 0, stats.PendingInputTicks);
+            FrameStats.InputLatency(_renderer.StatsSurface, frameNumber, stats.PendingInputTicks, end);
+        }
         _statsLastFrame = frameStart;
     }
 }

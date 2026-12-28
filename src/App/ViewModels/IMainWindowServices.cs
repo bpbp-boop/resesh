@@ -114,6 +114,7 @@ public interface IMainWindowServices
     Task ShowSettingsAsync(GlobalSettingsTarget target);
     Task ShowSshKeysAsync();
     Task ShowKeyboardShortcutsAsync();
+    Task ShowTftpServerAsync();
     void ShowCommandPalette();
     void ShowHistory(Guid? sessionId);
     void OpenWelcome();

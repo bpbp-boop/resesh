@@ -231,6 +231,7 @@ public partial class App : Application
         ThemeVisualPalette.For(CurrentTheme).ApplyToAppResources();
 
         _storesLoad!.GetAwaiter().GetResult();
+        LaunchStats.Mark("stores_loaded");
         if (DemoMode.IsEnabled)
         {
             DemoMode.Seed(Store);
@@ -296,6 +297,7 @@ public partial class App : Application
                 PruneCommandHistory();
         });
         var window = CreateWindowCore();
+        LaunchStats.Mark("window_created");
         if (Settings.Current.ReopenLastLayoutAtStartup)
             window.RestoreLastLayout();
         else
@@ -303,6 +305,7 @@ public partial class App : Application
         window.OpenWelcomeIfNeeded();
 
         ApplyLaunchRequest(window, LaunchRequest.Parse(Environment.GetCommandLineArgs()));
+        LaunchStats.Mark("layout_restored");
         RefreshJumpList();
 
         var loadMessages = new[]
@@ -316,6 +319,7 @@ public partial class App : Application
         if (loadMessages.Count > 0)
             window.ShowOperationNotice("Stored data needs attention", string.Join("\n", loadMessages));
         Program.SetActivationTarget(this);
+        LaunchStats.ArmFirstFrame(_dispatcherQueue);
         // Registering for notification clicks takes ~70 ms of COM work; do it once the
         // first frame is up rather than before the window can appear.
         _dispatcherQueue.TryPost(DispatcherQueuePriority.Low, CommandCompletionNotifications.Register);

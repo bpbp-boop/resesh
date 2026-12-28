@@ -229,6 +229,12 @@ public sealed record Session
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProxySettings? Proxy { get; init; }
 
+    /// <summary>A local command that carries the SSH connection over its stdin/stdout
+    /// (OpenSSH ProxyCommand syntax). %h and %p expand to the target host and port.
+    /// Ignored while <see cref="JumpHostId"/> is set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProxyCommand { get; init; }
+
     /// <summary>Port forwards started with the connection. SSH sessions only.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<Tunnel>? Tunnels { get; init; }
@@ -260,6 +266,30 @@ public sealed record Session
     /// <summary>Milliseconds to wait after each pasted character, for devices slower still.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int PasteCharacterDelay { get; set; }
+
+    /// <summary>When nonempty, a paced paste waits for this text after each line (except the
+    /// last) before sending the next, for devices whose prompt is the only pacing signal.</summary>
+    public string PastePromptText { get; set; } = "";
+
+    /// <summary>Milliseconds to wait for <see cref="PastePromptText"/> before sending anyway.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int PastePromptTimeoutMs { get; set; }
+
+    /// <summary>Keep a quiet SSH, telnet or serial connection alive for device exec timers.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AntiIdleSettings? AntiIdle { get; init; }
+
+    /// <summary>Expect/send actions run when a terminal connection opens.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<LogonAction>? LogonActions { get; init; }
+
+    /// <summary>Send one CR after connecting so a console device shows its login prompt.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LogonSendInitialCarriageReturn { get; init; }
+
+    /// <summary>Legacy local-echo and byte translations; null = none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TerminalCompatibility? Compatibility { get; init; }
 
     /// <summary>Run the remote shell inside tmux so it survives disconnects (requires tmux on the host).</summary>
     public bool Persistent { get; init; }

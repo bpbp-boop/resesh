@@ -1,3 +1,4 @@
+using System.Net;
 using Resesh.Core.Credentials;
 using Resesh.Core.Import;
 using Resesh.Core.Models;
@@ -80,6 +81,79 @@ public sealed class ConnectivityStorageTests : IDisposable
         Assert.Equal("Remote 127.0.0.1:9000 → localhost:3000",
             new Tunnel { Kind = TunnelKind.Remote, BindPort = 9000, DestinationHost = "localhost", DestinationPort = 3000 }.Describe());
         Assert.Equal("SOCKS 127.0.0.1:1080", new Tunnel { Kind = TunnelKind.Dynamic, BindPort = 1080 }.Describe());
+    }
+
+    [Fact]
+    public void TunnelSourceFilterUsesFirstMatchAndDefaultsUnmatchedToDeny()
+    {
+        Assert.Null(TunnelSourceFilter.Validate("allow,127.0.0.0/8,0 deny,0.0.0.0/0,0"));
+        Assert.Null(TunnelSourceFilter.Validate("allow,10.1.0.0/255.255.0.0; deny ::/0"));
+        Assert.NotNull(TunnelSourceFilter.Validate("allow 10.0.0.0/999"));
+        Assert.NotNull(TunnelSourceFilter.Validate("permit 10.0.0.1"));
+        Assert.NotNull(TunnelSourceFilter.Validate("allow"));
+
+        Assert.True(TunnelSourceFilter.TryParse("allow,127.0.0.1,0 deny,0.0.0.0/0,0", out var rules, out _));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.0.0.5"), 8080));
+
+        Assert.True(TunnelSourceFilter.TryParse("allow,10.0.0.0/8,8080 deny,0.0.0.0/0,0", out rules, out _));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.2.3.4"), 8080));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.2.3.4"), 8081));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("127.0.0.1"), 8080));
+
+        Assert.True(TunnelSourceFilter.TryParse("deny ::ffff:127.0.0.1; allow 0.0.0.0/0", out rules, out _));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.True(TunnelSourceFilter.TryParse("deny ::ffff:127.0.0.0/120; allow 0.0.0.0/0", out rules, out _));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("127.0.0.9"), 8080));
+        Assert.Null(TunnelSourceFilter.Validate("allow ::ffff:127.0.0.1/90"));
+        Assert.True(TunnelSourceFilter.TryParse("allow ::ffff:127.0.0.1/90", out rules, out _));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.0.0.1"), 8080));
+    }
+
+    [Theory]
+    [InlineData("0", "::1", true)]
+    [InlineData("::", "::1", true)]
+    [InlineData("95", "::fffe:0:1", true)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:fffe::", "::fffe:0:1", true)]
+    [InlineData("95", "::1", false)]
+    [InlineData("96", "::fffe:0:1", false)]
+    [InlineData("128", "::1", false)]
+    public void MappedRulesKeepBothAddressFamiliesInOrder(string mask, string native, bool denied)
+    {
+        var filter = $"deny ::ffff:127.0.0.1/{mask} 8080; allow ::/0; allow 0.0.0.0/0";
+        Assert.True(TunnelSourceFilter.TryParse(filter, out var rules, out _));
+        Assert.Equal(!denied, TunnelSourceFilter.Allows(rules, IPAddress.Parse(native), 8080));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback.MapToIPv6(), 8080));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse(native), 8081));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8081));
+    }
+
+    [Fact]
+    public void TunnelValidationCoversSourceFiltersAndLaunchFields()
+    {
+        Assert.Equal("Source filters apply to local and SOCKS forwards only.",
+            new Tunnel { Kind = TunnelKind.Remote, BindPort = 9000, DestinationHost = "localhost", DestinationPort = 80,
+                SourceFilter = "allow,127.0.0.1,0" }.Validate());
+        Assert.Equal("Enter an address after \"allow\".",
+            new Tunnel { BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
+                SourceFilter = "allow" }.Validate());
+        Assert.Equal("Only local forwards can launch an application.",
+            new Tunnel { Kind = TunnelKind.Dynamic, BindPort = 1080, LaunchApplication = "notepad.exe" }.Validate());
+        Assert.Equal("Enter the application to launch.",
+            new Tunnel { BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
+                LaunchArguments = "--new" }.Validate());
+        Assert.Null(new Tunnel { BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
+            SourceFilter = "allow,127.0.0.1,0", LaunchApplication = "notepad.exe", LaunchArguments = "%h:%p" }.Validate());
+        Assert.Equal("127.0.0.1:9000 %", Resesh.Core.Ssh.TunnelApplication.ExpandArguments("%h:%p %%", new Tunnel
+        {
+            BindAddress = "0.0.0.0", BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
+        }));
+        Assert.Equal("::1:9000", Resesh.Core.Ssh.TunnelApplication.ExpandArguments("%h:%p", new Tunnel
+        {
+            BindAddress = "::", BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
+        }));
     }
 
     [Fact]
