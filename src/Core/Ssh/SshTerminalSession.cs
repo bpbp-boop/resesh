@@ -38,7 +38,7 @@ public sealed record SshCommandResult(bool Success, string Output, string Error)
 /// One live SSH shell: SshClient + ShellStream plus a background reader.
 /// All calls are safe from any thread; events fire on background threads.
 /// </summary>
-public sealed class SshTerminalSession : Backend.ITerminalBackend
+public sealed class SshTerminalSession : Backend.ITerminalBackend, Backend.IProtocolNoOp
 {
     private readonly KnownHostsStore _knownHosts;
     private readonly Backend.BackendLifecycle _lifecycle = new();
@@ -47,6 +47,7 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
     // whatever is already built, and Connect, finding the stop afterwards, tears down the rest.
     private SshClient? _client;
     private SshJumpChain? _jumpChain;
+    private SshProxyCommandRoute? _proxyCommand;
     private SshTunnelSet? _tunnels;
     private ShellStream? _shell;
     private CancellationTokenSource? _readerCts;
@@ -162,9 +163,12 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
                 (session, secret, proxyPassword, privateKeyPath) = (login.Session, login.Secret, login.ProxyPassword, login.PrivateKeyPath);
                 ThrowIfAbandoned(cancellationToken);
             }
+            var commandRoute = via is null ? SshProxyCommandRoute.Open(session, cancellationToken) : null;
+            Interlocked.Exchange(ref _proxyCommand, commandRoute);
+            ThrowIfAbandoned(cancellationToken);
             var auth = SshConnectionFactory.BuildAuthMethods(session, secret, interactiveResponder, privateKeyPath);
             var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
-                session, auth, TimeSpan.FromMinutes(2), via, proxyPassword, _knownHosts);
+                session, auth, TimeSpan.FromMinutes(2), via, proxyPassword, _knownHosts, commandRoute);
 
             // Unreachable hosts fail in seconds; the rest of the connect gets a generous timeout
             // because the first-connect host key dialog sits inside the handshake.
@@ -172,7 +176,7 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
             var hostKey = SshConnectionFactory.VerifyHostKey(client, session, _knownHosts, HostKeyDecision, cancellationToken);
             try
             {
-                SshConnectionFactory.Connect(client, session, via, TimeSpan.FromSeconds(10), cancellationToken);
+                SshConnectionFactory.Connect(client, session, via, TimeSpan.FromSeconds(10), cancellationToken, commandRoute);
             }
             catch (Exception ex)
             {
@@ -180,7 +184,7 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
                 ThrowIfAbandoned(cancellationToken);
                 if (hostKey.Failure is { } hostKeyFailure)
                     throw hostKeyFailure;
-                throw ex as SshSessionException ?? SshConnectionFactory.Classify(ex, session, via);
+                throw ex as SshSessionException ?? SshConnectionFactory.Classify(ex, session, via, commandRoute);
             }
             finally
             {
@@ -496,6 +500,18 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
     public bool Resize(int columns, int rows, int pixelWidth = 0, int pixelHeight = 0) =>
         ShellStreamResizer.TryResize(_shell, columns, rows, pixelWidth, pixelHeight);
 
+    /// <summary>Sends an SSH_MSG_IGNORE transport keepalive (anti-idle).</summary>
+    public bool SendNoOp()
+    {
+        var client = _client;
+        if (client?.IsConnected != true || _lifecycle.IsStopped)
+            return false;
+#pragma warning disable CS0618 // The public keepalive gesture still sends SSH_MSG_IGNORE.
+        client.SendKeepAlive();
+#pragma warning restore CS0618
+        return true;
+    }
+
     /// <summary>Runs a one-off command on its own channel (e.g. tmux kill-session). Blocking.</summary>
     public bool TryRunCommand(string command)
     {
@@ -612,8 +628,9 @@ public sealed class SshTerminalSession : Backend.ITerminalBackend
             catch (Exception e) when (e is SshConnectionException or ObjectDisposedException or IOException) { }
             client.Dispose();
         }
-        // After the client: the jumps carry its connection.
+        // After the client: the jumps and the proxy command carry its connection.
         Interlocked.Exchange(ref _jumpChain, null)?.Dispose();
+        Interlocked.Exchange(ref _proxyCommand, null)?.Dispose();
     }
 
     // ---- tunnels ----

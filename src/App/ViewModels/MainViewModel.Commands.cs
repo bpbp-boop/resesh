@@ -267,6 +267,9 @@ public sealed partial class MainViewModel
         Services.ShowSettingsAsync(target ?? GlobalSettingsTarget.General);
 
     [RelayCommand(AllowConcurrentExecutions = true, FlowExceptionsToTaskScheduler = true)]
+    private Task ShowTftpServerAsync() => Services.ShowTftpServerAsync();
+
+    [RelayCommand(AllowConcurrentExecutions = true, FlowExceptionsToTaskScheduler = true)]
     private Task ShowAboutAsync() => Services.ShowSettingsAsync(GlobalSettingsTarget.About);
 
     [RelayCommand]

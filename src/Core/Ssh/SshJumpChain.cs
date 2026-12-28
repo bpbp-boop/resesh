@@ -18,6 +18,7 @@ public sealed record SshHop(Session Session, string? Secret, string? ProxyPasswo
 public sealed class SshJumpChain : IDisposable
 {
     private readonly List<(SshClient Client, ForwardedPortLocal Forward)> _links = [];
+    private readonly List<SshProxyCommandRoute> _proxyCommands = [];
     private volatile Exception? _forwardFailure;
     // The last link's forward: only its failures explain a connection to the target.
     private volatile ForwardedPortLocal? _lastForward;
@@ -232,22 +233,30 @@ public sealed class SshJumpChain : IDisposable
         var via = first ? null : this;
 
         var auth = SshConnectionFactory.BuildAuthMethods(session, hop.Secret, interactiveResponder, hop.PrivateKeyPath);
-        var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
-            session, auth, TimeSpan.FromMinutes(2), via, hop.ProxyPassword, knownHosts);
-        var client = new SshClient(connectionInfo) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
-        var hostKey = SshConnectionFactory.VerifyHostKey(client, session, knownHosts, hostKeyDecision, cancellationToken);
+        SshProxyCommandRoute? commandRoute = null;
+        SshClient? client = null;
+        SshConnectionFactory.HostKeyCheck? hostKey = null;
         try
         {
-            SshConnectionFactory.Connect(client, session, via, TimeSpan.FromSeconds(10), cancellationToken);
+            commandRoute = first ? SshProxyCommandRoute.Open(session, cancellationToken) : null;
+            var connectionInfo = SshConnectionFactory.CreateConnectionInfo(
+                session, auth, TimeSpan.FromMinutes(2), via, hop.ProxyPassword, knownHosts, commandRoute);
+            client = new SshClient(connectionInfo) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
+            hostKey = SshConnectionFactory.VerifyHostKey(client, session, knownHosts, hostKeyDecision, cancellationToken);
+            SshConnectionFactory.Connect(client, session, via, TimeSpan.FromSeconds(10), cancellationToken, commandRoute);
+            if (commandRoute is not null)
+                _proxyCommands.Add(commandRoute);
             return client;
         }
         catch (Exception ex)
         {
-            client.Dispose();
+            client?.Dispose();
+            var classified = ex as SshSessionException ?? SshConnectionFactory.Classify(ex, session, via, commandRoute);
+            commandRoute?.Dispose();
             cancellationToken.ThrowIfCancellationRequested();
-            if (hostKey.Failure is { } hostKeyFailure)
+            if (hostKey?.Failure is { } hostKeyFailure)
                 throw hostKeyFailure;
-            throw ex as SshSessionException ?? SshConnectionFactory.Classify(ex, session, via);
+            throw classified;
         }
         finally
         {
@@ -313,5 +322,10 @@ public sealed class SshJumpChain : IDisposable
             client.Dispose();
         }
         _links.Clear();
+        for (var index = _proxyCommands.Count - 1; index >= 0; index--)
+        {
+            try { _proxyCommands[index].Dispose(); } catch (Exception) { }
+        }
+        _proxyCommands.Clear();
     }
 }

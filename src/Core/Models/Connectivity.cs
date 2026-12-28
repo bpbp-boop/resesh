@@ -67,6 +67,16 @@ public sealed record Tunnel
 
     public int DestinationPort { get; init; }
 
+    /// <summary>First-match source rules, SecureCRT syntax: <c>allow,127.0.0.0/8,0 deny,0.0.0.0/0,0</c>.
+    /// Empty allows every source. Unmatched sources are denied once a rule exists.</summary>
+    public string SourceFilter { get; set; } = "";
+
+    /// <summary>A local program started after a Local tunnel begins listening, or empty.</summary>
+    public string LaunchApplication { get; set; } = "";
+
+    /// <summary>Arguments for <see cref="LaunchApplication"/>; %h is the local address and %p the port.</summary>
+    public string LaunchArguments { get; set; } = "";
+
     /// <summary>Why the tunnel cannot be started as written, or null when it can.</summary>
     public string? Validate()
     {
@@ -74,6 +84,15 @@ public sealed record Tunnel
             return "Enter a listening port between 1 and 65535.";
         if (string.IsNullOrWhiteSpace(BindAddress))
             return "Enter the address to listen on.";
+        if (TunnelSourceFilter.Validate(SourceFilter) is { } filterError)
+            return filterError;
+        if (Kind == TunnelKind.Remote && TunnelSourceFilter.TryParse(SourceFilter, out var remoteRules, out _)
+            && remoteRules.Count > 0)
+            return "Source filters apply to local and SOCKS forwards only.";
+        if (Kind != TunnelKind.Local && !string.IsNullOrWhiteSpace(LaunchApplication))
+            return "Only local forwards can launch an application.";
+        if (string.IsNullOrWhiteSpace(LaunchApplication) && !string.IsNullOrWhiteSpace(LaunchArguments))
+            return "Enter the application to launch.";
         if (Kind == TunnelKind.Dynamic)
             return null;
         if (string.IsNullOrWhiteSpace(DestinationHost))

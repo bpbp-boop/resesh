@@ -113,7 +113,8 @@ public static class SecureCrtImporter
             var configRoot = Path.GetFullPath(Path.Combine(sessionsDir, ".."));
             var personalRoot = personalSessionsDir is null ? configRoot
                 : Path.GetFullPath(Path.Combine(personalSessionsDir, ".."));
-            if (!OffersPublicKey(content))
+            if (candidate.Protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol
+                || !OffersPublicKey(content))
                 candidate = candidate with { PrivateKeyPath = null };
             else if (UsesGlobalKey(content))
                 candidate = candidate with { PrivateKeyPath = GlobalIdentity(configRoot, personalRoot) };
@@ -144,7 +145,14 @@ public static class SecureCrtImporter
 
     public static ImportCandidate Parse(string iniContent, string name, string folderPath, string relativePath)
     {
-        string host = "", username = "", protocol = "";
+        string host = "", username = "", protocol = "", description = "";
+        string? serialPort = null, pipeName = null;
+        int? baudRate = null, dataBits = null, parity = null, stopBits = null;
+        var ctsFlow = false;
+        var rtsFlow = 0;
+        var xonFlow = false;
+        var dsrFlow = false;
+        var dtrFlow = 0;
         var ports = new Dictionary<string, int>();
 
         foreach (var rawLine in iniContent.Split('\n'))
@@ -160,14 +168,30 @@ public static class SecureCrtImporter
                     case "Hostname": host = value; break;
                     case "Username": username = value; break;
                     case "Protocol Name": protocol = value.Trim().ToUpperInvariant(); break;
+                    case "Description": description = value.Trim(); break;
+                    case "Com Port": serialPort = value.Trim(); break;
+                    case "Name Of Pipe": pipeName = value.Trim(); break;
                 }
             }
-            else if (kind == 'D' && key is "[SSH2] Port" or "[SSH1] Port" or "Port" && !ports.ContainsKey(key))
+            else if (kind == 'D')
             {
-                if (int.TryParse(value.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed)
-                    && parsed is > 0 and <= 65535)
+                var number = TryParseDHex(value, out var parsed) ? parsed : (int?)null;
+                if (number is null)
+                    continue;
+                switch (key)
                 {
-                    ports[key] = parsed;
+                    case "[SSH2] Port" or "[SSH1] Port" or "Port" when number is > 0 and <= 65535:
+                        ports.TryAdd(key, number.Value);
+                        break;
+                    case "Baud Rate": baudRate = number; break;
+                    case "Data Bits": dataBits = number; break;
+                    case "Parity": parity = number; break;
+                    case "Stop Bits": stopBits = number; break;
+                    case "CTS Flow": ctsFlow = number != 0; break;
+                    case "RTS Flow Control": rtsFlow = number ?? 0; break;
+                    case "XON Flow": xonFlow = number != 0; break;
+                    case "DSR Flow": dsrFlow = number != 0; break;
+                    case "DTR Flow Control": dtrFlow = number ?? 0; break;
                 }
             }
         }
@@ -188,21 +212,72 @@ public static class SecureCrtImporter
             _ => ports.GetValueOrDefault("Port"),
         };
 
+        var serial = protocol == ImportCandidate.SerialProtocol
+            ? ParseSerial(serialPort ?? pipeName, serialPort is not null, baudRate, dataBits, parity, stopBits,
+                ctsFlow, rtsFlow, xonFlow, dsrFlow, dtrFlow)
+            : null;
+
         return new ImportCandidate
         {
             Name = name,
             FolderPath = folderPath,
             RelativePath = relativePath,
-            Host = host.Trim(),
+            Host = serial is not null ? "" : host.Trim(),
             Port = port > 0 ? port : ImportCandidate.DefaultPort(protocol),
-            Username = protocol == ImportCandidate.TelnetProtocol ? "" : username.Trim(),
+            Username = protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol ? "" : username.Trim(),
             Protocol = protocol,
-            PrivateKeyPath = GetIdentity(iniContent),
-            PasswordFingerprint = protocol == ImportCandidate.TelnetProtocol
-                ? null
-                : PasswordFingerprint(GetStringValue(iniContent, "Password V2")),
+            PrivateKeyPath = protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol
+                ? null : GetIdentity(iniContent),
+            PasswordFingerprint = protocol is ImportCandidate.TelnetProtocol or ImportCandidate.SerialProtocol
+                ? null : PasswordFingerprint(GetStringValue(iniContent, "Password V2")),
+            Serial = serial,
+            Notes = description,
         };
     }
+
+    /// <summary>SecureCRT stores serial line settings as D: hex numbers. Simple values are
+    /// referenced directly; invalid or out-of-range values fall back to the documented defaults
+    /// for the protocol rather than making the whole session unusable.</summary>
+    private static SerialTarget? ParseSerial(string? port, bool isComPort, int? baudRate, int? dataBits,
+        int? parity, int? stopBits, bool ctsFlow, int rtsFlow, bool xonFlow, bool dsrFlow, int dtrFlow)
+    {
+        if (!isComPort)
+            return null;
+        var portName = SerialTarget.NormalizePortName(port);
+        if (portName is null)
+            return null;
+        var speed = baudRate is >= SerialTarget.MinBaudRate and <= SerialTarget.MaxBaudRate ? baudRate.Value : 38400;
+        var bits = dataBits is >= 5 and <= 8 ? dataBits.Value : 8;
+        var stop = stopBits switch
+        {
+            1 => SerialStopBits.OnePointFive,
+            2 => SerialStopBits.Two,
+            _ => SerialStopBits.One,
+        };
+        var flow = ctsFlow || rtsFlow == 2
+            ? SerialFlowControl.RtsCts
+            : dsrFlow || dtrFlow == 2 ? SerialFlowControl.DtrDsr
+            : xonFlow ? SerialFlowControl.XonXoff : SerialFlowControl.None;
+        return new SerialTarget
+        {
+            PortName = portName,
+            BaudRate = speed,
+            DataBits = bits,
+            Parity = parity switch
+            {
+                1 => SerialParity.Odd,
+                2 => SerialParity.Even,
+                3 => SerialParity.Mark,
+                4 => SerialParity.Space,
+                _ => SerialParity.None,
+            },
+            StopBits = stop,
+            FlowControl = flow,
+        };
+    }
+
+    private static bool TryParseDHex(string value, out int result) =>
+        int.TryParse(value.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out result);
 
     /// <summary>
     /// Lets sessions be grouped by saved password without decrypting anything. SecureCRT's

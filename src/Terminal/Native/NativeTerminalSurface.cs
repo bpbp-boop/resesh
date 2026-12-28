@@ -1823,6 +1823,15 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         PasteText(text);
     });
 
+    public override bool IsAlternateScreen
+    {
+        get
+        {
+            RefreshCommands();
+            return _commandBuffer?.IsAlternate == true;
+        }
+    }
+
     public override bool BracketedPaste =>
         !_disposed && _term != IntPtr.Zero && GhosttyNative.rvt_bracketed_paste(_term) == 1;
 

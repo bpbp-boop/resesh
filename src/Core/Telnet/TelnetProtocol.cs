@@ -185,6 +185,9 @@ public sealed class TelnetProtocol
     /// <summary>IAC BRK — the telnet "break" key, used by network gear for boot interrupts.</summary>
     public static byte[] BreakCommand() => [Iac, Break];
 
+    /// <summary>IAC NOP — a protocol no-op that does not reach the terminal's input.</summary>
+    public static byte[] NoOpCommand() => [Iac, Nop];
+
     private void Negotiate(byte command, byte option, List<byte> replies)
     {
         switch (command)

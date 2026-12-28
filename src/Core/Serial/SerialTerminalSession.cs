@@ -19,6 +19,7 @@ internal interface ISerialPortAdapter : IDisposable
 {
     bool IsOpen { get; }
     bool BreakState { get; set; }
+    bool DsrHolding { get; }
     void Open();
     int Read(byte[] buffer, int offset, int count);
     void Write(byte[] buffer, int offset, int count);
@@ -76,6 +77,8 @@ internal sealed class SystemSerialPortAdapter : ISerialPortAdapter
         get => _port.BreakState;
         set => _port.BreakState = value;
     }
+
+    public bool DsrHolding => _port.DsrHolding;
 
     public void Open()
     {
@@ -166,6 +169,7 @@ public sealed class SerialTerminalSession : ITerminalBackend, IBreakSender
     private bool _portClosed;
     private int _closingPort;
     private int _closeFinished;
+    private SerialFlowControl _flowControl;
 
     public SerialTerminalSession()
         : this(static (name, target) => new SystemSerialPortAdapter(name, target),
@@ -272,6 +276,7 @@ public sealed class SerialTerminalSession : ITerminalBackend, IBreakSender
             }
             _port = port;
             _portName = name;
+            _flowControl = target.FlowControl;
             Description = (target with { PortName = name }).Describe();
             _senderDone.Reset();
         }
@@ -458,6 +463,17 @@ public sealed class SerialTerminalSession : ITerminalBackend, IBreakSender
                             port.BreakState = false;
                     }
                     continue;
+                }
+                if (_flowControl == SerialFlowControl.DtrDsr)
+                {
+                    // System.IO.Ports cannot wire DSR as a hardware handshake on Windows.
+                    // Pause the sender while DSR is low, waking every 10 ms to re-check.
+                    while (!port.DsrHolding && Volatile.Read(ref _closingPort) == 0 && !_lifecycle.IsStopped
+                        && !_stopSignal.Wait(10))
+                    {
+                    }
+                    if (Volatile.Read(ref _closingPort) != 0 || _lifecycle.IsStopped)
+                        break;
                 }
                 port.Write(bytes, 0, bytes.Length);
             }

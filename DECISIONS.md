@@ -3474,3 +3474,58 @@ so a failed dial elsewhere cannot erase it. Reset the parser on every attempt.
 A folder backup must still work when the route cannot connect. Walk available
 SSH references once, preserving missing links and cycles for repair after restore.
 Keep strict route validation on the connection path.
+
+## 2026-12-28 - SecureCRT 9.7 reference notes for Kerberos and SSH certificates
+
+From the SecureCRT 9.7.4 help and `ssh2core` binary, recorded while planning GSSAPI and
+OpenSSH certificate work:
+
+- **GSSAPI methods:** `gssapi-with-mic` is the default; a deprecated non-MIC `gssapi`
+  fallback exists behind an explicit option that warns about MITM exposure. GSSAPI key
+  exchange (`gss-group1-sha1-*`, `gss-gex-sha1-*`) and `gssapi-keyex` cover older
+  Kerberos-only servers. Providers are Windows SSPI (“MS Kerberos”, e.g. `gssapi64.dll`)
+  or a generic GSSAPI library; delegation is none/limited/full. The SPN template supports
+  `$(HOST)`, `$(PORT)` and `$(FQDN)`; their sample INI has `S:"GSSAPI SPN"=host@$(HOST)`,
+  while `ssh2core` also contains `host/` templates. Confirm the separator with real AD
+  before shipping.
+- **X.509 certificate checks:** host-cert auto-accept requires the certificate CN/subject
+  to match the target hostname, the current date to be inside its validity window, the
+  chain to reach a trusted root in the Windows certificate store, and an optional CRL check
+  to pass. User certs can come from the personal CAPI store or PKCS#11; “use certificate as
+  raw SSH2 key” defaults on; username can come from CN/UPN. Trusted OpenSSH certificate and
+  private key have separate paths for Teleport-style layouts. Expired-cert warnings can be
+  suppressed.
+- **Not imported:** SecureCRT's `Password V2` remains deliberately fingerprinted, not
+  decrypted. `Password V2` is AES-CBC with PBKDF2 key derivation and config-passphrase
+  protection; resesh keeps the no-password-import rule.
+
+## 2026-12-28 - Console workflow, ProxyCommand and tunnel guards
+
+- **SecureCRT serial import:** the session INI stores serial settings as `S:"Protocol Name"=Serial`,
+  `S:"Com Port"`, `S:"Name Of Pipe"`, `D:"Baud Rate"` (hex), `D:"Data Bits"`, `D:"Parity"`,
+  `D:"Stop Bits"` (0 = 1, 1 = 1.5, 2 = 2), `D:"CTS Flow"`, `D:"RTS Flow Control"`,
+  `D:"DSR Flow"`, `D:"DTR Flow Control"`, and `D:"XON Flow"`. SecureCRT defaults serial baud
+  to 38400; resesh imports that when the key is absent. Named pipes cannot be opened by
+  `System.IO.Ports`, so those sessions remain in Skipped. `S:"Description"` becomes Notes for
+  every imported kind.
+- **Local ProxyCommand:** a `ProxyCommand` is run with `%h`, `%p`, `%r` and `%%` expanded,
+  its stdin/stdout are pumped raw to a loopback `TcpListener`, and SSH.NET dials that
+  listener. One process carries one SSH/SFTP connection; the stdin pump flushes every write
+  because `Process.StandardInput.BaseStream` buffers otherwise and stalls the version
+  exchange. A jump host suppresses the target's ProxyCommand (as it does the proxy);
+  each jump host may still use its own command on the first leg.
+- **Tunnel source filters** are SecureCRT-style first-match allow/deny rules
+  (`allow,127.0.0.0/8,0 deny,0.0.0.0/0,0`, also readable as `allow 10.0.0.0/8; deny ::/0`).
+  When rules exist, a local or SOCKS tunnel runs SSH.NET's forward on loopback and puts a
+  front TCP listener on the configured address; refused sources close before any SSH
+  channel opens. SSH.NET cannot filter a server-initiated reverse forward, so remote tunnels
+  reject a source filter rather than implying enforcement.
+- **Console behaviour:** anti-idle uses a one-shot dispatcher timer with no 1 s polling,
+  pauses for a paced paste or alternate screen, and sends SSH_MSG_IGNORE / Telnet NOP in
+  NoOp mode. Logon Actions match raw output case-insensitively across chunks, buffer output
+  printed before the shell reports open, and append CR after each Send unless it already
+  ends in CR/LF. Legacy local echo/8-bit strip/CR-to-CRLF/answerback run in the reader-path
+  filter. DTR/DSR is software-managed because `System.IO.Ports` has no driver handshake.
+- **TFTP:** RFC 1350 with RFC 2348/2349 block size, timeout and tsize; uploads write a
+  temporary file beside the target and move it only after the final block. Console X/Y/ZMODEM
+  transfer remains open; the roadmap records it separately.

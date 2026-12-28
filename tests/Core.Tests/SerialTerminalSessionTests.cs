@@ -37,6 +37,8 @@ public sealed class SerialTerminalSessionTests
             }
         }
 
+        public bool DsrHolding { get; set; } = true;
+
         public IReadOnlyList<string> Events
         {
             get
@@ -150,6 +152,26 @@ public sealed class SerialTerminalSessionTests
 
         Assert.True(writeAfterBreak.Wait(TimeSpan.FromSeconds(2)));
         Assert.Equal(["write:before", "break:on", "break:off", "write:after"], wrapped.Events);
+    }
+
+    [Fact]
+    public void DtrDsrPausesWritesWhileDsrIsLow()
+    {
+        var written = new ManualResetEventSlim(false);
+        var port = new FakeSerialPort
+        {
+            DsrHolding = false,
+            OnWrite = _ => written.Set(),
+        };
+        using var session = new SerialTerminalSession((_, _) => port, _ => true);
+        session.Open(Target() with { FlowControl = SerialFlowControl.DtrDsr });
+
+        session.Write("x"u8.ToArray());
+        Assert.False(written.Wait(TimeSpan.FromMilliseconds(150)));
+
+        port.DsrHolding = true;
+        Assert.True(written.Wait(TimeSpan.FromSeconds(2)));
+        Assert.Contains("write:x", port.Events);
     }
 
     [Fact]

@@ -97,6 +97,25 @@ public sealed class OpenSshConfigImporterTests
     }
 
     [Fact]
+    public void Parse_ImportsProxyCommandButPrefersProxyJump()
+    {
+        var result = OpenSshConfigImporter.Parse("""
+            Host direct
+              HostName direct.example
+              ProxyCommand cloudflared access ssh --hostname %h --port %p
+            Host via-jump
+              HostName via-jump.example
+              ProxyJump bastion
+              ProxyCommand ignored
+            """);
+        Assert.Equal("cloudflared access ssh --hostname %h --port %p",
+            result.Importable.Single(candidate => candidate.Name == "direct").ProxyCommand);
+        var jump = result.Importable.Single(candidate => candidate.Name == "via-jump");
+        Assert.Equal("bastion", jump.JumpHostName);
+        Assert.Null(jump.ProxyCommand);
+    }
+
+    [Fact]
     public void Scan_MissingFileReturnsNoCandidates()
     {
         var path = Path.Combine(Path.GetTempPath(), $"missing-ssh-config-{Guid.NewGuid():N}");

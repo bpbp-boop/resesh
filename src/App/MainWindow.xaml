@@ -280,6 +280,7 @@
                     <MenuFlyoutItem Text="Identities &amp; Keys…" Command="{x:Bind ViewModel.ShowSshKeysCommand}" />
                     <MenuFlyoutItem Text="Export backup…" Command="{x:Bind ViewModel.ExportBackupCommand}" />
                     <MenuFlyoutItem Text="Import backup…" Command="{x:Bind ViewModel.ImportBackupCommand}" />
+                    <MenuFlyoutItem Text="TFTP Server…" Command="{x:Bind ViewModel.ShowTftpServerCommand}" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem x:Name="SettingsMenuItem" Text="Settings…" Command="{x:Bind ViewModel.OpenSettingsCommand}" />
                     <MenuFlyoutSeparator />

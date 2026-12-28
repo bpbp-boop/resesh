@@ -38,9 +38,10 @@ internal sealed class SshfsMountCoordinator : IDisposable
     public async Task<Interop.SshfsMount?> EnsureMountedAsync(Session session, string secret, bool hasJumps)
     {
         // SSHFS-Win dials the host itself, so it cannot follow a jump host or proxy.
-        if (hasJumps || session.JumpHostId is not null || JumpRoute.ActiveProxy(session) is not null)
+        if (hasJumps || session.JumpHostId is not null || JumpRoute.ActiveProxy(session) is not null
+            || JumpRoute.ActiveProxyCommand(session) is not null)
             throw new IOException("File Explorer connects straight to the host, so it cannot open a session "
-                + "reached through a jump host or proxy. Use the file pane instead.");
+                + "reached through a jump host, proxy or local command. Use the file pane instead.");
 
         var mount = _mount;
         // A mount made for another target (the session was edited and reconnected) is replaced.

@@ -84,10 +84,11 @@ public static class PastePlan
     /// state; so the waits must not use ConfigureAwait(false).</summary>
     public static async Task SendAsync(IReadOnlyList<PasteChunk> chunks, Action<PasteChunk> write,
         IProgress<int>? linesSent = null, CancellationToken cancellationToken = default,
-        TimeProvider? time = null)
+        TimeProvider? time = null, Func<CancellationToken, Task>? waitAfterLine = null)
     {
         time ??= TimeProvider.System;
         var lines = 0;
+        var totalLines = chunks.Count(chunk => chunk.EndsLine);
         foreach (var chunk in chunks)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -106,6 +107,8 @@ public static class PastePlan
                     return;
                 }
             }
+            if (chunk.EndsLine && lines < totalLines && waitAfterLine is not null && !cancellationToken.IsCancellationRequested)
+                await waitAfterLine(cancellationToken);
         }
     }
 }

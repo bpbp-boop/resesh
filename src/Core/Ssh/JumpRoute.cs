@@ -53,13 +53,22 @@ public static class JumpRoute
     }
 
     /// <summary>The proxy <paramref name="session"/> is dialled through, or null when it has
-    /// none, it is incomplete, or a jump host reaches the session instead. The one test for
-    /// "goes through a proxy": what dials, what asks for the proxy password and what describes
-    /// the route all use it, so they cannot disagree about an incomplete proxy.</summary>
+    /// none, it is incomplete, a jump host reaches the session instead, or a local command
+    /// carries the connection. The one test for "goes through a proxy": what dials, what asks
+    /// for the proxy password and what describes the route all use it, so they cannot disagree
+    /// about an incomplete proxy.</summary>
     public static ProxySettings? ActiveProxy(Session session) =>
         session.JumpHostId is null
+        && ActiveProxyCommand(session) is null
         && session.Proxy is { Port: > 0 and <= 65535 } proxy && !string.IsNullOrWhiteSpace(proxy.Host)
             ? proxy
+            : null;
+
+    /// <summary>The local command that carries an SSH connection, or null when none is set or
+    /// a jump host reaches the session instead.</summary>
+    public static string? ActiveProxyCommand(Session session) =>
+        session.JumpHostId is null && !string.IsNullOrWhiteSpace(session.ProxyCommand)
+            ? session.ProxyCommand.Trim()
             : null;
 
     /// <summary>The login sent to <paramref name="session"/>'s proxy, trimmed; null when the

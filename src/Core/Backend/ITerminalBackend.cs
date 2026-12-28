@@ -33,3 +33,10 @@ public interface IBreakSender
 {
     void SendBreak();
 }
+
+/// <summary>A transport that can send a protocol-level no-op without touching the remote
+/// shell's stdin (anti-idle for SSH and telnet).</summary>
+public interface IProtocolNoOp
+{
+    bool SendNoOp();
+}

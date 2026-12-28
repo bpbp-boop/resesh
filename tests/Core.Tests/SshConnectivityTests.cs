@@ -375,6 +375,82 @@ public sealed class SshConnectivityTests : IDisposable
     }
 
     [Fact]
+    public async Task SourceFilterAllowsListedSourcesAndDropsOthers()
+    {
+        using var host = new TestSshHost("host");
+        using var echo = new EchoServer();
+        using var session = Connect(host);
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = echo.Port,
+            SourceFilter = "allow,127.0.0.0/8,0 deny,0.0.0.0/0,0",
+        };
+
+        var status = session.StartTunnel(tunnel);
+        Assert.Equal(TunnelState.Listening, status.State);
+        Assert.Equal("hello", await RoundTripAsync(tunnel.BindPort, "hello"));
+        session.StopTunnel(tunnel.Id);
+
+        var denied = tunnel with
+        {
+            Id = Guid.NewGuid(),
+            BindPort = TestSshHost.FreePort(),
+            SourceFilter = "deny,127.0.0.1,0 allow,0.0.0.0/0,0",
+        };
+        Assert.Equal(TunnelState.Listening, session.StartTunnel(denied).State);
+        using var probe = new TcpClient();
+        await probe.ConnectAsync(IPAddress.Loopback, denied.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+        var buffer = new byte[1];
+        // The front listener accepts and immediately closes a refused source.
+        Assert.Equal(0, await probe.GetStream().ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void ProxyCommandCarriesTheConnectionAndFailuresNameTheCommand()
+    {
+        using var target = new TestSshHost("target");
+        var script = Path.Combine(_dir, "proxy.ps1");
+        File.WriteAllText(script, """
+            param([string]$HostName, [int]$Port)
+            $client = [System.Net.Sockets.TcpClient]::new()
+            $client.Connect($HostName, $Port)
+            $standardInput = [Console]::OpenStandardInput()
+            $standardOutput = [Console]::OpenStandardOutput()
+            $stream = $client.GetStream()
+            $toClient = $stream.CopyToAsync($standardOutput)
+            $toRemote = $standardInput.CopyToAsync($stream)
+            [System.Threading.Tasks.Task]::WaitAny(@($toClient, $toRemote)) | Out-Null
+            $client.Dispose()
+            """);
+        var session = SessionFor(target) with
+        {
+            ProxyCommand = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\" %h %p",
+        };
+
+        using var connected = Connect(session);
+
+        Assert.Equal("target", connected.RunCommand("whoami")?.Output);
+    }
+
+    [Fact]
+    public void ProxyCommandThatCannotStartFailsWithItsCommandName()
+    {
+        var session = new Session
+        {
+            Name = "x", Host = "127.0.0.1", Port = 22, Username = "test",
+            ProxyCommand = "resesh-no-such-proxy-command %h",
+        };
+
+        var failure = Assert.Throws<SshSessionException>(() => Connect(session));
+
+        Assert.Equal(SshFailureKind.HostUnreachable, failure.Kind);
+        Assert.Contains("proxy command", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task LocalTunnelCarriesConnectionsToTheDestination()
     {
         using var host = new TestSshHost("host");

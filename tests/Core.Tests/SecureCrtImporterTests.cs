@@ -98,7 +98,7 @@ public sealed class SecureCrtImporterTests
     {
         var result = SecureCrtImporter.Scan(FixtureDir);
 
-        Assert.Equal(5, result.Importable.Count); // 3× SSH2 + 1× SSH1 + 1× Telnet
+        Assert.Equal(6, result.Importable.Count); // 3× SSH2 + 1× SSH1 + 1× Telnet + 1× Serial
 
         var coreSw = result.Importable.Single(c => c.Name == "core-sw-3");
         Assert.Equal("Datacenter/Rack 4", coreSw.FolderPath);
@@ -130,7 +130,7 @@ public sealed class SecureCrtImporterTests
     }
 
     [Fact]
-    public void Scan_ImportsTelnet_AndListsSerialAsSkipped()
+    public void Scan_ImportsTelnetAndSerial()
     {
         var result = SecureCrtImporter.Scan(FixtureDir);
         var telnet = result.Importable.Single(c => c.IsTelnet);
@@ -138,7 +138,44 @@ public sealed class SecureCrtImporterTests
         Assert.Equal("Legacy", telnet.FolderPath);
         Assert.Equal("172.16.0.20", telnet.Host);
         Assert.Equal(23, telnet.Port); // D:"Port"=0x17
-        Assert.Equal("SERIAL", Assert.Single(result.Skipped).Protocol);
+
+        var serial = result.Importable.Single(c => c.IsSerial);
+        Assert.Equal("console-serial", serial.Name);
+        Assert.Equal("Router console", serial.Notes);
+        Assert.Equal(new SerialTarget
+        {
+            PortName = "COM3",
+            BaudRate = 115200,
+            DataBits = 7,
+            Parity = SerialParity.Even,
+            StopBits = SerialStopBits.Two,
+            FlowControl = SerialFlowControl.RtsCts,
+        }, serial.Serial);
+        Assert.Equal(0, serial.Port);
+        Assert.Empty(result.Skipped);
+    }
+
+    [Fact]
+    public void Parse_SerialAliasesAndUnsupportedPorts()
+    {
+        var alias = SecureCrtImporter.Parse(
+            "S:\"Protocol Name\"=Serial\nS:\"Com Port\"=com5\nD:\"Baud Rate\"=00002580\n"
+            + "D:\"XON Flow\"=00000001", "com5", "", "com5.ini");
+        Assert.True(alias.IsSerial);
+        Assert.Equal("COM5", alias.Serial!.PortName);
+        Assert.Equal(9600, alias.Serial.BaudRate);
+        Assert.Equal(SerialFlowControl.XonXoff, alias.Serial.FlowControl);
+
+        // A named pipe or missing COM port is parsed as serial but cannot be opened by resesh.
+        var pipe = SecureCrtImporter.Parse(
+            "S:\"Protocol Name\"=Serial\nS:\"Name Of Pipe\"=\\\\.\\pipe\\console", "pipe", "", "pipe.ini");
+        Assert.Equal("SERIAL", pipe.Protocol);
+        Assert.Null(pipe.Serial);
+        Assert.False(pipe.IsSupported);
+
+        var dtrDsr = SecureCrtImporter.Parse(
+            "S:\"Protocol Name\"=Serial\nS:\"Com Port\"=COM7\nD:\"DSR Flow\"=00000001", "dtr", "", "dtr.ini");
+        Assert.Equal(SerialFlowControl.DtrDsr, dtrDsr.Serial!.FlowControl);
     }
 
     [Fact]
@@ -255,9 +292,9 @@ public sealed class SecureCrtImporterTests
             store.Load();
             var scan = SecureCrtImporter.Scan(FixtureDir);
 
-            var (imported, duplicates) = SecureCrtImporter.Commit(store, scan.Importable);
-            Assert.Equal(5, imported);
-            Assert.Equal(0, duplicates);
+        var (imported, duplicates) = SecureCrtImporter.Commit(store, scan.Importable);
+        Assert.Equal(6, imported);
+        Assert.Equal(0, duplicates);
 
             // Telnet has no credential to capture: the server prompts in the terminal.
             var telnet = store.Sessions.Single(s => s.IsTelnet);
@@ -268,8 +305,8 @@ public sealed class SecureCrtImporterTests
 
             var (reimported, reDuplicates) = SecureCrtImporter.Commit(store, scan.Importable);
             Assert.Equal(0, reimported);
-            Assert.Equal(5, reDuplicates);
-            Assert.Equal(5, store.Sessions.Count);
+            Assert.Equal(6, reDuplicates);
+            Assert.Equal(6, store.Sessions.Count);
         }
         finally
         {

@@ -84,7 +84,7 @@ public static class OpenSshConfigImporter
     private static ImportCandidate ResolveOptions(IReadOnlyList<ConfigEntry> entries, ImportCandidate candidate)
     {
         var matches = true;
-        string? hostName = null, username = null, identity = null, proxyJump = null;
+        string? hostName = null, username = null, identity = null, proxyJump = null, proxyCommand = null;
         string? kex = null, ciphers = null, macs = null, hostKeys = null;
         int? port = null;
         foreach (var entry in entries)
@@ -109,6 +109,8 @@ public static class OpenSshConfigImporter
                     port = parsedPort;
                 else if (directive.Equals("ProxyJump", StringComparison.OrdinalIgnoreCase) && proxyJump is null)
                     proxyJump = Unquote(value);
+                else if (directive.Equals("ProxyCommand", StringComparison.OrdinalIgnoreCase) && proxyCommand is null)
+                    proxyCommand = Unquote(value);
                 else if (directive.Equals("IdentityFile", StringComparison.OrdinalIgnoreCase) && identity is null)
                     identity = Unquote(value);
                 // First value wins, as for every other option.
@@ -128,6 +130,8 @@ public static class OpenSshConfigImporter
             Username = string.IsNullOrWhiteSpace(username) ? Environment.UserName : username,
             Port = port ?? 22,
             JumpHostName = JumpAlias(proxyJump),
+            ProxyCommand = proxyJump is null && !string.Equals(proxyCommand, "none", StringComparison.OrdinalIgnoreCase)
+                ? proxyCommand : null,
             Algorithms = Ssh.SshAlgorithmPolicy.FromOpenSsh(kex, ciphers, macs, hostKeys),
         };
         if (identity is not null)

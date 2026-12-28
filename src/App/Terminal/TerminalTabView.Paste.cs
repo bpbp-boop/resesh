@@ -14,6 +14,7 @@ public sealed partial class TerminalTabView
     private CancellationTokenSource? _pacedPaste;
     private string? _pasteProgress;
     private string _summaryBeforePaste = "";
+    private volatile PastePromptWaiter? _promptWaiter;
 
     /// <summary>The surface's paste hook: false lets the surface paste at once.</summary>
     private bool InterceptPaste(string text) => InterceptPaste(text, insert: false);
@@ -54,7 +55,8 @@ public sealed partial class TerminalTabView
         var bracketed = _terminal.BracketedPaste;
         var confirm = (insert || App.Settings.Current.ConfirmMultilinePaste) && PastePlan.NeedsConfirmation(text, bracketed);
         // A program with bracketed paste on takes the whole paste as one piece of text.
-        var paced = !bracketed && PastePlan.IsPaced(Session.PasteLineDelay, Session.PasteCharacterDelay);
+        var waitForPrompt = !string.IsNullOrEmpty(Session.PastePromptText) && PastePlan.LineBreaks(text) > 1;
+        var paced = !bracketed && (PastePlan.IsPaced(Session.PasteLineDelay, Session.PasteCharacterDelay) || waitForPrompt);
         if (!confirm && !paced)
             return null;
         return PasteAsync(text, confirm, paced, insert, _connection);
@@ -108,16 +110,26 @@ public sealed partial class TerminalTabView
         _summaryBeforePaste = _tab.ConnectionSummary;
         ShowPasteProgress(0, total);
         var progress = new Progress<int>(sent => ShowPasteProgress(sent, total));
+        PastePromptWaiter? promptWaiter = null;
+        if (!string.IsNullOrEmpty(Session.PastePromptText) && total > 1)
+        {
+            promptWaiter = new PastePromptWaiter(Session.PastePromptText);
+            _promptWaiter = promptWaiter;
+        }
+        var timeout = TimeSpan.FromMilliseconds(Session.PastePromptTimeoutMs > 0 ? Session.PastePromptTimeoutMs : 5000);
         try
         {
             // Chunks go out on the UI thread through the surface, as typing does; the waits
             // between them are timer awaits, so the window stays responsive.
             await PastePlan.SendAsync(
                 PastePlan.Chunks(text, Session.PasteLineDelay, Session.PasteCharacterDelay),
-                chunk => SendPacedChunk(chunk, connection), progress, cancel.Token);
+                chunk => SendPacedChunk(chunk, connection), progress, cancel.Token,
+                waitAfterLine: promptWaiter is null ? null : ct => promptWaiter.WaitAsync(timeout, ct));
         }
         finally
         {
+            if (ReferenceEquals(_promptWaiter, promptWaiter))
+                _promptWaiter = null;
             if (ReferenceEquals(_pacedPaste, cancel))
             {
                 _pacedPaste = null;

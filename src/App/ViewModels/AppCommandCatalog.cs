@@ -74,6 +74,8 @@ public sealed class AppCommandCatalog
                 vm.ShowKeyboardShortcutsCommand, ShortcutIds.KeyboardShortcuts),
             new("Application", Fixed("Search Command History"), "history commands output past previous find grep ran",
                 vm.ShowCommandHistoryCommand, ShortcutIds.CommandHistory, KeepActionFocus: true),
+            new("Application", Fixed("TFTP Server"), "tftp firmware config backup upload download udp",
+                vm.ShowTftpServerCommand),
             new("Application", Fixed("Command Palette"), "commands actions",
                 vm.ShowCommandPaletteCommand, ShortcutIds.CommandPalette, InPalette: false),
 

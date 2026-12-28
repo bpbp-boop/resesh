@@ -16,7 +16,7 @@ public sealed class TelnetSessionException(string message, Exception? inner = nu
 /// servers and lab/management networks. All calls are safe from any thread; events fire
 /// on the reader thread.
 /// </summary>
-public sealed class TelnetTerminalSession : ITerminalBackend, IBreakSender
+public sealed class TelnetTerminalSession : ITerminalBackend, IBreakSender, IProtocolNoOp
 {
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
 
@@ -197,6 +197,18 @@ public sealed class TelnetTerminalSession : ITerminalBackend, IBreakSender
         {
             if (_protocol is not null && !_lifecycle.IsStopped)
                 EnqueueLocked(TelnetProtocol.BreakCommand());
+        }
+    }
+
+    /// <summary>Sends IAC NOP (anti-idle).</summary>
+    public bool SendNoOp()
+    {
+        lock (_gate)
+        {
+            if (_protocol is null || _lifecycle.IsStopped)
+                return false;
+            EnqueueLocked(TelnetProtocol.NoOpCommand());
+            return true;
         }
     }
 

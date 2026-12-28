@@ -31,6 +31,7 @@ public sealed partial class SessionEditDialog : ContentDialog
     private readonly Session? _existing;
     private readonly Controls.SshAlgorithmPicker _algorithms = new(followsApp: true);
     private readonly SshKeyStore _keyStore;
+    private readonly List<LogonAction> _logonActions = [];
 
     /// <summary>The saved session, or null if the dialog was cancelled.</summary>
     public Session? Result { get; private set; }
@@ -122,9 +123,31 @@ public sealed partial class SessionEditDialog : ContentDialog
             NotesBox.Text = existing.Notes;
             PasteLineDelayBox.Value = existing.PasteLineDelay;
             PasteCharacterDelayBox.Value = existing.PasteCharacterDelay;
+            PastePromptBox.Text = existing.PastePromptText;
+            if (existing.PastePromptTimeoutMs > 0)
+                PastePromptTimeoutBox.Value = existing.PastePromptTimeoutMs;
+            if (existing.AntiIdle is { } antiIdle)
+            {
+                AntiIdleToggle.IsOn = antiIdle.Enabled;
+                AntiIdleSecondsBox.Value = antiIdle.IntervalSeconds;
+                AntiIdleModeBox.SelectedIndex = antiIdle.Mode == AntiIdleMode.NoOp ? 1 : 0;
+                AntiIdleTextBox.Text = antiIdle.Text;
+            }
+            LogonInitialCrToggle.IsOn = existing.LogonSendInitialCarriageReturn;
+            _logonActions.AddRange(existing.LogonActions ?? []);
+            RenderLogonActions();
+            if (existing.Compatibility is { } compatibility)
+            {
+                LocalEchoToggle.IsOn = compatibility.LocalEcho;
+                StripEighthBitToggle.IsOn = compatibility.StripEighthBit;
+                TranslateCrToggle.IsOn = compatibility.TranslateCrToCrLf;
+                IgnoreTitleToggle.IsOn = compatibility.IgnoreTitleChanges;
+                AnswerbackBox.Text = compatibility.Answerback;
+            }
         }
 
         UpdateLoginFields();
+        UpdateAntiIdleFields();
         PopulateNetwork(existing);
         UpdateProtocolVisibility();
         _algorithms.SetAppDefaults(App.Settings.Current.SshAlgorithms);
@@ -285,7 +308,7 @@ public sealed partial class SessionEditDialog : ContentDialog
     /// <summary>New proxy password to store, or null to leave the stored one untouched.</summary>
     public string? ProxyPassword { get; private set; }
 
-    private int ViaIndex => IsSerial || (IsTelnet && ViaBox.SelectedIndex == 2) ? 0 : Math.Max(0, ViaBox.SelectedIndex);
+    private int ViaIndex => IsSerial || (IsTelnet && ViaBox.SelectedIndex is 2 or 3) ? 0 : Math.Max(0, ViaBox.SelectedIndex);
 
     private ProxyKind SelectedProxyKind => ProxyKindBox.SelectedIndex switch
     {
@@ -333,12 +356,17 @@ public sealed partial class SessionEditDialog : ContentDialog
             ProxyUsernameBox.Text = proxy.Username;
             ProxyPasswordHint.Text = "The proxy password is stored in Windows Credential Manager. Leave it blank to keep the current one.";
         }
-        ViaBox.SelectedIndex = existing?.JumpHostId is not null ? 1 : existing?.Proxy is not null ? 2 : 0;
+        ProxyCommandBox.Text = existing?.ProxyCommand ?? "";
+        ViaBox.SelectedIndex = existing?.JumpHostId is not null ? 1
+            : existing?.Proxy is not null ? 2
+            : existing?.ProxyCommand is { Length: > 0 } ? 3
+            : 0;
 
         _tunnels.AddRange(existing?.Tunnels ?? []);
         RenderTunnels();
         JumpBox.SelectionChanged += (_, _) => ClearFieldError(JumpBox, JumpError);
         ProxyHostBox.TextChanged += (_, _) => ClearFieldError(ProxyHostBox, ProxyHostError);
+        ProxyCommandBox.TextChanged += (_, _) => ClearFieldError(ProxyCommandBox, ProxyCommandError);
         UpdateNetworkFields();
         TunnelFields.TunnelAdded += AddTunnel;
     }
@@ -348,17 +376,20 @@ public sealed partial class SessionEditDialog : ContentDialog
     private void UpdateNetworkFields()
     {
         // SelectionChanged fires mid-InitializeComponent, before later controls exist.
-        if (JumpPanel is null || ProxyPanel is null || ViaDescription is null || TunnelsPanel is null || ViaProxyItem is null)
+        if (JumpPanel is null || ProxyPanel is null || ViaDescription is null || TunnelsPanel is null || ViaProxyItem is null
+            || CommandPanel is null || ViaCommandItem is null)
             return;
-        // Telnet can ride a jump host's SSH connection; it has no proxy support or tunnels.
+        // Telnet can ride a jump host's SSH connection; it has no proxy/direct-command support or tunnels.
         ViaProxyItem.IsEnabled = !IsTelnet;
-        if (IsTelnet && ViaBox.SelectedIndex == 2)
+        ViaCommandItem.IsEnabled = !IsTelnet;
+        if (IsTelnet && ViaBox.SelectedIndex is 2 or 3)
             ViaBox.SelectedIndex = 0;
         TunnelsPanel.Visibility = IsTelnet ? Visibility.Collapsed : Visibility.Visible;
 
         var via = ViaIndex;
         JumpPanel.Visibility = via == 1 ? Visibility.Visible : Visibility.Collapsed;
         ProxyPanel.Visibility = via == 2 ? Visibility.Visible : Visibility.Collapsed;
+        CommandPanel.Visibility = via == 3 ? Visibility.Visible : Visibility.Collapsed;
         ViaDescription.Text = via switch
         {
             1 when IsTelnet => "Connects to the jump host over SSH, then to this host from there. Telnet is "
@@ -366,6 +397,7 @@ public sealed partial class SessionEditDialog : ContentDialog
             1 => "Connects to the jump host first, with its own login and host key, then to this host from "
                 + "there. The jump host can have a jump host of its own.",
             2 => "Connects to the proxy, which connects on to this host.",
+            3 => "Runs a local program that connects to this host and speaks SSH on its standard input and output.",
             _ => "Connects straight from this computer.",
         };
     }
@@ -474,6 +506,55 @@ public sealed partial class SessionEditDialog : ContentDialog
         if ((serial && SectionBar.SelectedItem == NetworkSection) || (!ssh && SectionBar.SelectedItem == AdvancedSection))
             SectionBar.SelectedItem = ConnectionSection;
         UpdateNetworkFields();
+    }
+
+    // ---- anti-idle, logon actions, legacy options ----
+
+    private void AntiIdleToggle_Toggled(object sender, RoutedEventArgs e) => UpdateAntiIdleFields();
+
+    private void UpdateAntiIdleFields()
+    {
+        if (AntiIdleSecondsBox is null || AntiIdleModeBox is null || AntiIdleTextBox is null)
+            return;
+        var enabled = AntiIdleToggle.IsOn;
+        AntiIdleSecondsBox.IsEnabled = enabled;
+        AntiIdleModeBox.IsEnabled = enabled;
+        AntiIdleTextBox.IsEnabled = enabled;
+    }
+
+    private void LogonAdd_Click(object sender, RoutedEventArgs e)
+    {
+        var send = LogonSendBox.Text;
+        if (TerminalSendString.Validate(send) is { } invalid)
+        {
+            SetFieldError(LogonSendBox, LogonError, invalid);
+            return;
+        }
+        ClearFieldError(LogonSendBox, LogonError);
+        _logonActions.Add(new LogonAction
+        {
+            Expect = LogonExpectBox.Text,
+            Send = send,
+            Hidden = LogonHiddenCheck.IsChecked == true,
+        });
+        LogonExpectBox.Text = "";
+        LogonSendBox.Text = "";
+        LogonHiddenCheck.IsChecked = false;
+        RenderLogonActions();
+    }
+
+    private void RenderLogonActions()
+    {
+        LogonActionList.Children.Clear();
+        foreach (var action in _logonActions)
+        {
+            var sent = action.Hidden ? new string('•', Math.Max(4, action.Send.Length)) : action.Send;
+            LogonActionList.Children.Add(TunnelForm.Row($"\"{action.Expect}\"  →  {sent}", "Remove", () =>
+            {
+                _logonActions.Remove(action);
+                RenderLogonActions();
+            }));
+        }
     }
 
     // ---- serial ----
@@ -650,6 +731,7 @@ public sealed partial class SessionEditDialog : ContentDialog
         var via = ViaIndex;
         Validate(JumpBox, JumpError, via == 1 && JumpBox.SelectedItem is null, "Select the session to connect through.");
         Validate(ProxyHostBox, ProxyHostError, via == 2 && string.IsNullOrWhiteSpace(ProxyHostBox.Text), "Enter the proxy's host name or IP address.");
+        Validate(ProxyCommandBox, ProxyCommandError, via == 3 && string.IsNullOrWhiteSpace(ProxyCommandBox.Text), "Enter the local command to run.");
         var proxy = via == 2
             ? new ProxySettings
             {
@@ -661,6 +743,46 @@ public sealed partial class SessionEditDialog : ContentDialog
                 Username = ProxyUsernameBox.Text.Trim(),
             }
             : null;
+        var proxyCommand = via == 3 ? ProxyCommandBox.Text.Trim() : null;
+        var sessionKind = serial ? SessionKind.Serial : telnet ? SessionKind.Telnet : SessionKind.Ssh;
+        var antiIdleSeconds = double.IsNaN(AntiIdleSecondsBox.Value)
+            ? 300
+            : Math.Clamp((int)AntiIdleSecondsBox.Value, 1, 86400);
+        var antiIdle = AntiIdleToggle.IsOn
+            ? new AntiIdleSettings
+            {
+                Enabled = true,
+                Mode = AntiIdleModeBox.SelectedIndex == 1 ? AntiIdleMode.NoOp : AntiIdleMode.String,
+                IntervalSeconds = antiIdleSeconds,
+                Text = AntiIdleTextBox.Text,
+            }
+            : null;
+        if (antiIdle?.Validate(sessionKind) is { } antiIdleError)
+        {
+            SetFieldError(AntiIdleModeBox, AntiIdleError, antiIdleError);
+            SectionBar.SelectedItem = TerminalSection;
+            AntiIdleModeBox.Focus(FocusState.Programmatic);
+            args.Cancel = true;
+            return;
+        }
+        ClearFieldError(AntiIdleModeBox, AntiIdleError);
+        var compatibility = new TerminalCompatibility
+        {
+            LocalEcho = LocalEchoToggle.IsOn,
+            StripEighthBit = StripEighthBitToggle.IsOn,
+            TranslateCrToCrLf = TranslateCrToggle.IsOn,
+            IgnoreTitleChanges = IgnoreTitleToggle.IsOn,
+            Answerback = AnswerbackBox.Text,
+        };
+        if (compatibility.Answerback.Length > 0 && TerminalSendString.Validate(compatibility.Answerback) is { } answerbackError)
+        {
+            SetFieldError(AnswerbackBox, CompatibilityError, answerbackError);
+            SectionBar.SelectedItem = TerminalSection;
+            AnswerbackBox.Focus(FocusState.Programmatic);
+            args.Cancel = true;
+            return;
+        }
+        ClearFieldError(AnswerbackBox, CompatibilityError);
 
         if (firstInvalid is not null)
         {
@@ -702,7 +824,7 @@ public sealed partial class SessionEditDialog : ContentDialog
         var basis = _existing ?? new Session { Id = Guid.NewGuid() };
         Result = AppearanceForm.ApplyTo(basis with
         {
-            Kind = telnet ? SessionKind.Telnet : serial ? SessionKind.Serial : SessionKind.Ssh,
+            Kind = sessionKind,
             Name = NameBox.Text.Trim(),
             FolderPath = FolderPaths.Normalize(FolderBox.Text),
             Host = serial ? "" : HostPort.Unbracket(HostBox.Text),
@@ -721,6 +843,12 @@ public sealed partial class SessionEditDialog : ContentDialog
             Algorithms = ssh ? _algorithms.Value : null,
             PasteLineDelay = DelayOf(PasteLineDelayBox),
             PasteCharacterDelay = DelayOf(PasteCharacterDelayBox),
+            PastePromptText = PastePromptBox.Text,
+            PastePromptTimeoutMs = DelayOf(PastePromptTimeoutBox),
+            AntiIdle = antiIdle,
+            LogonActions = _logonActions.Count == 0 ? null : _logonActions.ToList(),
+            LogonSendInitialCarriageReturn = LogonInitialCrToggle.IsOn,
+            Compatibility = compatibility.IsEmpty ? null : compatibility,
             Username = ssh ? UsernameBox.Text.Trim() : "",
             InheritLogin = login.Login == SessionLogin.Inherit,
             IdentityId = login.Login == SessionLogin.Identity ? login.Identity?.Id : null,
@@ -750,6 +878,7 @@ public sealed partial class SessionEditDialog : ContentDialog
             Icon = SelectedIcon,
             JumpHostId = via == 1 ? (JumpBox.SelectedItem as JumpChoice)?.Id : null,
             Proxy = proxy,
+            ProxyCommand = proxyCommand,
             Tunnels = !ssh || _tunnels.Count == 0 ? null : _tunnels.ToList(),
         });
         ProxyPassword = proxy is not null && ProxyPasswordBox.Password.Length > 0 ? ProxyPasswordBox.Password : null;
