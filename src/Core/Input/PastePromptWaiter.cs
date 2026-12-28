@@ -10,6 +10,7 @@ public sealed class PastePromptWaiter
     private readonly object _gate = new();
     private readonly List<byte> _buffered = [];
     private TaskCompletionSource<bool>? _waiter;
+    private bool _matched;
 
     public PastePromptWaiter(string expect)
     {
@@ -22,10 +23,13 @@ public sealed class PastePromptWaiter
         lock (_gate)
         {
             _buffered.Clear();
+            _matched = false;
         }
     }
 
-    /// <summary>Feeds output from the connection. Matching is ordinal and case-insensitive.</summary>
+    /// <summary>Feeds output from the connection. Matching is ordinal and case-insensitive.
+    /// A complete match is recorded before the buffer is trimmed, whether or not a wait is
+    /// active yet; otherwise only a suffix that could begin a match is retained.</summary>
     public void Feed(ReadOnlySpan<byte> data)
     {
         if (_expect.Length == 0 || data.Length == 0)
@@ -33,16 +37,54 @@ public sealed class PastePromptWaiter
         lock (_gate)
         {
             _buffered.AddRange(data);
-            if (_buffered.Count > 8192)
-                _buffered.RemoveRange(0, _buffered.Count - 8192);
-            if (_waiter is not null && Find() >= 0)
+            if (Find() >= 0)
             {
-                var waiter = _waiter;
-                _waiter = null;
                 _buffered.Clear();
-                waiter.TrySetResult(true);
+                if (_waiter is not null)
+                {
+                    var waiter = _waiter;
+                    _waiter = null;
+                    waiter.TrySetResult(true);
+                }
+                else
+                {
+                    _matched = true;
+                }
+                return;
             }
+            RetainPartialSuffix();
         }
+    }
+
+    private void RetainPartialSuffix()
+    {
+        var keep = Math.Min(_expect.Length - 1, _buffered.Count);
+        for (var length = keep; length > 0; length--)
+        {
+            if (!SuffixMatchesPrefix(length))
+                continue;
+            if (length < _buffered.Count)
+                _buffered.RemoveRange(0, _buffered.Count - length);
+            return;
+        }
+        _buffered.Clear();
+    }
+
+    private bool SuffixMatchesPrefix(int length)
+    {
+        var start = _buffered.Count - length;
+        for (var index = 0; index < length; index++)
+        {
+            var left = _buffered[start + index];
+            var right = _expect[index];
+            if (left is >= (byte)'A' and <= (byte)'Z')
+                left += 32;
+            if (right is >= (byte)'A' and <= (byte)'Z')
+                right += 32;
+            if (left != right)
+                return false;
+        }
+        return true;
     }
 
     /// <summary>Waits until the prompt appears or <paramref name="timeout"/> expires. A prompt
@@ -52,8 +94,9 @@ public sealed class PastePromptWaiter
         Task<bool> wait;
         lock (_gate)
         {
-            if (Find() >= 0)
+            if (_matched || Find() >= 0)
             {
+                _matched = false;
                 _buffered.Clear();
                 return true;
             }

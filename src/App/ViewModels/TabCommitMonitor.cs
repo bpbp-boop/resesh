@@ -18,13 +18,14 @@ internal sealed class TabCommitMonitor(TabViewModel tab)
     // Snapshot the actual dial route. A hop can change address without changing its
     // profile ID, and two sites can use the same private addresses behind different hops.
     private sealed record Hop(Guid Id, string Host, int Port, Hop? Via);
-    private sealed record Device(SessionKind Kind, string Host, int Port, Hop? Via, ProxySettings? Proxy,
-        string? ProxyCommand)
+    private sealed record Device(SessionKind Kind, string Host, int Port, string Username, Hop? Via,
+        ProxySettings? Proxy, string? ProxyCommand, string? FirstUsername)
     {
         public static Device From(Session target, IReadOnlyList<Session> jumps)
         {
             if (target.IsSerial || target.IsLocal)
-                return new(target.Kind, SerialTarget.NormalizePortName(target.Serial?.PortName) ?? "", 0, null, null, null);
+                return new(target.Kind, SerialTarget.NormalizePortName(target.Serial?.PortName) ?? "", 0, "", null,
+                    null, null, null);
 
             Hop? via = null;
             foreach (var hop in jumps)
@@ -32,9 +33,10 @@ internal sealed class TabCommitMonitor(TabViewModel tab)
             var first = jumps.Count == 0 ? target : jumps[0];
             var proxy = first.Kind == SessionKind.Ssh ? JumpRoute.ActiveProxy(first) : null;
             var command = first.Kind == SessionKind.Ssh ? JumpRoute.ActiveProxyCommand(first) : null;
-            return new(target.Kind, target.Host.ToUpperInvariant(), SessionEndpoint.EffectivePort(target), via,
+            return new(target.Kind, target.Host.ToUpperInvariant(), SessionEndpoint.EffectivePort(target),
+                target.Username.Trim().ToUpperInvariant(), via,
                 proxy is null ? null : proxy with { Host = proxy.Host.ToUpperInvariant(), Username = proxy.Username.Trim() },
-                command);
+                command, first.Username.Trim().ToUpperInvariant());
         }
     }
 

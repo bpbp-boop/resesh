@@ -8,6 +8,7 @@ using Resesh.Core.Agents;
 using Resesh.Core.Backend;
 using Resesh.Core.Credentials;
 using Resesh.Core.Identities;
+using Resesh.Core.Input;
 using Resesh.Core.Local;
 using Resesh.Core.Models;
 using Resesh.Core.Sftp;
@@ -226,7 +227,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         };
         _terminal.TitleChanged += title => DispatcherQueue.TryPost(() =>
         {
-            if (!_compatibility.IgnoreTitleChanges)
+            if (!IgnoreTitleChanges)
                 _tab.ApplyTerminalTitle(SplitTmuxStatus(title, out _));
         });
         _terminal.CommandChanged += (text, exact) => DispatcherQueue.TryPost(() => _tab.ApplyRunningCommand(text, exact));
@@ -448,7 +449,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             ApplyAgent(tracker => tracker.ObserveEvent(AgentOsc.Bell()));
         _terminal.TitleChanged += title =>
         {
-            if (_compatibility.IgnoreTitleChanges)
+            if (IgnoreTitleChanges)
                 return;
             var clean = SplitTmuxStatus(title, out var report);
             ApplyAgent(tracker => tracker.ObserveTitle(clean));
@@ -502,7 +503,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 {
                     _progress.CommandEnded();
                     _tmuxStatusReport = null; // accept a repeated report after reattaching
-                    _logon = null;
+                    ClearConsoleLogon();
                 }
                 _files.ConnectionChanged();
                 UpdateAntiIdle();
@@ -768,17 +769,30 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         Session target, IReadOnlyList<Session> jumps)
     {
         _transport.Follow(backend);
+        var console = _console ??= new ConsoleConnection(new TerminalCompatibilityFilter(target.Compatibility));
+        console.Write = bytes => WriteToConnection(connection, backend, bytes);
         _commits.Begin(target, jumps, connection.Token);
         SyncCommitClock();
         backend.OutputReceived += data =>
         {
             if (connection.Token.IsCancellationRequested) return;
-            _logon?.Receive(data);
-            var filtered = _compatibility.Output(data, out var answerback);
+            LogonAutomation? logon;
+            TerminalCompatibilityFilter compatibility;
+            PastePromptWaiter? waiter;
+            lock (console.Gate)
+            {
+                if (!ReferenceEquals(_console, console) || connection.Token.IsCancellationRequested)
+                    return;
+                logon = console.Logon;
+                compatibility = console.Compatibility;
+                waiter = console.PromptWaiter;
+            }
+            logon?.Receive(data);
+            var filtered = compatibility.Output(data, out var answerback);
             if (answerback is not null)
-                _transport.Write(answerback);
+                console.Write(answerback);
             var output = filtered is null ? data : filtered.AsSpan();
-            _promptWaiter?.Feed(output);
+            waiter?.Feed(output);
             _terminal.WriteOutput(output);
             try
             {
@@ -964,6 +978,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 ConnectFailed(connection, $"Connection lost: {jumpLost}");
                 return;
             }
+            _commits.Begin(target, jumps.Select(jump => jump.Session).ToList(), connection.Token);
             _transport.Adopt(telnet);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
             _tab.MarkConnected(summary: jumpSessions.Count == 0
@@ -1032,7 +1047,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                         targetLogin = resolved;
                         proxyPassword = ProxyPassword(target);
                         authenticatingWith = resolved.IdentitySecret;
-                        CreateLogonAutomation(resolved.Session, resolved.Secret);
+                        CreateLogonAutomation(resolved.Session,
+                            resolved.SecretIsKeyPassphrase ? null : resolved.Secret);
+                        _commits.Begin(resolved.Session, jumps.Select(jump => jump.Session).ToList(), connection.Token);
                         _terminal.WriteNotice(
                             $"Connecting to {resolved.Session.Username}@{target.Host}:{SessionEndpoint.EffectivePort(target)}{RouteDescription(target)} …");
                         return new SshHop(resolved.Session, resolved.Secret, proxyPassword, resolved.PrivateKeyPath);
@@ -1373,7 +1390,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
     /// <summary>The session to connect as (login applied), its secret, and the identity
     /// whose stored or remembered password supplied it (so a rejection can offer an update).</summary>
     private sealed record ResolvedSshCredential(
-        Session Session, string Secret, Identity? IdentitySecret = null, string? PrivateKeyPath = null);
+        Session Session, string Secret, Identity? IdentitySecret = null, string? PrivateKeyPath = null)
+    {
+        public bool SecretIsKeyPassphrase { get; init; }
+    }
 
     public event Action? TunnelsChanged
     {
@@ -1654,7 +1674,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             }
         }
 
-        return new ResolvedSshCredential(session, secret ?? "", PrivateKeyPath: validated.Path);
+        return new ResolvedSshCredential(session, secret ?? "", PrivateKeyPath: validated.Path)
+        {
+            SecretIsKeyPassphrase = true,
+        };
     }
 
     private async Task<(SshKeyReference Key, string Secret)?> PromptAndValidateKeyAsync(
@@ -2282,7 +2305,8 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         CancelPacedPaste();
         _antiIdleTimer?.Stop();
         _antiIdleTimer = null;
-        _logon = null;
+        _console?.Clear();
+        _console = null;
         StopSerialPortWatch();
         _localAgents.Dispose();
         _commitTick?.Stop();

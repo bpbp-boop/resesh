@@ -33,11 +33,12 @@ public sealed class TerminalCompatibilityFilter
         if (!_stripEighthBit && !_translateCr && _answerback.Length == 0 && !_suppressLf)
             return null;
         var output = new List<byte>(data.Length + 8);
+        List<byte>? replies = null;
         foreach (var raw in data)
         {
             var b = _stripEighthBit ? (byte)(raw & 0x7F) : raw;
             if (b == 0x05 && _answerback.Length > 0)
-                answerback = _answerback;
+                (replies ??= []).AddRange(_answerback);
             if (!_translateCr)
             {
                 output.Add(b);
@@ -60,6 +61,8 @@ public sealed class TerminalCompatibilityFilter
                 output.Add(b);
             }
         }
+        if (replies is not null)
+            answerback = [.. replies];
         return [.. output];
     }
 }

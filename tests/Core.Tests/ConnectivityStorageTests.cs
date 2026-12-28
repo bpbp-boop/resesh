@@ -100,6 +100,11 @@ public sealed class ConnectivityStorageTests : IDisposable
         Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.2.3.4"), 8080));
         Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.2.3.4"), 8081));
         Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("127.0.0.1"), 8080));
+
+        Assert.True(TunnelSourceFilter.TryParse("deny ::ffff:127.0.0.1; allow 0.0.0.0/0", out rules, out _));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.True(TunnelSourceFilter.TryParse("deny ::ffff:127.0.0.0/120; allow 0.0.0.0/0", out rules, out _));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("127.0.0.9"), 8080));
     }
 
     [Fact]
@@ -121,6 +126,10 @@ public sealed class ConnectivityStorageTests : IDisposable
         Assert.Equal("127.0.0.1:9000 %", Resesh.Core.Ssh.TunnelApplication.ExpandArguments("%h:%p %%", new Tunnel
         {
             BindAddress = "0.0.0.0", BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
+        }));
+        Assert.Equal("::1:9000", Resesh.Core.Ssh.TunnelApplication.ExpandArguments("%h:%p", new Tunnel
+        {
+            BindAddress = "::", BindPort = 9000, DestinationHost = "db", DestinationPort = 80,
         }));
     }
 

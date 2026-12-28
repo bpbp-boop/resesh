@@ -518,8 +518,12 @@ public sealed unsafe partial class NativeTerminalSurface
         });
         if (parsedBytes > 0)
         {
-            var inputTicks = Interlocked.Exchange(ref _statsPendingInputTicks, 0);
-            if (inputTicks != 0)
+            var inputTicks = Volatile.Read(ref _statsPendingInputTicks);
+            // Input sent after this frame's read snapshot belongs to a later echo frame,
+            // not this already-completed one (which would report a negative latency and
+            // leave the echo frame without its sample).
+            if (inputTicks != 0 && inputTicks <= readEnd
+                && Interlocked.CompareExchange(ref _statsPendingInputTicks, 0, inputTicks) == inputTicks)
                 FrameStats.InputLatency(_renderer.StatsSurface, frameNumber, inputTicks, end);
         }
         _statsLastFrame = frameStart;

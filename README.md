@@ -62,8 +62,9 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
   settings, Send Break, and a tab that **reconnects by itself** when you plug the cable back in.
 - **Jump hosts** (chainable, each hop with its own login and host key check), **SOCKS5/SOCKS4/HTTP proxies**,
   **local `ProxyCommand`** programs (including OpenSSH import), and saved **local, remote and dynamic
-  tunnels** that open with the session. Tunnels can filter source addresses (first-match allow/deny)
-  and start a local application (for example a browser or RDP client) with `%h`/`%p`.
+  tunnels** that open with the session. Local and SOCKS tunnels can filter source addresses
+  (first-match allow/deny); local tunnels can start an application (for example a browser or RDP
+  client) with `%h`/`%p`.
 - **Persistent remote shells:** close the tab or lose Wi-Fi and the shell keeps running on the host.
   Reconnect and you're back, scrollback and all. Kept alive by a tiny resesh agent or by tmux.
 - Per-session **SSH algorithm choices**, legacy ones marked, with one click to harden.

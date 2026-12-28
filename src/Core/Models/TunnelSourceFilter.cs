@@ -104,11 +104,16 @@ internal static class TunnelSourceFilter
         error = null;
         var slash = token.IndexOf('/');
         var addressText = slash < 0 ? token : token[..slash];
-        if (!IPAddress.TryParse(addressText, out var address))
+        if (!IPAddress.TryParse(addressText, out var parsed))
         {
             error = $"\"{token}\" is not an IP address, subnet or CIDR range.";
             return false;
         }
+        // Peers are normalized with MapToIPv4; mapped rules must follow the same family
+        // or a deny ::ffff:127.0.0.1 rule would silently stop matching a loopback peer.
+        var mapped = parsed.IsIPv4MappedToIPv6;
+        var originalBits = parsed.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
+        var address = mapped ? parsed.MapToIPv4() : parsed;
         var bits = address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
         var prefix = bits;
         if (slash >= 0)
@@ -117,17 +122,19 @@ internal static class TunnelSourceFilter
             if (int.TryParse(suffix, System.Globalization.NumberStyles.None,
                     System.Globalization.CultureInfo.InvariantCulture, out var parsedPrefix))
             {
-                if (parsedPrefix is < 0 || parsedPrefix > bits)
+                if (parsedPrefix is < 0 || parsedPrefix > originalBits)
                 {
-                    error = $"\"{token}\" has a prefix outside 0-{bits}.";
+                    error = $"\"{token}\" has a prefix outside 0-{originalBits}.";
                     return false;
                 }
-                prefix = parsedPrefix;
+                prefix = mapped ? Math.Max(0, parsedPrefix - 96) : parsedPrefix;
+                if (prefix > bits)
+                    prefix = bits;
             }
-            else if (IPAddress.TryParse(suffix, out var netmask) && netmask.AddressFamily == address.AddressFamily)
+            else if (IPAddress.TryParse(suffix, out var netmask) && netmask.AddressFamily == parsed.AddressFamily)
             {
                 var maskBytes = netmask.GetAddressBytes();
-                prefix = 0;
+                var originalPrefix = 0;
                 var seenZero = false;
                 foreach (var value in maskBytes.SelectMany(value => new[]
                          {
@@ -143,8 +150,11 @@ internal static class TunnelSourceFilter
                         return false;
                     }
                     else
-                        prefix++;
+                        originalPrefix++;
                 }
+                prefix = mapped ? Math.Max(0, originalPrefix - 96) : originalPrefix;
+                if (prefix > bits)
+                    prefix = bits;
             }
             else
             {

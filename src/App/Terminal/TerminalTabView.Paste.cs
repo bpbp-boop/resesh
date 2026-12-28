@@ -14,7 +14,6 @@ public sealed partial class TerminalTabView
     private CancellationTokenSource? _pacedPaste;
     private string? _pasteProgress;
     private string _summaryBeforePaste = "";
-    private volatile PastePromptWaiter? _promptWaiter;
 
     /// <summary>The surface's paste hook: false lets the surface paste at once.</summary>
     private bool InterceptPaste(string text) => InterceptPaste(text, insert: false);
@@ -55,7 +54,8 @@ public sealed partial class TerminalTabView
         var bracketed = _terminal.BracketedPaste;
         var confirm = (insert || App.Settings.Current.ConfirmMultilinePaste) && PastePlan.NeedsConfirmation(text, bracketed);
         // A program with bracketed paste on takes the whole paste as one piece of text.
-        var waitForPrompt = !string.IsNullOrEmpty(Session.PastePromptText) && PastePlan.LineBreaks(text) > 1;
+        var waitForPrompt = !string.IsNullOrEmpty(Session.PastePromptText)
+            && PastePlan.HasLineBreakBeforeContent(text);
         var paced = !bracketed && (PastePlan.IsPaced(Session.PasteLineDelay, Session.PasteCharacterDelay) || waitForPrompt);
         if (!confirm && !paced)
             return null;
@@ -110,11 +110,13 @@ public sealed partial class TerminalTabView
         _summaryBeforePaste = _tab.ConnectionSummary;
         ShowPasteProgress(0, total);
         var progress = new Progress<int>(sent => ShowPasteProgress(sent, total));
+        var console = _console;
         PastePromptWaiter? promptWaiter = null;
-        if (!string.IsNullOrEmpty(Session.PastePromptText) && total > 1)
+        if (!string.IsNullOrEmpty(Session.PastePromptText) && PastePlan.HasLineBreakBeforeContent(text) && console is not null)
         {
             promptWaiter = new PastePromptWaiter(Session.PastePromptText);
-            _promptWaiter = promptWaiter;
+            lock (console.Gate)
+                console.PromptWaiter = promptWaiter;
         }
         var timeout = TimeSpan.FromMilliseconds(Session.PastePromptTimeoutMs > 0 ? Session.PastePromptTimeoutMs : 5000);
         try
@@ -128,8 +130,14 @@ public sealed partial class TerminalTabView
         }
         finally
         {
-            if (ReferenceEquals(_promptWaiter, promptWaiter))
-                _promptWaiter = null;
+            if (promptWaiter is not null && console is not null)
+            {
+                lock (console.Gate)
+                {
+                    if (ReferenceEquals(console.PromptWaiter, promptWaiter))
+                        console.PromptWaiter = null;
+                }
+            }
             if (ReferenceEquals(_pacedPaste, cancel))
             {
                 _pacedPaste = null;

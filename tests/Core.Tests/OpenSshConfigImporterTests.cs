@@ -116,6 +116,31 @@ public sealed class OpenSshConfigImporterTests
     }
 
     [Fact]
+    public void Parse_PreservesProxyCommandQuotesAndFirstRouteDirective()
+    {
+        var result = OpenSshConfigImporter.Parse("""
+            Host quoted
+              ProxyCommand "C:\Program Files\proxy.exe" "%h" "%p"
+            Host command-first
+              ProxyCommand ssh.exe -W %h:%p bastion-%r
+            Host jump-first
+              ProxyJump bastion
+              ProxyCommand ignored
+            Host *
+              ProxyJump ignored-global
+            """);
+
+        Assert.Equal("\"C:\\Program Files\\proxy.exe\" \"%h\" \"%p\"",
+            result.Importable.Single(candidate => candidate.Name == "quoted").ProxyCommand);
+        var commandFirst = result.Importable.Single(candidate => candidate.Name == "command-first");
+        Assert.Equal("ssh.exe -W %h:%p bastion-%r", commandFirst.ProxyCommand);
+        Assert.Null(commandFirst.JumpHostName);
+        var jumpFirst = result.Importable.Single(candidate => candidate.Name == "jump-first");
+        Assert.Equal("bastion", jumpFirst.JumpHostName);
+        Assert.Null(jumpFirst.ProxyCommand);
+    }
+
+    [Fact]
     public void Scan_MissingFileReturnsNoCandidates()
     {
         var path = Path.Combine(Path.GetTempPath(), $"missing-ssh-config-{Guid.NewGuid():N}");

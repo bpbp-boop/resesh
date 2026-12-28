@@ -109,7 +109,6 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
                 binding.Front = new TunnelFrontListener(tunnel, rules, upstreamPort);
                 binding.Front.Start();
             }
-            TunnelApplication.Launch(tunnel);
         }
         catch (Exception ex) when (ex is SshException or System.Net.Sockets.SocketException or ArgumentException
             or InvalidOperationException or ObjectDisposedException or IOException)
@@ -123,6 +122,17 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
         {
             entry.Starting = false;
             silent = _disposed;
+            if (error is null && !entry.StopRequested && !_disposed && !string.IsNullOrWhiteSpace(tunnel.LaunchApplication))
+            {
+                try
+                {
+                    TunnelApplication.Launch(tunnel);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    error = ex.Message;
+                }
+            }
             if (error is null && !entry.StopRequested && !_disposed)
             {
                 entry.Binding = binding;

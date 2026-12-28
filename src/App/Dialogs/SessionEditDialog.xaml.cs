@@ -133,6 +133,10 @@ public sealed partial class SessionEditDialog : ContentDialog
                 AntiIdleModeBox.SelectedIndex = antiIdle.Mode == AntiIdleMode.NoOp ? 1 : 0;
                 AntiIdleTextBox.Text = antiIdle.Text;
             }
+            else
+            {
+                AntiIdleTextBox.Text = " ";
+            }
             LogonInitialCrToggle.IsOn = existing.LogonSendInitialCarriageReturn;
             _logonActions.AddRange(existing.LogonActions ?? []);
             RenderLogonActions();
@@ -358,8 +362,8 @@ public sealed partial class SessionEditDialog : ContentDialog
         }
         ProxyCommandBox.Text = existing?.ProxyCommand ?? "";
         ViaBox.SelectedIndex = existing?.JumpHostId is not null ? 1
+            : existing?.ProxyCommand is { } command && !string.IsNullOrWhiteSpace(command) ? 3
             : existing?.Proxy is not null ? 2
-            : existing?.ProxyCommand is { Length: > 0 } ? 3
             : 0;
 
         _tunnels.AddRange(existing?.Tunnels ?? []);
@@ -524,12 +528,19 @@ public sealed partial class SessionEditDialog : ContentDialog
 
     private void LogonAdd_Click(object sender, RoutedEventArgs e)
     {
+        var allowCredentials = !IsTelnet && !IsSerial;
+        if (TerminalSendString.Validate(LogonExpectBox.Text, allowCredentials, allowCredentials) is { } expectInvalid)
+        {
+            SetFieldError(LogonExpectBox, LogonError, expectInvalid);
+            return;
+        }
         var send = LogonSendBox.Text;
-        if (TerminalSendString.Validate(send) is { } invalid)
+        if (TerminalSendString.Validate(send, allowCredentials, allowCredentials) is { } invalid)
         {
             SetFieldError(LogonSendBox, LogonError, invalid);
             return;
         }
+        ClearFieldError(LogonExpectBox, LogonError);
         ClearFieldError(LogonSendBox, LogonError);
         _logonActions.Add(new LogonAction
         {
@@ -783,6 +794,21 @@ public sealed partial class SessionEditDialog : ContentDialog
             return;
         }
         ClearFieldError(AnswerbackBox, CompatibilityError);
+        var allowCredentials = ssh;
+        if (_logonActions.FirstOrDefault(action =>
+                TerminalSendString.Validate(action.Expect, allowCredentials, allowCredentials) is not null
+                || TerminalSendString.Validate(action.Send, allowCredentials, allowCredentials) is not null) is { } invalidAction)
+        {
+            var message = TerminalSendString.Validate(invalidAction.Expect, allowCredentials, allowCredentials)
+                ?? TerminalSendString.Validate(invalidAction.Send, allowCredentials, allowCredentials)
+                ?? "This logon action is not valid for the session's protocol.";
+            SetFieldError(LogonExpectBox, LogonError, message);
+            SectionBar.SelectedItem = TerminalSection;
+            args.Cancel = true;
+            return;
+        }
+        ClearFieldError(LogonExpectBox, LogonError);
+        ClearFieldError(LogonSendBox, LogonError);
 
         if (firstInvalid is not null)
         {

@@ -26,6 +26,7 @@
                     Header="Root folder"
                     AutomationProperties.AutomationId="TftpRootFolderBox" />
                 <Button
+                    x:Name="BrowseButton"
                     Grid.Column="1"
                     Content="Browse…"
                     VerticalAlignment="Bottom"

@@ -87,6 +87,7 @@ public static class OpenSshConfigImporter
         string? hostName = null, username = null, identity = null, proxyJump = null, proxyCommand = null;
         string? kex = null, ciphers = null, macs = null, hostKeys = null;
         int? port = null;
+        var routeObtained = false;
         foreach (var entry in entries)
         {
             if (entry.HostPatterns is { } patterns)
@@ -107,10 +108,18 @@ public static class OpenSshConfigImporter
                 else if (directive.Equals("Port", StringComparison.OrdinalIgnoreCase) && port is null
                     && int.TryParse(Unquote(value), out var parsedPort) && parsedPort is > 0 and <= 65535)
                     port = parsedPort;
-                else if (directive.Equals("ProxyJump", StringComparison.OrdinalIgnoreCase) && proxyJump is null)
+                else if (directive.Equals("ProxyJump", StringComparison.OrdinalIgnoreCase) && !routeObtained)
+                {
+                    routeObtained = true;
                     proxyJump = Unquote(value);
-                else if (directive.Equals("ProxyCommand", StringComparison.OrdinalIgnoreCase) && proxyCommand is null)
-                    proxyCommand = Unquote(value);
+                }
+                else if (directive.Equals("ProxyCommand", StringComparison.OrdinalIgnoreCase) && !routeObtained)
+                {
+                    routeObtained = true;
+                    // A command line has its own quoting; Unquote would remove the first and
+                    // last quotes around different arguments instead of the executable's.
+                    proxyCommand = value;
+                }
                 else if (directive.Equals("IdentityFile", StringComparison.OrdinalIgnoreCase) && identity is null)
                     identity = Unquote(value);
                 // First value wins, as for every other option.

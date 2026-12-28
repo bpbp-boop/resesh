@@ -102,7 +102,7 @@ internal static class SshConnectionFactory
     internal static SshSessionException Classify(Exception ex, Session session, SshJumpChain? via,
         SshProxyCommandRoute? proxyCommand = null)
     {
-        if (proxyCommand?.Failure is { } commandFailure)
+        if (proxyCommand?.Failure is { } commandFailure && ex is not SshAuthenticationException)
             return new SshSessionException(SshFailureKind.HostUnreachable, commandFailure, ex);
         if (via is not null && ex is (SshConnectionException or System.Net.Sockets.SocketException))
         {

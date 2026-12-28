@@ -109,17 +109,9 @@ internal sealed class TunnelFrontListener : IDisposable
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 using var clientStream = client.GetStream();
                 using var upstreamStream = upstream.GetStream();
-                var toUpstream = clientStream.CopyToAsync(upstreamStream, deadline.Token);
-                var toClient = upstreamStream.CopyToAsync(clientStream, deadline.Token);
-                await Task.WhenAny(toUpstream, toClient);
-                deadline.Cancel();
-                try
-                {
-                    await Task.WhenAll(toUpstream, toClient);
-                }
-                catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
-                {
-                }
+                var toUpstream = PumpAsync(clientStream, upstreamStream, upstream.Client, deadline, cancellationToken);
+                var toClient = PumpAsync(upstreamStream, clientStream, client.Client, deadline, cancellationToken);
+                await Task.WhenAll(toUpstream, toClient);
             }
             catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
             {
@@ -133,6 +125,32 @@ internal sealed class TunnelFrontListener : IDisposable
                     upstream.Dispose();
                 }
             }
+        }
+    }
+
+    /// <summary>Copies one direction until EOF, then half-closes the destination's send side
+    /// so the opposite direction can finish an upload or a delayed response.</summary>
+    private static async Task PumpAsync(Stream source, Stream destination, Socket destinationSocket,
+        CancellationTokenSource deadline, CancellationToken outerToken)
+    {
+        var buffer = new byte[16 * 1024];
+        try
+        {
+            while (true)
+            {
+                var read = await source.ReadAsync(buffer, deadline.Token);
+                if (read <= 0)
+                    break;
+                await destination.WriteAsync(buffer.AsMemory(0, read), deadline.Token);
+            }
+            try { destinationSocket.Shutdown(SocketShutdown.Send); }
+            catch (Exception exception) when (exception is SocketException or ObjectDisposedException) { }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException
+            or ObjectDisposedException)
+        {
+            if (!outerToken.IsCancellationRequested)
+                deadline.Cancel();
         }
     }
 
@@ -219,7 +237,12 @@ internal static class TunnelApplication
     {
         if (template.Length == 0)
             return "";
-        var host = tunnel.BindAddress is "0.0.0.0" or "::" or "[::]" ? Tunnel.Loopback : tunnel.BindAddress;
+        var host = tunnel.BindAddress switch
+        {
+            "0.0.0.0" => Tunnel.Loopback,
+            "::" or "[::]" => "::1",
+            _ => tunnel.BindAddress,
+        };
         var builder = new System.Text.StringBuilder(template.Length + 16);
         for (var index = 0; index < template.Length; index++)
         {

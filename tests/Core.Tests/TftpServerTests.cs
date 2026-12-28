@@ -66,8 +66,31 @@ public sealed class TftpServerTests : IDisposable
             expected++;
         }
         Assert.Equal(content, received);
-        await WaitFor(() => logs.Any(line => line.Contains("download firmware.bin 1300 bytes ok", StringComparison.Ordinal)));
-        Assert.Contains("download firmware.bin 1300 bytes ok", File.ReadAllText(Path.Combine(_root, "tftp.log")));
+        var logPath = Path.Combine(_root, "tftp.log");
+        await WaitFor(() => File.Exists(logPath) && File.ReadAllText(logPath).Contains("download firmware.bin 1300 bytes ok", StringComparison.Ordinal));
+        Assert.Contains("download firmware.bin 1300 bytes ok", File.ReadAllText(logPath));
+    }
+
+    [Fact]
+    public async Task WriteRetransmitsOackUntilFirstDataBlockArrives()
+    {
+        var server = Start();
+        using var client = new TftpClient(server.Port);
+        var content = "retry"u8.ToArray();
+
+        var first = await client.Request(2, "retry.cfg", "octet", "blksize", "512", "tsize", content.Length.ToString());
+        Assert.Equal(6, BinaryPrimitives.ReadUInt16BigEndian(first));
+
+        var retransmitted = await client.Receive();
+        Assert.Equal(6, BinaryPrimitives.ReadUInt16BigEndian(retransmitted));
+        Assert.Equal(first, retransmitted);
+
+        await client.SendData(1, content);
+        var ack = await client.Receive();
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(ack));
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16BigEndian(ack.AsSpan(2)));
+        await WaitFor(() => File.Exists(Path.Combine(_root, "retry.cfg")));
+        Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(_root, "retry.cfg")));
     }
 
     [Fact]

@@ -3506,8 +3506,10 @@ OpenSSH certificate work:
   `D:"Stop Bits"` (0 = 1, 1 = 1.5, 2 = 2), `D:"CTS Flow"`, `D:"RTS Flow Control"`,
   `D:"DSR Flow"`, `D:"DTR Flow Control"`, and `D:"XON Flow"`. SecureCRT defaults serial baud
   to 38400; resesh imports that when the key is absent. Named pipes cannot be opened by
-  `System.IO.Ports`, so those sessions remain in Skipped. `S:"Description"` becomes Notes for
-  every imported kind.
+  `System.IO.Ports`, so those sessions remain in Skipped. Notes come from `S:"Description"`
+  or, as real session files store nonempty descriptions, `Z:"Description"=<count>` followed
+  by that many indented lines. Combined flow controls are narrowed in a fixed precedence
+  (RTS/CTS, then DTR/DSR, then XON/XOFF) and the Notes entry names every dropped setting.
 - **Local ProxyCommand:** a `ProxyCommand` is run with `%h`, `%p`, `%r` and `%%` expanded,
   its stdin/stdout are pumped raw to a loopback `TcpListener`, and SSH.NET dials that
   listener. One process carries one SSH/SFTP connection; the stdin pump flushes every write
@@ -3525,7 +3527,14 @@ OpenSSH certificate work:
   NoOp mode. Logon Actions match raw output case-insensitively across chunks, buffer output
   printed before the shell reports open, and append CR after each Send unless it already
   ends in CR/LF. Legacy local echo/8-bit strip/CR-to-CRLF/answerback run in the reader-path
-  filter. DTR/DSR is software-managed because `System.IO.Ports` has no driver handshake.
+  filter. DTR/DSR is software-managed because `System.IO.Ports` has no driver handshake:
+  writes go in 16-byte slices so a falling DSR stops the remainder instead of overrunning
+  the device. A logon reply or answerback is bound to the backend of the connection that
+  produced the output, never to a replaced connection's transport. Key passphrases are not
+  offered to `\w` substitution; only a login password is.
 - **TFTP:** RFC 1350 with RFC 2348/2349 block size, timeout and tsize; uploads write a
-  temporary file beside the target and move it only after the final block. Console X/Y/ZMODEM
-  transfer remains open; the roadmap records it separately.
+  temporary file beside the target and move it only after the final block. OACK/ACK(0) is
+  retransmitted until DATA(1) arrives, and each receive uses a per-attempt cancellation token
+  so timed-out receives settle before retry. Paths reject reparse-point components below the
+  root and logged filenames escape control characters. Console X/Y/ZMODEM transfer remains
+  open; the roadmap records it separately.

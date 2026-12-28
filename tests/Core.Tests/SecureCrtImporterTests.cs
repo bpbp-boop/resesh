@@ -156,6 +156,22 @@ public sealed class SecureCrtImporterTests
     }
 
     [Fact]
+    public void Parse_ReadsMultilineDescriptionsAndReportsDroppedFlowControl()
+    {
+        var candidate = SecureCrtImporter.Parse(
+            "S:\"Protocol Name\"=Serial\nS:\"Com Port\"=COM4\n"
+            + "Z:\"Description\"=00000002\n"
+            + "  Core switch console\n"
+            + "  Rack 4 uplink\n"
+            + "D:\"CTS Flow\"=00000001\nD:\"RTS Flow Control\"=00000002\n"
+            + "D:\"XON Flow\"=00000001", "core", "", "core.ini");
+
+        Assert.Equal("Core switch console\nRack 4 uplink", candidate.Notes.Split('\n')[0] + "\n" + candidate.Notes.Split('\n')[1]);
+        Assert.Equal(SerialFlowControl.RtsCts, candidate.Serial!.FlowControl);
+        Assert.Contains("not imported: XON/XOFF", candidate.Notes);
+    }
+
+    [Fact]
     public void Parse_SerialAliasesAndUnsupportedPorts()
     {
         var alias = SecureCrtImporter.Parse(

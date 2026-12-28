@@ -467,13 +467,23 @@ public sealed class SerialTerminalSession : ITerminalBackend, IBreakSender
                 if (_flowControl == SerialFlowControl.DtrDsr)
                 {
                     // System.IO.Ports cannot wire DSR as a hardware handshake on Windows.
-                    // Pause the sender while DSR is low, waking every 10 ms to re-check.
-                    while (!port.DsrHolding && Volatile.Read(ref _closingPort) == 0 && !_lifecycle.IsStopped
-                        && !_stopSignal.Wait(10))
+                    // Check DSR before each small slice so a line that falls mid-buffer
+                    // stops the remainder instead of overrunning the device.
+                    for (var offset = 0; offset < bytes.Length;)
                     {
+                        while (!port.DsrHolding && Volatile.Read(ref _closingPort) == 0 && !_lifecycle.IsStopped
+                            && !_stopSignal.Wait(10))
+                        {
+                        }
+                        if (Volatile.Read(ref _closingPort) != 0 || _lifecycle.IsStopped)
+                            break;
+                        var count = Math.Min(16, bytes.Length - offset);
+                        port.Write(bytes, offset, count);
+                        offset += count;
                     }
                     if (Volatile.Read(ref _closingPort) != 0 || _lifecycle.IsStopped)
                         break;
+                    continue;
                 }
                 port.Write(bytes, 0, bytes.Length);
             }

@@ -18,6 +18,9 @@ public sealed class ConsoleFeaturesTests
         Assert.NotNull(TerminalSendString.Validate(@"\"));
         Assert.NotNull(TerminalSendString.Validate(@"\q"));
         Assert.Null(TerminalSendString.Validate(@"\r\n\x00\000\s\w"));
+        Assert.NotNull(TerminalSendString.Validate(@"\s", allowUsername: false));
+        Assert.NotNull(TerminalSendString.Validate(@"\w", allowSecret: false));
+        Assert.Null(TerminalSendString.Validate(@"\\s \w", allowUsername: false));
     }
 
     [Fact]
@@ -29,6 +32,7 @@ public sealed class ConsoleFeaturesTests
         Assert.Null(new AntiIdleSettings { Enabled = true, Mode = AntiIdleMode.NoOp }.Validate(SessionKind.Ssh));
         Assert.NotNull(new AntiIdleSettings { Enabled = true, IntervalSeconds = 0 }.Validate(SessionKind.Ssh));
         Assert.NotNull(new AntiIdleSettings { Enabled = true, Text = @"\x1" }.Validate(SessionKind.Ssh));
+        Assert.NotNull(new AntiIdleSettings { Enabled = true, Text = "" }.Validate(SessionKind.Ssh));
         Assert.Null(new AntiIdleSettings { Enabled = false, IntervalSeconds = 0, Text = @"\x1" }.Validate(SessionKind.Ssh));
     }
 
@@ -61,6 +65,44 @@ public sealed class ConsoleFeaturesTests
         runner.Receive("router>"u8);
         Assert.Equal(["\r", "admin\r", "s3cret\r", "dir\r"], sent);
         Assert.False(runner.IsActive);
+    }
+
+    [Fact]
+    public void LogonAutomationAcceptsInitialCarriageReturnWithoutActions()
+    {
+        var sent = new List<string>();
+        var runner = new LogonAutomation([], initialCarriageReturn: true,
+            bytes => sent.Add(Encoding.UTF8.GetString(bytes)));
+
+        runner.Start();
+        runner.Start();
+
+        Assert.Equal(["\r"], sent);
+        Assert.False(runner.IsActive);
+    }
+
+    [Fact]
+    public void LogonAutomationProcessesPromptBeforeApplyingBufferLimit()
+    {
+        var sent = new List<string>();
+        var runner = new LogonAutomation([new LogonAction { Expect = "Login:", Send = "admin" }],
+            initialCarriageReturn: false, bytes => sent.Add(Encoding.UTF8.GetString(bytes)));
+        runner.Start();
+
+        runner.Receive(Encoding.UTF8.GetBytes("Login:" + new string('x', 16384)));
+
+        Assert.Equal(["admin\r"], sent);
+        Assert.False(runner.IsActive);
+    }
+
+    [Fact]
+    public void LogonAutomationValidateRejectsMissingCredentials()
+    {
+        var action = new LogonAction { Expect = "Password:", Send = @"\w" };
+
+        Assert.NotNull(LogonAutomation.Validate([action], "admin", null));
+        Assert.Null(LogonAutomation.Validate([action], "admin", "secret"));
+        Assert.NotNull(LogonAutomation.Validate([new LogonAction { Send = @"\s" }], null, "secret"));
     }
 
     [Fact]
@@ -99,6 +141,9 @@ public sealed class ConsoleFeaturesTests
         Assert.Equal("B\x05"u8.ToArray(), second);
         Assert.Equal("ok"u8.ToArray(), answerback);
 
+        filter.Output("\x05\x05"u8, out var repeated);
+        Assert.Equal("okok"u8.ToArray(), repeated);
+
         var unchanged = new TerminalCompatibilityFilter(null).Output("raw"u8, out var none);
         Assert.Null(unchanged);
         Assert.Null(none);
@@ -119,5 +164,15 @@ public sealed class ConsoleFeaturesTests
         waiter.Feed("prompt: router"u8);
         waiter.Feed("#"u8);
         Assert.True(await wait);
+
+        // A prompt at the start of an oversized chunk must not be trimmed away first.
+        waiter.Reset();
+        waiter.Feed(Encoding.UTF8.GetBytes("router#" + new string('x', 8192)));
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
+
+        // Output arriving before the wait begins is remembered too.
+        waiter.Reset();
+        waiter.Feed("router#"u8);
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
     }
 }

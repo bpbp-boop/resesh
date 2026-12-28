@@ -85,8 +85,9 @@ and the git history.
   SOCKS5, SOCKS4 or HTTP proxy, or a local `ProxyCommand` program (`%h`/`%p`/`%r`; OpenSSH
   `ProxyCommand` imports). Local, remote and dynamic (SOCKS) port forwards saved per
   session and started with the connection, with a Tunnels dialog to add, stop and restart
-  them on a live tab; local and SOCKS forwards can filter source addresses and start a
-  local application after listening. OpenSSH `ProxyJump` and PuTTY proxy settings import;
+  them on a live tab; local and SOCKS forwards can filter source addresses, and local
+  forwards can start a local application after listening. OpenSSH `ProxyJump` and PuTTY
+  proxy settings import;
   bulk edit sets a jump host for many sessions.
 - **Console workflow** — SecureCRT serial sessions import with their line settings (including
   DTR/DSR). Per-session anti-idle (string or SSH/Telnet protocol NO-OP), ordered Logon

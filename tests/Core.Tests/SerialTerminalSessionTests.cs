@@ -175,6 +175,40 @@ public sealed class SerialTerminalSessionTests
     }
 
     [Fact]
+    public void DtrDsrPausesBetweenSlicesWhenDsrFallsMidWrite()
+    {
+        var first = new ManualResetEventSlim(false);
+        var second = new ManualResetEventSlim(false);
+        var total = 0;
+        FakeSerialPort port = null!;
+        port = new FakeSerialPort
+        {
+            OnWrite = chunk =>
+            {
+                total += chunk.Length;
+                if (total == 16)
+                {
+                    port.DsrHolding = false;
+                    first.Set();
+                }
+                else if (total == 32)
+                {
+                    second.Set();
+                }
+            },
+        };
+        using var session = new SerialTerminalSession((_, _) => port, _ => true);
+        session.Open(Target() with { FlowControl = SerialFlowControl.DtrDsr });
+
+        session.Write(Enumerable.Repeat((byte)'a', 32).ToArray());
+
+        Assert.True(first.Wait(TimeSpan.FromSeconds(2)));
+        Assert.False(second.Wait(TimeSpan.FromMilliseconds(150)));
+        port.DsrHolding = true;
+        Assert.True(second.Wait(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
     public void SimultaneousReadAndWriteFailure_ClosesPortBeforeRaisingClosedOnce()
     {
         var disposeStarted = new ManualResetEventSlim(false);

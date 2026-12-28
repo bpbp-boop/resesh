@@ -38,7 +38,11 @@ public sealed record AntiIdleSettings
                 return "Protocol NO-OP is available for SSH and Telnet only.";
             return null;
         }
-        return TerminalSendString.Validate(Text);
+        if (TerminalSendString.Validate(Text) is { } error)
+            return error;
+        return TerminalSendString.Decode(Text).Length == 0
+            ? "Enter text to send, or choose Protocol NO-OP."
+            : null;
     }
 }
 
@@ -81,17 +85,51 @@ public sealed record TerminalCompatibility
 /// <summary>Decoding for SecureCRT-style Send String values used by anti-idle and Logon Actions.</summary>
 public static class TerminalSendString
 {
-    public static string? Validate(string? text)
+    public static string? Validate(string? text, bool allowUsername = true, bool allowSecret = true)
     {
         try
         {
             Decode(text);
-            return null;
         }
         catch (FormatException exception)
         {
             return exception.Message;
         }
+        if (!allowUsername && UsesToken(text, 's'))
+            return "\\s needs a session username, which this session does not have.";
+        if (!allowSecret && UsesToken(text, 'w'))
+            return "\\w needs a session password, which this session does not have.";
+        return null;
+    }
+
+    /// <summary>True when <paramref name="text"/> contains an unescaped credential token
+    /// (not a literal backslash followed by the letter, hex, or octal escape).</summary>
+    private static bool UsesToken(string? text, char token)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] != '\\')
+                continue;
+            if (++index >= text.Length)
+                return false;
+            var escape = text[index];
+            if (escape == token)
+                return true;
+            if (escape is 'x' or 'X')
+                index += 2;
+            else if (escape is >= '0' and <= '7')
+            {
+                var digits = 0;
+                while (digits < 2 && index + 1 < text.Length && text[index + 1] is >= '0' and <= '7')
+                {
+                    index++;
+                    digits++;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>Decodes backslash escapes and credential tokens. \s is the username and \w

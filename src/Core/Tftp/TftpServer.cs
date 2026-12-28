@@ -151,6 +151,12 @@ public sealed class TftpServer : IDisposable
     private async Task ServeReadAsync(string path, string fileName, IPEndPoint client,
         TransferOptions options, CancellationToken cancellationToken)
     {
+        if (!TryResolvePath(fileName, out _))
+        {
+            await SendErrorOnNewSocketAsync(client, ErrAccess, "Access violation.", cancellationToken);
+            Log("download", fileName, client, 0, false, "path refused");
+            return;
+        }
         if (!File.Exists(path))
         {
             await SendErrorOnNewSocketAsync(client, ErrNotFound, "File not found.", cancellationToken);
@@ -159,8 +165,8 @@ public sealed class TftpServer : IDisposable
         }
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
         using var transfer = CreateTransferSocket();
-        var acknowledged = await NegotiateAsync(transfer, client, options, file.Length, isWrite: false, cancellationToken);
-        if (!acknowledged)
+        var negotiation = await NegotiateAsync(transfer, client, options, file.Length, isWrite: false, cancellationToken);
+        if (!negotiation.Accepted)
             return;
         var blockSize = options.BlockSize;
         var data = new byte[blockSize];
@@ -191,6 +197,12 @@ public sealed class TftpServer : IDisposable
     private async Task ServeWriteAsync(string path, string fileName, IPEndPoint client,
         TransferOptions options, CancellationToken cancellationToken)
     {
+        if (!TryResolvePath(fileName, out _))
+        {
+            await SendErrorOnNewSocketAsync(client, ErrAccess, "Access violation.", cancellationToken);
+            Log("upload", fileName, client, 0, false, "path refused");
+            return;
+        }
         if (!_options.AllowUpload)
         {
             await SendErrorOnNewSocketAsync(client, ErrAccess, "Uploads are disabled.", cancellationToken);
@@ -216,9 +228,10 @@ public sealed class TftpServer : IDisposable
         try
         {
             file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
-            var negotiated = await NegotiateAsync(transfer, client, options, options.TransmitSize, isWrite: true, cancellationToken);
-            if (!negotiated)
+            var negotiation = await NegotiateAsync(transfer, client, options, options.TransmitSize, isWrite: true, cancellationToken);
+            if (!negotiation.Accepted)
                 return;
+            var initialResponse = negotiation.Response ?? AckPacket(0);
             var blockSize = options.BlockSize;
             var buffer = new byte[65536];
             var expected = (ushort)1;
@@ -229,23 +242,20 @@ public sealed class TftpServer : IDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                SocketReceiveFromResult result;
-                try
-                {
-                    result = await transfer.ReceiveFromAsync(buffer, SocketFlags.None, client, cancellationToken)
-                        .AsTask().WaitAsync(TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
-                    retries = 0;
-                }
-                catch (TimeoutException)
+                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client, options.TimeoutSeconds, cancellationToken);
+                if (received is null)
                 {
                     if (++retries > _options.MaxRetries)
                     {
                         Log("upload", fileName, client, receivedTotal, false, "timeout");
                         return;
                     }
-                    await SendAckAsync(transfer, client, lastAck, cancellationToken);
+                    var retryResponse = expected == 1 ? initialResponse : AckPacket(lastAck);
+                    await SendAsync(transfer, retryResponse, client, cancellationToken);
                     continue;
                 }
+                retries = 0;
+                var result = received.Value;
                 if (result.RemoteEndPoint is not IPEndPoint remote)
                     continue;
                 if (!remote.Equals(client))
@@ -291,6 +301,8 @@ public sealed class TftpServer : IDisposable
                 Log("upload", fileName, client, receivedTotal, false, "file exists");
                 return;
             }
+            if (!IsContainedWithoutReparse(path))
+                throw new IOException("Access violation.");
             File.Move(temporary, path, _options.AllowOverwrite);
             await SendAckAsync(transfer, client, finalBlock, cancellationToken);
             Log("upload", fileName, client, receivedTotal, true);
@@ -308,15 +320,17 @@ public sealed class TftpServer : IDisposable
         }
     }
 
-    private async Task<bool> NegotiateAsync(Socket transfer, IPEndPoint client, TransferOptions options,
+    private async Task<Negotiation> NegotiateAsync(Socket transfer, IPEndPoint client, TransferOptions options,
         long size, bool isWrite, CancellationToken cancellationToken)
     {
         var hasOack = options.BlockSizeRequested || options.TimeoutRequested || options.TransmitSizeRequested;
         if (!hasOack)
         {
-            if (isWrite)
-                await SendAckAsync(transfer, client, 0, cancellationToken);
-            return true;
+            if (!isWrite)
+                return new Negotiation(true, null);
+            var ack = AckPacket(0);
+            await SendAsync(transfer, ack, client, cancellationToken);
+            return new Negotiation(true, ack);
         }
         var response = new List<byte> { 0, OpOack };
         if (options.BlockSizeRequested)
@@ -325,31 +339,30 @@ public sealed class TftpServer : IDisposable
             AddOption(response, "timeout", options.TimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (options.TransmitSizeRequested)
             AddOption(response, "tsize", (isWrite ? options.TransmitSize : size).ToString(System.Globalization.CultureInfo.InvariantCulture));
-        await SendAsync(transfer, [.. response], client, cancellationToken);
+        var responseBytes = response.ToArray();
+        await SendAsync(transfer, responseBytes, client, cancellationToken);
         if (isWrite)
-            return true;
+            return new Negotiation(true, responseBytes);
         // RRQ waits for ACK of block 0 after OACK.
         var buffer = new byte[1024];
         for (var attempt = 0; attempt <= _options.MaxRetries; attempt++)
         {
-            try
+            var received = await ReceiveWithTimeoutAsync(transfer, buffer, client, options.TimeoutSeconds, cancellationToken);
+            if (received is null)
             {
-                var result = await transfer.ReceiveFromAsync(buffer, SocketFlags.None, client, cancellationToken)
-                    .AsTask().WaitAsync(TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
-                if (result.ReceivedBytes < 4 || result.RemoteEndPoint is not IPEndPoint remote || !remote.Equals(client))
-                    continue;
-                var opcode = BinaryPrimitives.ReadUInt16BigEndian(buffer);
-                if (opcode == OpError)
-                    return false;
-                if (opcode == OpAck && BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2)) == 0)
-                    return true;
+                await SendAsync(transfer, responseBytes, client, cancellationToken);
+                continue;
             }
-            catch (TimeoutException)
-            {
-                await SendAsync(transfer, [.. response], client, cancellationToken);
-            }
+            var result = received.Value;
+            if (result.ReceivedBytes < 4 || result.RemoteEndPoint is not IPEndPoint remote || !remote.Equals(client))
+                continue;
+            var opcode = BinaryPrimitives.ReadUInt16BigEndian(buffer);
+            if (opcode == OpError)
+                return new Negotiation(false, null);
+            if (opcode == OpAck && BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2)) == 0)
+                return new Negotiation(true, null);
         }
-        return false;
+        return new Negotiation(false, null);
     }
 
     private async Task<bool> SendDataAndWaitForAckAsync(Socket transfer, IPEndPoint client, byte[] packet,
@@ -361,16 +374,10 @@ public sealed class TftpServer : IDisposable
             await SendAsync(transfer, packet, client, cancellationToken);
             while (true)
             {
-                SocketReceiveFromResult result;
-                try
-                {
-                    result = await transfer.ReceiveFromAsync(buffer, SocketFlags.None, client, cancellationToken)
-                        .AsTask().WaitAsync(TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
-                }
-                catch (TimeoutException)
-                {
+                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client, options.TimeoutSeconds, cancellationToken);
+                if (received is null)
                     break;
-                }
+                var result = received.Value;
                 if (result.ReceivedBytes < 4 || result.RemoteEndPoint is not IPEndPoint remote)
                     continue;
                 if (!remote.Equals(client))
@@ -393,12 +400,33 @@ public sealed class TftpServer : IDisposable
         return false;
     }
 
-    private async Task SendAckAsync(Socket socket, IPEndPoint client, ushort block, CancellationToken cancellationToken)
+    private async Task SendAckAsync(Socket socket, IPEndPoint client, ushort block, CancellationToken cancellationToken) =>
+        await SendAsync(socket, AckPacket(block), client, cancellationToken);
+
+    private static byte[] AckPacket(ushort block)
     {
-        Span<byte> packet = stackalloc byte[4];
+        var packet = new byte[4];
         BinaryPrimitives.WriteUInt16BigEndian(packet, OpAck);
-        BinaryPrimitives.WriteUInt16BigEndian(packet[2..], block);
-        await SendAsync(socket, packet.ToArray(), client, cancellationToken);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), block);
+        return packet;
+    }
+
+    /// <summary>Receives one datagram with a per-attempt timeout token. The timed-out receive
+    /// is cancelled and settled before the caller retries, so no old wait can steal a retransmit.</summary>
+    private static async Task<SocketReceiveFromResult?> ReceiveWithTimeoutAsync(Socket socket, Memory<byte> buffer,
+        EndPoint remote, int timeoutSeconds, CancellationToken cancellationToken)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attempt.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        try
+        {
+            var result = await socket.ReceiveFromAsync(buffer, SocketFlags.None, remote, attempt.Token);
+            return result;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private static async Task SendAsync(Socket socket, byte[] packet, IPEndPoint endpoint, CancellationToken cancellationToken) =>
@@ -505,8 +533,38 @@ public sealed class TftpServer : IDisposable
         var candidate = Path.GetFullPath(Path.Combine(_root, string.Join(Path.DirectorySeparatorChar, parts)));
         if (!candidate.StartsWith(_rootWithSeparator, StringComparison.OrdinalIgnoreCase))
             return false;
+        if (!IsContainedWithoutReparse(candidate))
+            return false;
         path = candidate;
         return true;
+    }
+
+    /// <summary>Lexical containment is not enough: a junction or symlink below the root can
+    /// redirect an open or a temporary file outside it. Reject any reparse-point component
+    /// on the path from the root to the target.</summary>
+    private bool IsContainedWithoutReparse(string candidate)
+    {
+        try
+        {
+            if (!candidate.StartsWith(_rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+                return false;
+            var relative = candidate[_rootWithSeparator.Length..];
+            var current = _root;
+            foreach (var part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                         StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                if (!File.Exists(current) && !Directory.Exists(current))
+                    continue;
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    return false;
+            }
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static void AddOption(List<byte> packet, string name, string value)
@@ -519,22 +577,37 @@ public sealed class TftpServer : IDisposable
 
     private void Log(string operation, string fileName, IPEndPoint client, long bytes, bool success, string? detail = null)
     {
-        var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} {client.Address}:{client.Port} {operation} {fileName} {bytes} bytes {(success ? "ok" : "failed")}"
+        var safeName = EscapeForLog(fileName);
+        var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} {client.Address}:{client.Port} {operation} {safeName} {bytes} bytes {(success ? "ok" : "failed")}"
             + (detail is null ? "" : $" ({detail})");
         lock (_logGate)
         {
-            _log?.Invoke(line);
-            if (string.IsNullOrWhiteSpace(_options.LogPath))
-                return;
-            try
+            if (!string.IsNullOrWhiteSpace(_options.LogPath))
             {
-                var directory = Path.GetDirectoryName(_options.LogPath);
-                if (!string.IsNullOrEmpty(directory))
-                    Directory.CreateDirectory(directory);
-                File.AppendAllText(_options.LogPath, line + Environment.NewLine);
+                try
+                {
+                    var directory = Path.GetDirectoryName(_options.LogPath);
+                    if (!string.IsNullOrEmpty(directory))
+                        Directory.CreateDirectory(directory);
+                    File.AppendAllText(_options.LogPath, line + Environment.NewLine);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            _log?.Invoke(line);
         }
+    }
+
+    private static string EscapeForLog(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (c is '\r' or '\n' or '\t' || char.IsControl(c))
+                builder.Append($"\\x{(int)c:X2}");
+            else
+                builder.Append(c);
+        }
+        return builder.ToString();
     }
 
     public void Stop()
@@ -548,6 +621,8 @@ public sealed class TftpServer : IDisposable
     }
 
     public void Dispose() => Stop();
+
+    private sealed record Negotiation(bool Accepted, byte[]? Response);
 
     private sealed class TransferOptions
     {

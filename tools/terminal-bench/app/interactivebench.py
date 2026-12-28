@@ -303,9 +303,17 @@ def launch_background(exe: Path, data_dir: Path, frame_dir: Path) -> tuple[subpr
         env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    hwnd = find_window(proc.pid)
-    set_background_size(hwnd, 1280, 800)
-    return proc, hwnd
+    try:
+        hwnd = find_window(proc.pid)
+        set_background_size(hwnd, 1280, 800)
+        return proc, hwnd
+    except BaseException:
+        proc.kill()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
 
 
 def extract_frame_metrics(frame_dir: Path) -> dict[str, float]:

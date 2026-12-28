@@ -21,6 +21,14 @@ public sealed class PastePlanTests
     public void LineBreaks_CountsEachStyleOnce() =>
         Assert.Equal(3, PastePlan.LineBreaks("a\r\nb\rc\nd"));
 
+    [Theory]
+    [InlineData("one\ntwo", true)]
+    [InlineData("one\ntwo\nthree", true)]
+    [InlineData("one\n", false)]
+    [InlineData("one", false)]
+    public void PromptPacingNeedsContentAfterALineBreak(string text, bool expected) =>
+        Assert.Equal(expected, PastePlan.HasLineBreakBeforeContent(text));
+
     [Fact]
     public void LineDelay_SendsWholeLinesEndingInCarriageReturn()
     {
@@ -85,6 +93,38 @@ public sealed class PastePlanTests
         await send;
 
         Assert.Single(written);
+    }
+
+    [Fact]
+    public async Task SendAsync_WaitsAfterEveryLineBeforeLaterContent()
+    {
+        var waits = 0;
+        await PastePlan.SendAsync(PastePlan.Chunks("one\ntwo\nthree", 0, 0), _ => { },
+            waitAfterLine: _ =>
+            {
+                waits++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(2, waits);
+
+        var single = 0;
+        await PastePlan.SendAsync(PastePlan.Chunks("one\ntwo", 0, 0), _ => { },
+            waitAfterLine: _ =>
+            {
+                single++;
+                return Task.CompletedTask;
+            });
+        Assert.Equal(1, single);
+
+        var trailing = 0;
+        await PastePlan.SendAsync(PastePlan.Chunks("one\n", 0, 0), _ => { },
+            waitAfterLine: _ =>
+            {
+                trailing++;
+                return Task.CompletedTask;
+            });
+        Assert.Equal(0, trailing);
     }
 
     [Fact]

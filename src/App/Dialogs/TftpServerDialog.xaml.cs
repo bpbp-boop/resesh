@@ -10,6 +10,7 @@ namespace Resesh.App.Dialogs;
 public sealed partial class TftpServerDialog : ContentDialog
 {
     private static readonly Guid FolderPickerClientId = new("0c40f3b6-1d48-4b8b-9a39-7b64309d3e91");
+    private const int MaxLogCharacters = 24_000;
     private TftpServer? _server;
     private bool _closed;
 
@@ -84,8 +85,20 @@ public sealed partial class TftpServerDialog : ContentDialog
             return;
         }
         _server = server;
+        SetConfigurationEnabled(false);
         StartStopButton.Content = "Stop";
         ShowStatus($"Listening on {address}:{server.Port}.", error: false);
+    }
+
+    private void SetConfigurationEnabled(bool enabled)
+    {
+        RootFolderBox.IsEnabled = enabled;
+        BrowseButton.IsEnabled = enabled;
+        BindAddressBox.IsEnabled = enabled;
+        PortBox.IsEnabled = enabled;
+        AllowUploadToggle.IsEnabled = enabled;
+        AllowOverwriteToggle.IsEnabled = enabled;
+        LogPathBox.IsEnabled = enabled;
     }
 
     private void AppendLog(string line)
@@ -96,10 +109,16 @@ public sealed partial class TftpServerDialog : ContentDialog
         {
             if (_closed)
                 return;
-            var text = LogBox.Text;
-            if (text.Length > 24_000)
-                text = text[(text.IndexOf('\n') + 1)..];
-            LogBox.Text = text + line + Environment.NewLine;
+            var text = LogBox.Text + line + Environment.NewLine;
+            if (text.Length > MaxLogCharacters)
+            {
+                var cut = text.Length - MaxLogCharacters;
+                var newline = text.IndexOf('\n', cut);
+                text = newline >= 0 && newline + 1 < text.Length
+                    ? text[(newline + 1)..]
+                    : text[^MaxLogCharacters..];
+            }
+            LogBox.Text = text;
             LogBox.Select(LogBox.Text.Length, 0);
         });
     }
@@ -116,6 +135,7 @@ public sealed partial class TftpServerDialog : ContentDialog
         var server = _server;
         _server = null;
         StartStopButton.Content = "Start";
+        SetConfigurationEnabled(true);
         server?.Dispose();
         ShowStatus("Stopped.", error: false);
     }

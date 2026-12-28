@@ -153,11 +153,13 @@ public static class SecureCrtImporter
         var xonFlow = false;
         var dsrFlow = false;
         var dtrFlow = 0;
+        var hasMultilineDescription = false;
         var ports = new Dictionary<string, int>();
+        var lines = iniContent.Split('\n');
 
-        foreach (var rawLine in iniContent.Split('\n'))
+        for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
         {
-            var line = rawLine.TrimEnd('\r').Trim();
+            var line = lines[lineIndex].TrimEnd('\r').Trim();
             if (!TryParseLine(line, out var kind, out var key, out var value))
                 continue;
 
@@ -168,10 +170,21 @@ public static class SecureCrtImporter
                     case "Hostname": host = value; break;
                     case "Username": username = value; break;
                     case "Protocol Name": protocol = value.Trim().ToUpperInvariant(); break;
-                    case "Description": description = value.Trim(); break;
+                    case "Description" when !hasMultilineDescription: description = value.Trim(); break;
                     case "Com Port": serialPort = value.Trim(); break;
                     case "Name Of Pipe": pipeName = value.Trim(); break;
                 }
+            }
+            else if (kind == 'Z' && key == "Description")
+            {
+                // Real session files store nonempty descriptions as Z:"Description"=<count>
+                // followed by that many indented lines; 00000000 means no description.
+                var count = TryParseDHex(value, out var parsedCount) ? Math.Max(0, parsedCount) : 0;
+                var parts = new List<string>(count);
+                for (var part = 0; part < count && lineIndex + 1 < lines.Length; part++)
+                    parts.Add(lines[++lineIndex].TrimEnd('\r').Trim());
+                description = string.Join('\n', parts);
+                hasMultilineDescription = true;
             }
             else if (kind == 'D')
             {
@@ -216,6 +229,36 @@ public static class SecureCrtImporter
             ? ParseSerial(serialPort ?? pipeName, serialPort is not null, baudRate, dataBits, parity, stopBits,
                 ctsFlow, rtsFlow, xonFlow, dsrFlow, dtrFlow)
             : null;
+        if (serial is not null)
+        {
+            // SecureCRT lets RTS/CTS, DTR/DSR and XON/XOFF be enabled together; resesh's
+            // single flow-control mode keeps one in a fixed precedence. Tell the user what
+            // was dropped rather than silently narrowing the session.
+            var dropped = new List<string>();
+            var rts = ctsFlow || rtsFlow == 2;
+            var dtr = dsrFlow || dtrFlow == 2;
+            if (rts)
+            {
+                if (dtr) dropped.Add("DTR/DSR");
+                if (xonFlow) dropped.Add("XON/XOFF");
+            }
+            else if (dtr && xonFlow)
+            {
+                dropped.Add("XON/XOFF");
+            }
+            if (dropped.Count > 0)
+            {
+                var kept = serial.FlowControl switch
+                {
+                    SerialFlowControl.RtsCts => "RTS/CTS",
+                    SerialFlowControl.DtrDsr => "DTR/DSR",
+                    SerialFlowControl.XonXoff => "XON/XOFF",
+                    _ => "none",
+                };
+                var note = $"Flow control: kept {kept}; not imported: {string.Join(", ", dropped)}.";
+                description = string.IsNullOrEmpty(description) ? note : description + "\n" + note;
+            }
+        }
 
         return new ImportCandidate
         {

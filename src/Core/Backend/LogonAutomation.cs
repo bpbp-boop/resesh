@@ -38,13 +38,30 @@ public sealed class LogonAutomation
     /// <summary>The index of the action currently waiting, for status and tests.</summary>
     public int NextAction => _index;
 
+    /// <summary>Validates every action against the credentials this connection can supply,
+    /// so a missing token is reported before the connection starts typing.</summary>
+    public static string? Validate(IReadOnlyList<LogonAction> actions, string? username, string? secret)
+    {
+        for (var index = 0; index < actions.Count; index++)
+        {
+            var action = actions[index];
+            var allowUsername = !string.IsNullOrEmpty(username);
+            var allowSecret = !string.IsNullOrEmpty(secret);
+            if (TerminalSendString.Validate(action.Expect, allowUsername, allowSecret) is { } expectError)
+                return $"Logon action {index + 1} (expect): {expectError}";
+            if (TerminalSendString.Validate(action.Send, allowUsername, allowSecret) is { } sendError)
+                return $"Logon action {index + 1} (send): {sendError}";
+        }
+        return null;
+    }
+
     /// <summary>Starts the script: optionally sends one CR, then runs leading actions with
     /// an empty Expect string.</summary>
     public void Start()
     {
         lock (_gate)
         {
-            if (_started || _actions.Count == 0)
+            if (_started)
                 return;
             _started = true;
             if (_initialCarriageReturn)
@@ -65,11 +82,28 @@ public sealed class LogonAutomation
             if (!IsActive)
                 return;
             _pending.AddRange(data);
-            if (_pending.Count > MaxPending)
-                _pending.RemoveRange(0, _pending.Count - MaxPending);
             if (_started)
                 Advance();
+            if (_pending.Count > MaxPending && !HasPendingMatchBeforeStart())
+                _pending.RemoveRange(0, _pending.Count - MaxPending);
         }
+    }
+
+    private bool HasPendingMatchBeforeStart()
+    {
+        if (_started || _index >= _actions.Count)
+            return false;
+        var action = _actions[_index];
+        byte[] expectation;
+        try
+        {
+            expectation = TerminalSendString.Decode(action.Expect);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+        return expectation.Length > 0 && Find(expectation) >= 0;
     }
 
     private void Advance()

@@ -1,6 +1,7 @@
 using Microsoft.UI.Dispatching;
 using Resesh.App.ViewModels;
 using Resesh.Core.Backend;
+using Resesh.Core.Input;
 using Resesh.Core.Models;
 using Resesh.Terminal;
 
@@ -10,16 +11,44 @@ namespace Resesh.App.Terminal;
 /// byte translations, Logon Actions, and anti-idle.</summary>
 public sealed partial class TerminalTabView
 {
-    private TerminalCompatibilityFilter _compatibility = new(null);
-    private LogonAutomation? _logon;
+    private volatile ConsoleConnection? _console;
     private DispatcherQueueTimer? _antiIdleTimer;
     private long _lastActivityTicks;
+
+    /// <summary>Per-connection state; replaced before a new connection can produce output so
+    /// replies and filters never cross a reconnect.</summary>
+    private sealed class ConsoleConnection(TerminalCompatibilityFilter compatibility)
+    {
+        public readonly object Gate = new();
+        public TerminalCompatibilityFilter Compatibility { get; } = compatibility;
+        public LogonAutomation? Logon { get; set; }
+        public PastePromptWaiter? PromptWaiter { get; set; }
+        public Action<byte[]> Write { get; set; } = _ => { };
+
+        public void Clear()
+        {
+            lock (Gate)
+            {
+                Logon = null;
+                PromptWaiter = null;
+                Write = _ => { };
+            }
+        }
+
+        public void ClearLogon()
+        {
+            lock (Gate)
+                Logon = null;
+        }
+    }
+
+    private bool IgnoreTitleChanges => _console is { } console && console.Compatibility.IgnoreTitleChanges;
 
     private void PrepareConsoleConnection()
     {
         _antiIdleTimer?.Stop();
-        _logon = null;
-        _compatibility = new TerminalCompatibilityFilter(Session.Compatibility);
+        _console?.Clear();
+        _console = new ConsoleConnection(new TerminalCompatibilityFilter(Session.Compatibility));
         _lastActivityTicks = Environment.TickCount64;
     }
 
@@ -27,23 +56,69 @@ public sealed partial class TerminalTabView
     /// output produced while the shell starts is not missed.</summary>
     private void CreateLogonAutomation(Session target, string? secret)
     {
-        _logon = target.LogonActions is { Count: > 0 } actions
-            ? new LogonAutomation(
-                actions,
-                target.LogonSendInitialCarriageReturn,
-                bytes => _transport.Write(bytes),
-                target.Username,
-                secret)
-            : null;
+        var console = _console;
+        if (console is null)
+            return;
+        var actions = target.LogonActions ?? [];
+        if (actions.Count == 0 && !target.LogonSendInitialCarriageReturn)
+        {
+            console.ClearLogon();
+            return;
+        }
+        if (LogonAutomation.Validate(actions, target.Username, secret) is { } error)
+        {
+            console.ClearLogon();
+            ScheduleConsoleNotice(error);
+            return;
+        }
+        var runner = new LogonAutomation(
+            actions,
+            target.LogonSendInitialCarriageReturn,
+            bytes => console.Write(bytes),
+            target.Username,
+            secret);
+        lock (console.Gate)
+            console.Logon = runner;
+    }
+
+    private void ScheduleConsoleNotice(string message)
+    {
+        DispatcherQueue.TryPost(() =>
+        {
+            if (!_disposed)
+                _terminal.WriteNotice(message);
+        });
     }
 
     /// <summary>Called once a connection has been adopted: starts Logon Actions (after any
     /// initial CR) and arms anti-idle if the session asks for it.</summary>
     private void StartConsoleFeatures()
     {
-        _logon?.Start();
+        if (_console is { } console)
+        {
+            LogonAutomation? logon;
+            lock (console.Gate)
+                logon = console.Logon;
+            logon?.Start();
+        }
         _lastActivityTicks = Environment.TickCount64;
         UpdateAntiIdle();
+    }
+
+    private void ClearConsoleLogon() => _console?.ClearLogon();
+
+    private static void WriteToConnection(TerminalConnectionLifetime connection, ITerminalBackend backend, byte[] data)
+    {
+        if (data.Length == 0 || connection.Token.IsCancellationRequested)
+            return;
+        try
+        {
+            backend.Write(data);
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException or IOException or InvalidOperationException
+            or System.Net.Sockets.SocketException)
+        {
+        }
     }
 
     private void NoteUserActivity() => _lastActivityTicks = Environment.TickCount64;
@@ -97,8 +172,8 @@ public sealed partial class TerminalTabView
                 try
                 {
                     var payload = TerminalSendString.Decode(settings.Text);
-                    if (payload.Length > 0)
-                        _transport.Write(payload);
+                    if (payload.Length > 0 && _console is { } console)
+                        console.Write(payload);
                 }
                 catch (FormatException)
                 {

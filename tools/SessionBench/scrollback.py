@@ -92,8 +92,9 @@ def run(directory, server, clients, exe, tabs, seconds, collect_frame_stats):
             time.sleep(max(0, begin[0] + (tick + 1) * .05 - time.perf_counter()))
             if tick % 20 == 19:
                 report()
-        end_output = last
-        mean_cpu = round((end_output[1] - begin[1]) / (end_output[0] - begin[0]), 3)
+        end_output = sample(proc)
+        elapsed = max(end_output[0] - begin[0], 1e-9)
+        mean_cpu = round((end_output[1] - begin[1]) / elapsed, 3)
         print('Mean output CPU cores', mean_cpu)
         for client in clients:
             client.sendall(b'end of sample\r\nadmin@mx# ')
