@@ -103,6 +103,23 @@ public sealed class ConsoleFeaturesTests
         Assert.NotNull(LogonAutomation.Validate([action], "admin", null));
         Assert.Null(LogonAutomation.Validate([action], "admin", "secret"));
         Assert.NotNull(LogonAutomation.Validate([new LogonAction { Send = @"\s" }], null, "secret"));
+        Assert.NotNull(LogonAutomation.Validate([new LogonAction { Expect = @"\w", Send = "x" }], "admin", "secret"));
+    }
+
+    [Fact]
+    public void LogonAutomationPreservesEarlyPromptAfterLeadingEmptyExpectation()
+    {
+        var sent = new List<string>();
+        var runner = new LogonAutomation(
+            [new LogonAction { Send = "enable" }, new LogonAction { Expect = "Password:", Send = "secret" }],
+            initialCarriageReturn: false,
+            bytes => sent.Add(Encoding.UTF8.GetString(bytes)));
+
+        runner.Receive(Encoding.UTF8.GetBytes("Password:" + new string('x', 16384)));
+        runner.Start();
+
+        Assert.Equal(["enable\r", "secret\r"], sent);
+        Assert.False(runner.IsActive);
     }
 
     [Fact]

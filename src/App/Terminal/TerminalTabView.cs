@@ -771,7 +771,10 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         _transport.Follow(backend);
         var console = _console ??= new ConsoleConnection(new TerminalCompatibilityFilter(target.Compatibility));
         console.Write = bytes => WriteToConnection(connection, backend, bytes);
-        _commits.Begin(target, jumps, connection.Token);
+        // SSH and jumped telnet wait for their resolved logins before binding commit state.
+        if (target.Kind is SessionKind.Local or SessionKind.Serial
+            || (target.Kind == SessionKind.Telnet && jumps.Count == 0))
+            _commits.Begin(target, jumps, connection.Token);
         SyncCommitClock();
         backend.OutputReceived += data =>
         {
@@ -870,8 +873,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             if (isReconnect)
                 _terminal.WriteDivider(); // restart-in-place: scrollback preserved
 
+            var target = Session;
             var local = new LocalTerminalSession();
-            FollowOutput(local, connection, Session, []);
+            FollowOutput(local, connection, target, []);
             local.Exited += code => DispatcherQueue.TryPost(() =>
             {
                 if (ConnectionEnded(connection, exited: true, exitCode: code))
@@ -881,14 +885,14 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             var cols = _terminal.Columns;
             var rows = _terminal.Rows;
             _transport.Size = BackendSize(cols, rows); // ConPTY has no pixel size to send
-            await connection.StartAsync(local, () => local.Start(Session, cols, rows));
+            await connection.StartAsync(local, () => local.Start(target, cols, rows));
             connection.Token.ThrowIfCancellationRequested();
             if (local.ShellIntegrationMessage is { } integrationMessage)
                 _terminal.WriteNotice(integrationMessage);
 
             _transport.Adopt(local);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
-            _tab.MarkConnected(summary: $"pid {local.ProcessId}");
+            _tab.MarkConnected(target, summary: $"pid {local.ProcessId}");
             _terminal.NotifyConnected();
             _localAgents.Start();
         }
@@ -951,6 +955,11 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                     {
                         var login = ResolveJumpLoginBlocking(hop, jumps, jumpSessions, connection.Token);
                         credentialDeclined = login is null;
+                        if (login is not null && jumps.Count == jumpSessions.Count)
+                        {
+                            _commits.Begin(target, jumps.Select(jump => jump.Session).ToList(), connection.Token);
+                            DispatcherQueue.TryPost(SyncCommitClock);
+                        }
                         return login;
                     });
                 // TCP keepalive on telnet's socket only reaches the loopback forward, so a
@@ -978,10 +987,9 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                 ConnectFailed(connection, $"Connection lost: {jumpLost}");
                 return;
             }
-            _commits.Begin(target, jumps.Select(jump => jump.Session).ToList(), connection.Token);
             _transport.Adopt(telnet);
             ResizeBackend(_terminal.Columns, _terminal.Rows);
-            _tab.MarkConnected(summary: jumpSessions.Count == 0
+            _tab.MarkConnected(target, summary: jumpSessions.Count == 0
                 ? $"telnet • {telnet.RemoteEndPoint} • unencrypted"
                 : $"telnet • {target.Host}:{SessionEndpoint.EffectivePort(target)} via {jumpSessions[^1].Name} • unencrypted past the jump host");
             _terminal.NotifyConnected();
@@ -1050,6 +1058,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
                         CreateLogonAutomation(resolved.Session,
                             resolved.SecretIsKeyPassphrase ? null : resolved.Secret);
                         _commits.Begin(resolved.Session, jumps.Select(jump => jump.Session).ToList(), connection.Token);
+                        SyncCommitClock();
                         _terminal.WriteNotice(
                             $"Connecting to {resolved.Session.Username}@{target.Host}:{SessionEndpoint.EffectivePort(target)}{RouteDescription(target)} …");
                         return new SshHop(resolved.Session, resolved.Secret, proxyPassword, resolved.PrivateKeyPath);

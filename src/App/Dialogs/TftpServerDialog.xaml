@@ -13,7 +13,7 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="Body" Spacing="12" Width="540" Padding="0,0,12,0">
-            <TextBlock Text="Serves one folder to devices that transfer configs and firmware over TFTP." TextWrapping="Wrap" />
+            <TextBlock Text="Serves files from one folder (and its subfolders) to devices using TFTP." TextWrapping="Wrap" />
 
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>

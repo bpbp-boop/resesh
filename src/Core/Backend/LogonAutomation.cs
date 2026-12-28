@@ -47,7 +47,7 @@ public sealed class LogonAutomation
             var action = actions[index];
             var allowUsername = !string.IsNullOrEmpty(username);
             var allowSecret = !string.IsNullOrEmpty(secret);
-            if (TerminalSendString.Validate(action.Expect, allowUsername, allowSecret) is { } expectError)
+            if (TerminalSendString.Validate(action.Expect, allowUsername: false, allowSecret: false) is { } expectError)
                 return $"Logon action {index + 1} (expect): {expectError}";
             if (TerminalSendString.Validate(action.Send, allowUsername, allowSecret) is { } sendError)
                 return $"Logon action {index + 1} (send): {sendError}";
@@ -84,26 +84,40 @@ public sealed class LogonAutomation
             _pending.AddRange(data);
             if (_started)
                 Advance();
-            if (_pending.Count > MaxPending && !HasPendingMatchBeforeStart())
+            if (_pending.Count > MaxPending && !TrimBeforeStart())
                 _pending.RemoveRange(0, _pending.Count - MaxPending);
         }
     }
 
-    private bool HasPendingMatchBeforeStart()
+    /// <summary>Before Start, keep the first non-empty expectation intact while bounding
+    /// unmatched data. Leading empty-Expect actions do not hide the following prompt.</summary>
+    private bool TrimBeforeStart()
     {
-        if (_started || _index >= _actions.Count)
+        if (_started)
             return false;
-        var action = _actions[_index];
-        byte[] expectation;
-        try
+        for (var actionIndex = _index; actionIndex < _actions.Count; actionIndex++)
         {
-            expectation = TerminalSendString.Decode(action.Expect);
+            byte[] expectation;
+            try
+            {
+                expectation = TerminalSendString.Decode(_actions[actionIndex].Expect);
+            }
+            catch (FormatException)
+            {
+                continue;
+            }
+            if (expectation.Length == 0)
+                continue;
+            var match = Find(expectation);
+            if (match < 0)
+                return false;
+            if (match > 0)
+                _pending.RemoveRange(0, match);
+            if (_pending.Count > MaxPending)
+                _pending.RemoveRange(MaxPending, _pending.Count - MaxPending);
+            return true;
         }
-        catch (FormatException)
-        {
-            return false;
-        }
-        return expectation.Length > 0 && Find(expectation) >= 0;
+        return false;
     }
 
     private void Advance()

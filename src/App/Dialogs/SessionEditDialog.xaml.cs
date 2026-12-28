@@ -529,7 +529,7 @@ public sealed partial class SessionEditDialog : ContentDialog
     private void LogonAdd_Click(object sender, RoutedEventArgs e)
     {
         var allowCredentials = !IsTelnet && !IsSerial;
-        if (TerminalSendString.Validate(LogonExpectBox.Text, allowCredentials, allowCredentials) is { } expectInvalid)
+        if (TerminalSendString.Validate(LogonExpectBox.Text, allowUsername: false, allowSecret: false) is { } expectInvalid)
         {
             SetFieldError(LogonExpectBox, LogonError, expectInvalid);
             return;
@@ -557,12 +557,14 @@ public sealed partial class SessionEditDialog : ContentDialog
     private void RenderLogonActions()
     {
         LogonActionList.Children.Clear();
-        foreach (var action in _logonActions)
+        for (var index = 0; index < _logonActions.Count; index++)
         {
+            var action = _logonActions[index];
+            var removeIndex = index;
             var sent = action.Hidden ? new string('•', Math.Max(4, action.Send.Length)) : action.Send;
             LogonActionList.Children.Add(TunnelForm.Row($"\"{action.Expect}\"  →  {sent}", "Remove", () =>
             {
-                _logonActions.Remove(action);
+                _logonActions.RemoveAt(removeIndex);
                 RenderLogonActions();
             }));
         }
@@ -796,10 +798,10 @@ public sealed partial class SessionEditDialog : ContentDialog
         ClearFieldError(AnswerbackBox, CompatibilityError);
         var allowCredentials = ssh;
         if (_logonActions.FirstOrDefault(action =>
-                TerminalSendString.Validate(action.Expect, allowCredentials, allowCredentials) is not null
+                TerminalSendString.Validate(action.Expect, allowUsername: false, allowSecret: false) is not null
                 || TerminalSendString.Validate(action.Send, allowCredentials, allowCredentials) is not null) is { } invalidAction)
         {
-            var message = TerminalSendString.Validate(invalidAction.Expect, allowCredentials, allowCredentials)
+            var message = TerminalSendString.Validate(invalidAction.Expect, allowUsername: false, allowSecret: false)
                 ?? TerminalSendString.Validate(invalidAction.Send, allowCredentials, allowCredentials)
                 ?? "This logon action is not valid for the session's protocol.";
             SetFieldError(LogonExpectBox, LogonError, message);

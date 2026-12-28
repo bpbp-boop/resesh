@@ -88,6 +88,7 @@ test("tabs move between panes through one primitive", () => {
   assert.match(member(transfers, "public void MoveTabBetweenGroups"), /PlaceTab\(tab, targetGroup, targetIndex, select: true\)/);
   // Outside PlaceTab, nothing takes a tab out of a pane's list by hand.
   assert.doesNotMatch(windowCode, /\.Tabs\.Remove\(tab\)/);
+  assert.doesNotMatch(transfers, /\.Tabs\.Remove\(tab\)/);
 });
 
 test("workspace actions share one rule and capture the workspace they name", () => {

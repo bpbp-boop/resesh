@@ -512,6 +512,40 @@ public sealed class SshConnectivityTests : IDisposable
     }
 
     [Fact]
+    public async Task FilteredTunnelThroughSshDeliversReplyAfterClientHalfClose()
+    {
+        using var host = new TestSshHost("host");
+        using var destination = new ReplyAfterEofServer();
+        using var session = Connect(host);
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = destination.Port,
+            SourceFilter = "allow,127.0.0.0/8,0",
+        };
+        Assert.Equal(TunnelState.Listening, session.StartTunnel(tunnel).State);
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, tunnel.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+            var stream = client.GetStream();
+            await stream.WriteAsync("upload"u8.ToArray());
+            client.Client.Shutdown(SocketShutdown.Send);
+            using var response = new MemoryStream();
+            await stream.CopyToAsync(response).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal("upload", await destination.Received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("reply:upload", Encoding.UTF8.GetString(response.ToArray()));
+        }
+        finally
+        {
+            session.StopTunnel(tunnel.Id);
+        }
+    }
+
+    [Fact]
     public async Task FilteredTunnelRelaysAfterDestinationHalfClose()
     {
         using var upstream = new HalfCloseServer();
@@ -569,6 +603,42 @@ public sealed class SshConnectivityTests : IDisposable
         var buffer = new byte[bytes.Length];
         await stream.ReadExactlyAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         return Encoding.UTF8.GetString(buffer);
+    }
+
+    /// <summary>Reads until the client half-closes, then sends a delayed reply.</summary>
+    private sealed class ReplyAfterEofServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public ReplyAfterEofServer()
+        {
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    var stream = client.GetStream();
+                    using var buffer = new MemoryStream();
+                    await stream.CopyToAsync(buffer);
+                    var text = Encoding.UTF8.GetString(buffer.ToArray());
+                    Received.TrySetResult(text);
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes("reply:" + text));
+                    client.Client.Shutdown(SocketShutdown.Send);
+                }
+                catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+                {
+                    Received.TrySetException(exception);
+                }
+            });
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public TaskCompletionSource<string> Received { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Dispose() => _listener.Dispose();
     }
 
     /// <summary>Closes its send side immediately, then reads until the peer closes too.</summary>

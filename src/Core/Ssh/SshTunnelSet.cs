@@ -104,6 +104,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
                 {
                     ForwardedPortLocal local => (int)local.BoundPort,
                     ForwardedPortDynamic dynamic => (int)dynamic.BoundPort,
+                    HalfCloseForwardedPort halfClose => halfClose.BoundPort,
                     _ => throw new InvalidOperationException("A filtered tunnel needs a loopback listener."),
                 };
                 binding.Front = new TunnelFrontListener(tunnel, rules, upstreamPort);
@@ -205,7 +206,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
         TunnelKind.Remote => new ForwardedPortRemote(
             tunnel.BindAddress.Trim(), (uint)tunnel.BindPort, tunnel.DestinationHost.Trim(), (uint)tunnel.DestinationPort),
         TunnelKind.Dynamic => new ForwardedPortDynamic(tunnel.BindAddress.Trim(), (uint)tunnel.BindPort),
-        _ => new ForwardedPortLocal(
+        _ => new HalfCloseForwardedPort(
             tunnel.BindAddress.Trim(), (uint)tunnel.BindPort, tunnel.DestinationHost.Trim(), (uint)tunnel.DestinationPort),
     };
 
@@ -213,7 +214,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
     private static ForwardedPort CreateFiltered(Tunnel tunnel) => tunnel.Kind switch
     {
         TunnelKind.Dynamic => new ForwardedPortDynamic(Tunnel.Loopback, 0),
-        _ => new ForwardedPortLocal(
+        _ => new HalfCloseForwardedPort(
             Tunnel.Loopback, 0, tunnel.DestinationHost.Trim(), (uint)tunnel.DestinationPort),
     };
 

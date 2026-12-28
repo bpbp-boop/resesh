@@ -349,6 +349,17 @@ $cond = New-Object Windows.Automation.PropertyCondition(
 $tabs = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)
 if ($tabs.Count -lt 2) {{ Write-Error "found only $($tabs.Count) TabItems"; exit 2 }}
 $stride = [Math]::Max(1, [Math]::Floor($tabs.Count / 5))
+if ($stride -gt 1) {{
+    $a = $tabs.Count
+    $b = $stride
+    while ($b -ne 0) {{ $t = $a % $b; $a = $b; $b = $t }}
+    while ($a -ne 1 -and $stride -gt 1) {{
+        $stride--
+        $a = $tabs.Count
+        $b = $stride
+        while ($b -ne 0) {{ $t = $a % $b; $a = $b; $b = $t }}
+    }}
+}}
 $sw = [Diagnostics.Stopwatch]::new()
 $idx = 0
 for ($i = 0; $i -lt {switches}; $i++) {{

@@ -37,6 +37,9 @@ internal sealed class WindowTabTransfers(
             return;
         }
 
+        if (targetGroup.Window != host.ViewModel)
+            throw new ArgumentException("Group does not belong to this window.", nameof(targetGroup));
+
         sourceHost.DetachTabForTransfer(tab);
         host.ViewModel.AttachTab(tab, targetGroup, targetIndex);
         if (tab.View is UIElement view)

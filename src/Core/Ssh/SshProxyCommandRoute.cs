@@ -23,6 +23,7 @@ internal sealed class SshProxyCommandRoute : IDisposable
     private readonly Task _acceptTask;
     private readonly Task _stderrTask;
     private readonly Task<int> _exitTask;
+    private readonly Task _exitHandled;
     private readonly object _stderrGate = new();
     private readonly StringBuilder _stderr = new();
     private TcpClient? _client;
@@ -40,7 +41,7 @@ internal sealed class SshProxyCommandRoute : IDisposable
             process.WaitForExit();
             return process.ExitCode;
         });
-        _ = _exitTask.ContinueWith(task => OnProcessExited(task.Result), TaskScheduler.Default);
+        _exitHandled = _exitTask.ContinueWith(task => OnProcessExited(task.Result), TaskScheduler.Default);
         _acceptTask = AcceptLoopAsync();
     }
 
@@ -261,6 +262,8 @@ internal sealed class SshProxyCommandRoute : IDisposable
         if (Volatile.Read(ref _disposed) != 0)
             return;
         try { _stderrTask.Wait(TimeSpan.FromMilliseconds(200)); } catch (AggregateException) { }
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
         string detail;
         lock (_stderrGate)
             detail = _stderr.ToString().Trim();
@@ -289,6 +292,7 @@ internal sealed class SshProxyCommandRoute : IDisposable
         }
         try { _process.WaitForExit(1500); } catch (Exception) { }
         try { _acceptTask.Wait(TimeSpan.FromMilliseconds(200)); } catch (Exception) { }
+        try { _exitHandled.Wait(TimeSpan.FromMilliseconds(500)); } catch (Exception) { }
         try { _process.Dispose(); } catch (Exception) { }
         _acceptCancellation.Dispose();
     }

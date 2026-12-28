@@ -41,6 +41,10 @@ public sealed class TftpServer : IDisposable
     private readonly string _rootWithSeparator;
     private readonly Action<string>? _log;
     private readonly object _logGate = new();
+    private readonly object _transfersGate = new();
+    private readonly HashSet<Task> _transfers = [];
+    private readonly object _commitGate = new();
+    private bool _stopping;
     private CancellationTokenSource? _cancellation;
     private Socket? _listener;
     private Task? _receiveLoop;
@@ -62,6 +66,8 @@ public sealed class TftpServer : IDisposable
             throw new InvalidOperationException("The TFTP server is already running.");
         if (!Directory.Exists(_root))
             throw new DirectoryNotFoundException($"The TFTP root folder does not exist: {_root}");
+        lock (_commitGate)
+            _stopping = false;
         var family = _options.BindAddress.AddressFamily;
         var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
         try
@@ -99,7 +105,14 @@ public sealed class TftpServer : IDisposable
             if (received.RemoteEndPoint is not IPEndPoint remote)
                 continue;
             var packet = buffer.AsSpan(0, received.ReceivedBytes).ToArray();
-            _ = Task.Run(() => HandleRequestAsync(packet, remote, cancellationToken), CancellationToken.None);
+            var transfer = Task.Run(() => HandleRequestAsync(packet, remote, cancellationToken), CancellationToken.None);
+            lock (_transfersGate)
+                _transfers.Add(transfer);
+            _ = transfer.ContinueWith(completed =>
+            {
+                lock (_transfersGate)
+                    _transfers.Remove(completed);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 
@@ -236,6 +249,7 @@ public sealed class TftpServer : IDisposable
             var buffer = new byte[65536];
             var expected = (ushort)1;
             var lastAck = (ushort)0;
+            var firstBlockReceived = false;
             ushort finalBlock = 0;
             long receivedTotal = 0;
             var retries = 0;
@@ -250,7 +264,7 @@ public sealed class TftpServer : IDisposable
                         Log("upload", fileName, client, receivedTotal, false, "timeout");
                         return;
                     }
-                    var retryResponse = expected == 1 ? initialResponse : AckPacket(lastAck);
+                    var retryResponse = firstBlockReceived ? AckPacket(lastAck) : initialResponse;
                     await SendAsync(transfer, retryResponse, client, cancellationToken);
                     continue;
                 }
@@ -278,6 +292,7 @@ public sealed class TftpServer : IDisposable
                 {
                     await file.WriteAsync(packet.AsMemory(4), cancellationToken);
                     receivedTotal += payloadLength;
+                    firstBlockReceived = true;
                     if (payloadLength < blockSize)
                     {
                         finalBlock = block;
@@ -303,7 +318,18 @@ public sealed class TftpServer : IDisposable
             }
             if (!IsContainedWithoutReparse(path))
                 throw new IOException("Access violation.");
-            File.Move(temporary, path, _options.AllowOverwrite);
+            bool stopped;
+            lock (_commitGate)
+            {
+                stopped = _stopping || cancellationToken.IsCancellationRequested;
+                if (!stopped)
+                    File.Move(temporary, path, _options.AllowOverwrite);
+            }
+            if (stopped)
+            {
+                Log("upload", fileName, client, receivedTotal, false, "server stopped");
+                return;
+            }
             await SendAckAsync(transfer, client, finalBlock, cancellationToken);
             Log("upload", fileName, client, receivedTotal, true);
         }
@@ -453,7 +479,7 @@ public sealed class TftpServer : IDisposable
     {
         var family = _options.BindAddress.AddressFamily;
         var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
-        socket.Bind(new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0));
+        socket.Bind(new IPEndPoint(_options.BindAddress, 0));
         return socket;
     }
 
@@ -612,11 +638,20 @@ public sealed class TftpServer : IDisposable
 
     public void Stop()
     {
-        var cancellation = Interlocked.Exchange(ref _cancellation, null);
+        CancellationTokenSource? cancellation;
+        lock (_commitGate)
+        {
+            _stopping = true;
+            cancellation = Interlocked.Exchange(ref _cancellation, null);
+        }
         cancellation?.Cancel();
         Interlocked.Exchange(ref _listener, null)?.Dispose();
         try { _receiveLoop?.Wait(TimeSpan.FromSeconds(1)); } catch (AggregateException) { }
         _receiveLoop = null;
+        Task[] pending;
+        lock (_transfersGate)
+            pending = [.. _transfers];
+        try { Task.WhenAll(pending).Wait(TimeSpan.FromSeconds(10)); } catch (AggregateException) { }
         cancellation?.Dispose();
     }
 

@@ -109,7 +109,11 @@ public sealed partial class TerminalTabView
         var total = PastePlan.LineBreaks(text);
         _summaryBeforePaste = _tab.ConnectionSummary;
         ShowPasteProgress(0, total);
-        var progress = new Progress<int>(sent => ShowPasteProgress(sent, total));
+        var progress = new Progress<int>(sent =>
+        {
+            if (!_disposed && ReferenceEquals(_pacedPaste, cancel))
+                ShowPasteProgress(sent, total);
+        });
         var console = _console;
         PastePromptWaiter? promptWaiter = null;
         if (!string.IsNullOrEmpty(Session.PastePromptText) && PastePlan.HasLineBreakBeforeContent(text) && console is not null)
@@ -125,7 +129,7 @@ public sealed partial class TerminalTabView
             // between them are timer awaits, so the window stays responsive.
             await PastePlan.SendAsync(
                 PastePlan.Chunks(text, Session.PasteLineDelay, Session.PasteCharacterDelay),
-                chunk => SendPacedChunk(chunk, connection), progress, cancel.Token,
+                chunk => SendPacedChunk(chunk, connection, promptWaiter), progress, cancel.Token,
                 waitAfterLine: promptWaiter is null ? null : ct => promptWaiter.WaitAsync(timeout, ct));
         }
         finally
@@ -151,13 +155,17 @@ public sealed partial class TerminalTabView
     /// 2026-10-30). A piece that ends a line presses Enter, so the surface is told, as it is
     /// for a typed Enter or an unbracketed paste, and a shell without integration still gets
     /// the command marked and recorded.</summary>
-    private void SendPacedChunk(PasteChunk chunk, TerminalConnectionLifetime connection)
+    private void SendPacedChunk(PasteChunk chunk, TerminalConnectionLifetime connection,
+        PastePromptWaiter? promptWaiter)
     {
         if (!IsLive(connection))
         {
             CancelPacedPaste();
             return;
         }
+        // Clear echoed command text before the Enter that starts prompt matching.
+        if (chunk.EndsLine)
+            promptWaiter?.Reset();
         _terminal.SendInput(chunk.Bytes, pressesEnter: chunk.EndsLine);
     }
 

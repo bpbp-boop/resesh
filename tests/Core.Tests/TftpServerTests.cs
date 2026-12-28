@@ -39,8 +39,12 @@ public sealed class TftpServerTests : IDisposable
     {
         var content = Enumerable.Range(0, 1300).Select(i => (byte)(i % 251)).ToArray();
         await File.WriteAllBytesAsync(Path.Combine(_root, "firmware.bin"), content);
-        var logs = new List<string>();
-        var server = Start(logs.Add);
+        var logged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = Start(line =>
+        {
+            if (line.Contains("download firmware.bin 1300 bytes ok", StringComparison.Ordinal))
+                logged.TrySetResult();
+        });
         using var client = new TftpClient(server.Port);
 
         var response = await client.Request(1, "firmware.bin", "octet", "blksize", "512", "timeout", "2", "tsize", "0");
@@ -66,9 +70,8 @@ public sealed class TftpServerTests : IDisposable
             expected++;
         }
         Assert.Equal(content, received);
-        var logPath = Path.Combine(_root, "tftp.log");
-        await WaitFor(() => File.Exists(logPath) && File.ReadAllText(logPath).Contains("download firmware.bin 1300 bytes ok", StringComparison.Ordinal));
-        Assert.Contains("download firmware.bin 1300 bytes ok", File.ReadAllText(logPath));
+        await logged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains("download firmware.bin 1300 bytes ok", File.ReadAllText(Path.Combine(_root, "tftp.log")));
     }
 
     [Fact]
@@ -118,15 +121,34 @@ public sealed class TftpServerTests : IDisposable
     }
 
     [Fact]
-    public async Task RefusedPathEscapesControlCharactersInTheTransferLog()
+    public async Task StopCancelsPendingUploadWithoutPublishingFile()
     {
         var server = Start();
+        using var client = new TftpClient(server.Port);
+        var oack = await client.Request(2, "late.cfg", "octet", "blksize", "512");
+        Assert.Equal(6, BinaryPrimitives.ReadUInt16BigEndian(oack));
+
+        await Task.Run(server.Stop).WaitAsync(TimeSpan.FromSeconds(3));
+        await client.SendData(1, "late"u8.ToArray());
+        await Task.Delay(100);
+
+        Assert.False(File.Exists(Path.Combine(_root, "late.cfg")));
+    }
+
+    [Fact]
+    public async Task RefusedPathEscapesControlCharactersInTheTransferLog()
+    {
+        var logged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = Start(line =>
+        {
+            if (line.Contains("path refused", StringComparison.Ordinal))
+                logged.TrySetResult();
+        });
         using var client = new TftpClient(server.Port);
 
         var error = await client.Request(2, "../bad\ninjected", "octet");
         Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(error));
-        await WaitFor(() => File.Exists(Path.Combine(_root, "tftp.log"))
-            && File.ReadAllText(Path.Combine(_root, "tftp.log")).Contains("path refused", StringComparison.Ordinal));
+        await logged.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var log = File.ReadAllText(Path.Combine(_root, "tftp.log"));
         Assert.Contains(@"../bad\x0Ainjected", log);
         Assert.DoesNotContain("../bad\ninjected", log);

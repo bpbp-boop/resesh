@@ -87,9 +87,9 @@ public sealed class WorkspaceRailTests : IDisposable
         var restored = workspaces.SwitchTo(WorkspaceParking.Home);
         Assert.True(restored.Restored);
         Assert.Same(second, restored.Focus);
+        Assert.Same(second, window.FocusedGroup);
         Assert.Same(next, second.SelectedTab);
         Assert.Equal([home, second], window.Groups);
-        window.FocusedGroup = second;
         workspaces.SwitchTo(id);
         window.DetachTab(next);
         Assert.True(workspaces.Prune(second));

@@ -103,6 +103,10 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
     private long _statsAnnotationTicks;
     private long _statsKeyframeTicks;
     private long _statsPendingInputTicks;
+    private long _statsRecordedParsedBytes;
+    private long _statsRecordedParseTicks;
+    private long _statsRecordedAnnotationTicks;
+    private long _statsRecordedKeyframeTicks;
     private volatile bool _disposed;
     private bool _initialized;
     private bool _readyRaised;
@@ -1304,7 +1308,7 @@ public sealed unsafe partial class NativeTerminalSurface : TerminalSurface
         if (typed && TypedInputFilter?.Invoke(bytes, isEscape) == true)
             return false;
         if (FrameStats.Enabled && typed)
-            Interlocked.CompareExchange(ref _statsPendingInputTicks, FrameStats.Now(), 0);
+            Interlocked.Exchange(ref _statsPendingInputTicks, FrameStats.Now());
         InputReceived?.Invoke(bytes);
         UserInputSent?.Invoke();
         if (_lastInfo.ScrollOffset + _lastInfo.ScrollLength < _lastInfo.ScrollTotal)

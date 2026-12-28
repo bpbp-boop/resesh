@@ -3538,3 +3538,9 @@ OpenSSH certificate work:
   so timed-out receives settle before retry. Paths reject reparse-point components below the
   root and logged filenames escape control characters. Console X/Y/ZMODEM transfer remains
   open; the roadmap records it separately.
+- **Half-close tunnels:** SSH.NET's `ForwardedPortLocal` disposes its direct-tcpip channel
+  when the local socket reaches EOF, dropping a destination reply delayed until that EOF.
+  Local tunnels therefore use `HalfCloseForwardedPort`, which opens the same internal
+  channel via the existing reflection seam, sends `SendEof()` on local EOF, and waits for
+  the remote channel to close before disposing. The trimmed/AOT build keeps the channel and
+  session members via `DynamicDependency`, like the integrated shell adapter.

@@ -23,7 +23,9 @@ internal sealed class TabCommitMonitor(TabViewModel tab)
     {
         public static Device From(Session target, IReadOnlyList<Session> jumps)
         {
-            if (target.IsSerial || target.IsLocal)
+            if (target.IsLocal)
+                return new(target.Kind, "", 0, "", null, null, null, null);
+            if (target.IsSerial)
                 return new(target.Kind, SerialTarget.NormalizePortName(target.Serial?.PortName) ?? "", 0, "", null,
                     null, null, null);
 
@@ -32,11 +34,11 @@ internal sealed class TabCommitMonitor(TabViewModel tab)
                 via = new(hop.Id, hop.Host.ToUpperInvariant(), SessionEndpoint.EffectivePort(hop), via);
             var first = jumps.Count == 0 ? target : jumps[0];
             var proxy = first.Kind == SessionKind.Ssh ? JumpRoute.ActiveProxy(first) : null;
-            var command = first.Kind == SessionKind.Ssh ? JumpRoute.ActiveProxyCommand(first) : null;
+            var command = first.Kind == SessionKind.Ssh ? JumpRoute.EffectiveProxyCommand(first) : null;
             return new(target.Kind, target.Host.ToUpperInvariant(), SessionEndpoint.EffectivePort(target),
-                target.Username.Trim().ToUpperInvariant(), via,
+                target.Username.Trim(), via,
                 proxy is null ? null : proxy with { Host = proxy.Host.ToUpperInvariant(), Username = proxy.Username.Trim() },
-                command, first.Username.Trim().ToUpperInvariant());
+                command, first.Username.Trim());
         }
     }
 

@@ -35,7 +35,8 @@ public sealed partial class TerminalTabView
         if (!fromWatch)
             _serialWatchRetries = 0;
         StopSerialPortWatch();
-        var target = Session.Serial ?? new SerialTarget();
+        var session = Session;
+        var target = session.Serial ?? new SerialTarget();
         var portName = SerialTarget.NormalizePortName(target.PortName) ?? target.PortName;
         try
         {
@@ -44,8 +45,8 @@ public sealed partial class TerminalTabView
             _terminal.WriteNotice($"Opening {target.Describe()} …");
 
             var serial = new SerialTerminalSession();
-            FollowOutput(serial, connection, Session, []);
-            CreateLogonAutomation(Session, null);
+            FollowOutput(serial, connection, session, []);
+            CreateLogonAutomation(session, null);
             serial.Closed += ex => DispatcherQueue.TryPostAsync(() => HandleSerialClosedAsync(connection, portName, ex));
 
             await connection.StartAsync(serial, () => serial.Open(target));
@@ -54,7 +55,7 @@ public sealed partial class TerminalTabView
             _serialWatchRetries = 0;
             _transport.Adopt(serial);
             // No summary: the tab's endpoint already reads "serial COM5 9600 8N1".
-            _tab.MarkConnected();
+            _tab.MarkConnected(session);
             _terminal.NotifyConnected();
             StartConsoleFeatures();
         }

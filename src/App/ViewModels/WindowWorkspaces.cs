@@ -54,6 +54,7 @@ internal sealed class WindowWorkspaces(MainViewModel window)
             }
             Layout = parked.Layout;
             var focus = window.Groups.Contains(parked.FocusedGroup) ? parked.FocusedGroup : window.Groups[0];
+            window.FocusedGroup = focus;
             return (true, focus);
         }
 

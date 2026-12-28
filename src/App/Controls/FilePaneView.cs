@@ -482,7 +482,7 @@ public sealed partial class FilePaneView : UserControl, IDisposable
             // only a pane that never loaded shows the retry overlay.
             if (!_activity.HasListing)
             {
-                _errorText.Text = ex.Message;
+                _errorText.Text = navigation.Notice is { } failure ? $"{failure} Refresh failed: {ex.Message}" : ex.Message;
                 _errorPanel.Visibility = Visibility.Visible;
             }
             else

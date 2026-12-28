@@ -71,6 +71,14 @@ public static class JumpRoute
             ? session.ProxyCommand.Trim()
             : null;
 
+    /// <summary>The proxy command after host, port and login substitution; null when the
+    /// session uses no command. Used to identify the route that actually dialled.</summary>
+    public static string? EffectiveProxyCommand(Session session) =>
+        ActiveProxyCommand(session) is { } command
+            ? SshProxyCommandRoute.Expand(command, session.Host, SessionEndpoint.EffectivePort(session),
+                session.Username)
+            : null;
+
     /// <summary>The login sent to <paramref name="session"/>'s proxy, trimmed; null when the
     /// proxy is not used or needs no login (SSH.NET then sends none).</summary>
     public static string? ProxyUsername(Session session) =>

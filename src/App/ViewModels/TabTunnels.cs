@@ -68,16 +68,7 @@ internal sealed class TabTunnels(TabViewModel tab, TabConnection connection)
     {
         if (connection.Ssh is not { } session)
             return;
-        var tunnels = session.Tunnels;
-        var open = tunnels.Count(tunnel => tunnel.State == TunnelState.Listening);
-        var failed = tunnels.Count(tunnel => tunnel.State == TunnelState.Failed);
-        var tunnelSummary = (open, failed) switch
-        {
-            (0, 0) => null,
-            (_, 0) => open == 1 ? "1 tunnel" : $"{open} tunnels",
-            (0, _) => failed == 1 ? "1 tunnel failed" : $"{failed} tunnels failed",
-            _ => $"{open} of {open + failed} tunnels open",
-        };
+        var tunnelSummary = Summary(session.Tunnels);
         var negotiated = session.Negotiated;
         tab.ConnectionDetails = negotiated?.Details(session.HostKeyFingerprint) ?? "";
         var legacy = negotiated?.UsesLegacy == true ? "legacy algorithms" : null;
