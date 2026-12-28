@@ -12,7 +12,10 @@ public sealed partial class TftpServerDialog : ContentDialog
     private static readonly Guid FolderPickerClientId = new("0c40f3b6-1d48-4b8b-9a39-7b64309d3e91");
     private const int MaxLogCharacters = 24_000;
     private TftpServer? _server;
-    private bool _closed;
+    private Task? _shutdownTask;
+    private volatile bool _closed;
+    private volatile int _generation;
+    private bool _stopping;
 
     private TftpServerDialog()
     {
@@ -42,11 +45,13 @@ public sealed partial class TftpServerDialog : ContentDialog
             RootFolderBox.Text = path;
     }
 
-    private void StartStop_Click(object sender, RoutedEventArgs e)
+    private async void StartStop_Click(object sender, RoutedEventArgs e)
     {
+        if (_stopping)
+            return;
         if (_server is not null)
         {
-            StopServer();
+            await StopServerAsync();
             return;
         }
         var root = RootFolderBox.Text.Trim();
@@ -64,6 +69,7 @@ public sealed partial class TftpServerDialog : ContentDialog
             return;
         }
         var port = double.IsNaN(PortBox.Value) ? 69 : Math.Clamp((int)PortBox.Value, 1, 65535);
+        var generation = ++_generation;
         var server = new TftpServer(new TftpServerOptions
         {
             BindAddress = address,
@@ -72,7 +78,7 @@ public sealed partial class TftpServerDialog : ContentDialog
             AllowUpload = AllowUploadToggle.IsOn,
             AllowOverwrite = AllowOverwriteToggle.IsOn,
             LogPath = string.IsNullOrWhiteSpace(LogPathBox.Text) ? null : LogPathBox.Text.Trim(),
-        }, AppendLog);
+        }, line => AppendLog(generation, line));
         try
         {
             server.Start();
@@ -101,13 +107,13 @@ public sealed partial class TftpServerDialog : ContentDialog
         LogPathBox.IsEnabled = enabled;
     }
 
-    private void AppendLog(string line)
+    private void AppendLog(int generation, string line)
     {
-        if (_closed)
+        if (_closed || generation != _generation)
             return;
         DispatcherQueue.TryPost(() =>
         {
-            if (_closed)
+            if (_closed || generation != _generation)
                 return;
             var text = LogBox.Text + line + Environment.NewLine;
             if (text.Length > MaxLogCharacters)
@@ -130,19 +136,45 @@ public sealed partial class TftpServerDialog : ContentDialog
             error ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
     }
 
-    private void StopServer()
+    private async Task StopServerAsync()
     {
         var server = _server;
+        if (server is null)
+            return;
         _server = null;
-        StartStopButton.Content = "Start";
-        SetConfigurationEnabled(true);
-        server?.Dispose();
-        ShowStatus("Stopped.", error: false);
+        _generation++;
+        _stopping = true;
+        StartStopButton.IsEnabled = false;
+        SetConfigurationEnabled(false);
+        var shutdown = Task.Run(server.Dispose);
+        _shutdownTask = shutdown;
+        try
+        {
+            await shutdown;
+        }
+        finally
+        {
+            if (ReferenceEquals(_shutdownTask, shutdown))
+                _shutdownTask = null;
+            _stopping = false;
+            if (!_closed)
+            {
+                StartStopButton.IsEnabled = true;
+                StartStopButton.Content = "Start";
+                SetConfigurationEnabled(true);
+                ShowStatus("Stopped.", error: false);
+            }
+        }
     }
 
-    private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    private async void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
     {
         _closed = true;
-        StopServer();
+        _generation++;
+        var shutdown = _shutdownTask;
+        if (shutdown is not null)
+            await shutdown;
+        else
+            await StopServerAsync();
     }
 }

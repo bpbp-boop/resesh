@@ -24,6 +24,9 @@ public sealed record TftpServerOptions
     public int TransferTimeoutSeconds { get; set; } = 3;
 
     public int MaxRetries { get; set; } = 5;
+
+    /// <summary>Maximum number of overlapped requests/transfers before new requests get a busy error.</summary>
+    public int MaxConcurrentTransfers { get; set; } = 32;
 }
 
 /// <summary>
@@ -34,7 +37,7 @@ public sealed record TftpServerOptions
 public sealed class TftpServer : IDisposable
 {
     private const int OpRrq = 1, OpWrq = 2, OpData = 3, OpAck = 4, OpError = 5, OpOack = 6;
-    private const int ErrAccess = 2, ErrNotFound = 1, ErrIllegal = 4, ErrExists = 6, ErrOption = 8, ErrUnknownTid = 5;
+    private const int ErrUndefined = 0, ErrAccess = 2, ErrNotFound = 1, ErrIllegal = 4, ErrExists = 6, ErrOption = 8, ErrUnknownTid = 5;
 
     private readonly TftpServerOptions _options;
     private readonly string _root;
@@ -44,6 +47,8 @@ public sealed class TftpServer : IDisposable
     private readonly object _transfersGate = new();
     private readonly HashSet<Task> _transfers = [];
     private readonly object _commitGate = new();
+    private readonly int _maxConcurrentTransfers;
+    private int _activeTransfers;
     private bool _stopping;
     private CancellationTokenSource? _cancellation;
     private Socket? _listener;
@@ -54,6 +59,7 @@ public sealed class TftpServer : IDisposable
         _options = options;
         _root = Path.GetFullPath(string.IsNullOrWhiteSpace(options.RootDirectory) ? "." : options.RootDirectory);
         _rootWithSeparator = Path.EndsInDirectorySeparator(_root) ? _root : _root + Path.DirectorySeparatorChar;
+        _maxConcurrentTransfers = Math.Max(1, options.MaxConcurrentTransfers);
         _log = log;
     }
 
@@ -104,8 +110,24 @@ public sealed class TftpServer : IDisposable
             }
             if (received.RemoteEndPoint is not IPEndPoint remote)
                 continue;
-            var packet = buffer.AsSpan(0, received.ReceivedBytes).ToArray();
-            var transfer = Task.Run(() => HandleRequestAsync(packet, remote, cancellationToken), CancellationToken.None);
+            if (Interlocked.Increment(ref _activeTransfers) > _maxConcurrentTransfers)
+            {
+                Interlocked.Decrement(ref _activeTransfers);
+                _ = RejectBusyAsync(remote, cancellationToken);
+                continue;
+            }
+            byte[] packet;
+            Task transfer;
+            try
+            {
+                packet = buffer.AsSpan(0, received.ReceivedBytes).ToArray();
+                transfer = Task.Run(() => HandleRequestAsync(packet, remote, cancellationToken), CancellationToken.None);
+            }
+            catch
+            {
+                Interlocked.Decrement(ref _activeTransfers);
+                throw;
+            }
             lock (_transfersGate)
                 _transfers.Add(transfer);
             _ = transfer.ContinueWith(completed =>
@@ -116,7 +138,30 @@ public sealed class TftpServer : IDisposable
         }
     }
 
+    private async Task RejectBusyAsync(IPEndPoint client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await SendErrorOnNewSocketAsync(client, ErrUndefined, "Server busy.", cancellationToken);
+        }
+        catch (Exception exception) when (exception is SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
     private async Task HandleRequestAsync(byte[] packet, IPEndPoint client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await HandleRequestCoreAsync(packet, client, cancellationToken);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeTransfers);
+        }
+    }
+
+    private async Task HandleRequestCoreAsync(byte[] packet, IPEndPoint client, CancellationToken cancellationToken)
     {
         if (packet.Length < 4)
             return;
@@ -256,7 +301,8 @@ public sealed class TftpServer : IDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client, options.TimeoutSeconds, cancellationToken);
+                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client,
+                    TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
                 if (received is null)
                 {
                     if (++retries > _options.MaxRetries)
@@ -332,6 +378,7 @@ public sealed class TftpServer : IDisposable
             }
             await SendAckAsync(transfer, client, finalBlock, cancellationToken);
             Log("upload", fileName, client, receivedTotal, true);
+            await DallyAfterFinalAckAsync(transfer, client, finalBlock, options, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SocketException
             or OperationCanceledException or ObjectDisposedException)
@@ -343,6 +390,48 @@ public sealed class TftpServer : IDisposable
             if (file is not null)
                 await file.DisposeAsync();
             try { File.Delete(temporary); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>After acknowledging the final block, keep the transfer socket open for a fixed
+    /// deadline so a client whose final ACK was lost can retransmit the final DATA and receive
+    /// another ACK. Retransmits never re-commit the file or log another result.</summary>
+    private async Task DallyAfterFinalAckAsync(Socket transfer, IPEndPoint client, ushort finalBlock,
+        TransferOptions options, CancellationToken cancellationToken)
+    {
+        var deadline = Environment.TickCount64 + Math.Clamp(options.TimeoutSeconds * 2, 1, 30) * 1000L;
+        var buffer = new byte[1024];
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0)
+                    return;
+                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client,
+                    TimeSpan.FromMilliseconds(remaining), cancellationToken);
+                if (received is null)
+                    return;
+                var result = received.Value;
+                if (result.ReceivedBytes < 4 || result.RemoteEndPoint is not IPEndPoint remote)
+                    continue;
+                if (!remote.Equals(client))
+                {
+                    await SendErrorAsync(transfer, remote, ErrUnknownTid, "Unknown transfer ID.", cancellationToken);
+                    continue;
+                }
+                var opcode = BinaryPrimitives.ReadUInt16BigEndian(buffer);
+                if (opcode == OpError)
+                    return;
+                if (opcode != OpData)
+                    continue;
+                if (BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2)) == finalBlock)
+                    await SendAckAsync(transfer, client, finalBlock, cancellationToken);
+            }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or SocketException
+            or ObjectDisposedException or IOException)
+        {
         }
     }
 
@@ -373,7 +462,8 @@ public sealed class TftpServer : IDisposable
         var buffer = new byte[1024];
         for (var attempt = 0; attempt <= _options.MaxRetries; attempt++)
         {
-            var received = await ReceiveWithTimeoutAsync(transfer, buffer, client, options.TimeoutSeconds, cancellationToken);
+            var received = await ReceiveWithTimeoutAsync(transfer, buffer, client,
+                TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
             if (received is null)
             {
                 await SendAsync(transfer, responseBytes, client, cancellationToken);
@@ -400,7 +490,8 @@ public sealed class TftpServer : IDisposable
             await SendAsync(transfer, packet, client, cancellationToken);
             while (true)
             {
-                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client, options.TimeoutSeconds, cancellationToken);
+                var received = await ReceiveWithTimeoutAsync(transfer, buffer, client,
+                    TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
                 if (received is null)
                     break;
                 var result = received.Value;
@@ -440,10 +531,10 @@ public sealed class TftpServer : IDisposable
     /// <summary>Receives one datagram with a per-attempt timeout token. The timed-out receive
     /// is cancelled and settled before the caller retries, so no old wait can steal a retransmit.</summary>
     private static async Task<SocketReceiveFromResult?> ReceiveWithTimeoutAsync(Socket socket, Memory<byte> buffer,
-        EndPoint remote, int timeoutSeconds, CancellationToken cancellationToken)
+        EndPoint remote, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attempt.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        attempt.CancelAfter(timeout);
         try
         {
             var result = await socket.ReceiveFromAsync(buffer, SocketFlags.None, remote, attempt.Token);
@@ -580,9 +671,16 @@ public sealed class TftpServer : IDisposable
                          StringSplitOptions.RemoveEmptyEntries))
             {
                 current = Path.Combine(current, part);
-                if (!File.Exists(current) && !Directory.Exists(current))
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(current);
+                }
+                catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+                {
                     continue;
-                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                }
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
                     return false;
             }
             return true;

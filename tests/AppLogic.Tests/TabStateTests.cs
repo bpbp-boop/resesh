@@ -561,22 +561,24 @@ public sealed class TabStateTests
         Assert.Equal(otherDeadline, tab.CommitTimer.Deadline);
     }
 
-    [Fact]
-    public void CommitDeadlineIsPerResolvedLoginAndEffectiveCommand()
+    [Theory]
+    [InlineData("proxy %h %p %r", "proxy %h %p %r", "ALICE")]
+    [InlineData("proxy %h %p site-a", "proxy %h %p site-b", "alice")]
+    public void CommitDeadlineIsPerResolvedLoginAndEffectiveCommand(string command, string otherCommand, string otherLogin)
     {
         var tab = Local();
         var monitor = new TabCommitMonitor(tab);
-        var device = new Session { Host = "edge", Port = 22, ProxyCommand = "proxy %h %p %r" };
+        var device = new Session { Host = "edge", Port = 22, Username = "alice", ProxyCommand = command };
         using var first = new CancellationTokenSource();
         using var next = new CancellationTokenSource();
-        monitor.Begin(device with { Username = "alice" }, [], first.Token);
+        monitor.Begin(device, [], first.Token);
         Assert.True(monitor.Feed("admin@mx# commit confirmed 5\r\nadmin@mx# "u8, first.Token));
         Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, first.Token));
         var deadline = tab.CommitTimer.Deadline;
 
-        monitor.Begin(device with { Username = "ALICE" }, [], next.Token);
+        monitor.Begin(device with { Username = otherLogin, ProxyCommand = otherCommand }, [], next.Token);
         Assert.False(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
-        monitor.Begin(device with { Username = "alice" }, [], next.Token);
+        monitor.Begin(device, [], next.Token);
         Assert.True(monitor.Refresh(DateTimeOffset.UtcNow, next.Token));
         Assert.Equal(deadline, tab.CommitTimer.Deadline);
     }

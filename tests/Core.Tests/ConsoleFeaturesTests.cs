@@ -192,4 +192,79 @@ public sealed class ConsoleFeaturesTests
         waiter.Feed("router#"u8);
         Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task PastePromptWaiterIgnoresEchoedCommandAndPreservesEarlyPrompt()
+    {
+        var waiter = new PastePromptWaiter("#");
+
+        // The echoed command contains the prompt text; it must not release the wait.
+        waiter.Reset("echo #");
+        waiter.BeginPrompt();
+        waiter.Feed("echo "u8);
+        waiter.Feed("#\r\n"u8);
+        Assert.False(await waiter.WaitAsync(TimeSpan.FromMilliseconds(20), CancellationToken.None));
+
+        // A real prompt arriving before WaitAsync starts still releases it, after the echo.
+        waiter.Reset("echo #");
+        waiter.BeginPrompt();
+        waiter.Feed("ech"u8);
+        waiter.Feed("o #"u8);
+        waiter.Feed("router# "u8);
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
+
+        // Without an echo, the prompt still matches immediately.
+        waiter.Reset("show run");
+        waiter.BeginPrompt();
+        waiter.Feed("router"u8);
+        waiter.Feed("#"u8);
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(10, 0)]
+    [InlineData(0, 1)]
+    public async Task PastePromptWaiterIgnoresSplitEchoAcrossPacingModes(int lineDelay, int charDelay)
+    {
+        var waiter = new PastePromptWaiter("#");
+        var firstLine = new List<byte[]>();
+        foreach (var chunk in PastePlan.Chunks("echo #\nnext", lineDelay, charDelay))
+        {
+            firstLine.Add(chunk.Bytes);
+            if (chunk.EndsLine)
+                break;
+        }
+
+        // Feed the line's echoed bytes in the same chunks the paste sent them.
+        waiter.Reset("echo #");
+        waiter.BeginPrompt();
+        foreach (var bytes in firstLine)
+            waiter.Feed(bytes);
+        waiter.Feed("\n"u8);
+        Assert.False(await waiter.WaitAsync(TimeSpan.FromMilliseconds(20), CancellationToken.None));
+
+        // Once the echo is consumed, the ready prompt before the wait is remembered.
+        waiter.Reset("echo #");
+        waiter.BeginPrompt();
+        foreach (var bytes in firstLine)
+            waiter.Feed(bytes);
+        waiter.Feed("\n# "u8);
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PastePromptWaiterMatchesOverlappingPatternsAndLongMismatches()
+    {
+        var waiter = new PastePromptWaiter("abab");
+        waiter.Feed("aba"u8);
+        waiter.Feed("bab"u8);
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
+
+        // A long partial match that fails must not hide the prompt that follows it.
+        var pattern = new string('a', 4096) + "b";
+        waiter = new PastePromptWaiter(pattern);
+        waiter.Feed(Encoding.UTF8.GetBytes(new string('a', 4096) + "c" + pattern));
+        Assert.True(await waiter.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None));
+    }
 }

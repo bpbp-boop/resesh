@@ -3528,19 +3528,29 @@ OpenSSH certificate work:
   printed before the shell reports open, and append CR after each Send unless it already
   ends in CR/LF. Legacy local echo/8-bit strip/CR-to-CRLF/answerback run in the reader-path
   filter. DTR/DSR is software-managed because `System.IO.Ports` has no driver handshake:
-  writes go in 16-byte slices so a falling DSR stops the remainder instead of overrunning
-  the device. A logon reply or answerback is bound to the backend of the connection that
-  produced the output, never to a replaced connection's transport. Key passphrases are not
+  drain each 16-byte slice before checking DSR again, since a write can return while the
+  driver still has bytes queued. A logon reply or answerback is bound to the connection
+  that produced the output, never to a replacement transport. Key passphrases are not
   offered to `\w` substitution; only a login password is.
 - **TFTP:** RFC 1350 with RFC 2348/2349 block size, timeout and tsize; uploads write a
   temporary file beside the target and move it only after the final block. OACK/ACK(0) is
   retransmitted until DATA(1) arrives, and each receive uses a per-attempt cancellation token
-  so timed-out receives settle before retry. Paths reject reparse-point components below the
+  so timed-out receives settle before retry. A completed upload keeps its transfer slot
+  briefly to re-acknowledge a retransmitted final block without writing the file again.
+  Limit admission before scheduling work so unresponsive devices cannot hold unbounded
+  sockets, buffers and temporary files. Paths reject reparse-point components below the
   root and logged filenames escape control characters. Console X/Y/ZMODEM transfer remains
   open; the roadmap records it separately.
 - **Half-close tunnels:** SSH.NET's `ForwardedPortLocal` disposes its direct-tcpip channel
   when the local socket reaches EOF, dropping a destination reply delayed until that EOF.
   Local tunnels therefore use `HalfCloseForwardedPort`, which opens the same internal
   channel via the existing reflection seam, sends `SendEof()` on local EOF, and waits for
-  the remote channel to close before disposing. The trimmed/AOT build keeps the channel and
-  session members via `DynamicDependency`, like the integrated shell adapter.
+  the remote channel to close before disposing. The trimmed/AOT build keeps the channel
+  members via `DynamicDependency`, like the integrated shell adapter.
+
+## 2026-12-28 - Invoke the SSH.NET channel factory through ISession
+
+SSH.NET 2026.0.0 implements `ISession.CreateChannelDirectTcpip` explicitly. Native AOT
+reports IL2037 for a dependency naming that implementation with dots on `Session`.
+Look up the method on the interface by a constant assembly-qualified type name so the
+linker sees the reflection target and interface dispatch selects the implementation.

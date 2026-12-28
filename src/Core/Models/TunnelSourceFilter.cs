@@ -4,21 +4,7 @@ using System.Net.Sockets;
 namespace Resesh.Core.Models;
 
 /// <summary>One parsed SecureCRT-style source filter entry.</summary>
-internal sealed record TunnelSourceRule(bool Allow, byte[] Network, byte[] Mask, AddressFamily Family, int Port)
-{
-    public bool Matches(IPAddress address, AddressFamily family, int bindPort)
-    {
-        if (Family != family || (Port != 0 && Port != bindPort))
-            return false;
-        var bytes = address.GetAddressBytes();
-        for (var index = 0; index < bytes.Length; index++)
-        {
-            if ((bytes[index] & Mask[index]) != Network[index])
-                return false;
-        }
-        return true;
-    }
-}
+internal sealed record TunnelSourceRule(bool Allow, IPNetwork Network, int Port);
 
 /// <summary>
 /// SecureCRT's first-match source filter syntax for a port forward:
@@ -54,11 +40,8 @@ internal static class TunnelSourceFilter
                 error = $"Enter an address after \"{access}\".";
                 return false;
             }
-            if (!TryParseAddress(tokens[index++], out var network, out var mask, out var family, out var addressError))
-            {
-                error = addressError;
+            if (!TryParseAddress(tokens[index++], out var address, out var prefix, out error))
                 return false;
-            }
             var port = 0;
             if (index < tokens.Length && !tokens[index].Equals("allow", StringComparison.OrdinalIgnoreCase)
                 && !tokens[index].Equals("deny", StringComparison.OrdinalIgnoreCase))
@@ -70,7 +53,16 @@ internal static class TunnelSourceFilter
                     return false;
                 }
             }
-            parsed.Add(new TunnelSourceRule(allow, network, mask, family, port));
+            // A mapped prefix shorter than /96 spans both native IPv6 and all of IPv4.
+            // Keep both halves at the same position in the first-match rule list.
+            if (address.IsIPv4MappedToIPv6)
+            {
+                if (prefix < 96)
+                    parsed.Add(new TunnelSourceRule(allow, new IPNetwork(address, prefix), port));
+                address = address.MapToIPv4();
+                prefix = Math.Max(0, prefix - 96);
+            }
+            parsed.Add(new TunnelSourceRule(allow, new IPNetwork(address, prefix), port));
         }
         rules = parsed;
         return true;
@@ -86,7 +78,7 @@ internal static class TunnelSourceFilter
             address = address.MapToIPv4();
         foreach (var rule in rules)
         {
-            if (rule.Matches(address, address.AddressFamily, bindPort))
+            if ((rule.Port == 0 || rule.Port == bindPort) && rule.Network.Contains(address))
                 return rule.Allow;
         }
         return false;
@@ -96,85 +88,54 @@ internal static class TunnelSourceFilter
     public static string? Validate(string? text) =>
         TryParse(text, out _, out var error) ? null : error;
 
-    private static bool TryParseAddress(string token, out byte[] network, out byte[] mask,
-        out AddressFamily family, out string? error)
+    private static bool TryParseAddress(string token, out IPAddress address, out int prefix, out string? error)
     {
-        network = mask = [];
-        family = AddressFamily.Unspecified;
+        address = IPAddress.None;
+        prefix = 0;
         error = null;
         var slash = token.IndexOf('/');
-        var addressText = slash < 0 ? token : token[..slash];
-        if (!IPAddress.TryParse(addressText, out var parsed))
+        if (!IPAddress.TryParse(slash < 0 ? token : token[..slash], out var parsed))
         {
             error = $"\"{token}\" is not an IP address, subnet or CIDR range.";
             return false;
         }
-        // Peers are normalized with MapToIPv4; mapped rules must follow the same family
-        // or a deny ::ffff:127.0.0.1 rule would silently stop matching a loopback peer.
-        var mapped = parsed.IsIPv4MappedToIPv6;
-        var originalBits = parsed.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
-        var address = mapped ? parsed.MapToIPv4() : parsed;
+        address = parsed;
         var bits = address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
-        var prefix = bits;
-        if (slash >= 0)
+        if (slash < 0)
         {
-            var suffix = token[(slash + 1)..];
-            if (int.TryParse(suffix, System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture, out var parsedPrefix))
+            prefix = bits;
+            return true;
+        }
+        var suffix = token.AsSpan(slash + 1);
+        if (int.TryParse(suffix, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out prefix))
+        {
+            if (prefix >= 0 && prefix <= bits)
+                return true;
+            error = $"\"{token}\" has a prefix outside 0-{bits}.";
+            return false;
+        }
+        if (!IPAddress.TryParse(suffix, out var netmask) || netmask.AddressFamily != address.AddressFamily)
+        {
+            error = $"\"{token}\" has an invalid prefix or netmask.";
+            return false;
+        }
+        var seenZero = false;
+        foreach (var value in netmask.GetAddressBytes())
+        {
+            for (var bit = 128; bit != 0; bit >>= 1)
             {
-                if (parsedPrefix is < 0 || parsedPrefix > originalBits)
+                if ((value & bit) == 0)
+                    seenZero = true;
+                else if (seenZero)
                 {
-                    error = $"\"{token}\" has a prefix outside 0-{originalBits}.";
+                    error = $"\"{token}\" has a non-contiguous netmask.";
                     return false;
                 }
-                prefix = mapped ? Math.Max(0, parsedPrefix - 96) : parsedPrefix;
-                if (prefix > bits)
-                    prefix = bits;
-            }
-            else if (IPAddress.TryParse(suffix, out var netmask) && netmask.AddressFamily == parsed.AddressFamily)
-            {
-                var maskBytes = netmask.GetAddressBytes();
-                var originalPrefix = 0;
-                var seenZero = false;
-                foreach (var value in maskBytes.SelectMany(value => new[]
-                         {
-                             (byte)((value >> 7) & 1), (byte)((value >> 6) & 1), (byte)((value >> 5) & 1), (byte)((value >> 4) & 1),
-                             (byte)((value >> 3) & 1), (byte)((value >> 2) & 1), (byte)((value >> 1) & 1), (byte)(value & 1),
-                         }))
-                {
-                    if (value == 0)
-                        seenZero = true;
-                    else if (seenZero)
-                    {
-                        error = $"\"{token}\" has a non-contiguous netmask.";
-                        return false;
-                    }
-                    else
-                        originalPrefix++;
-                }
-                prefix = mapped ? Math.Max(0, originalPrefix - 96) : originalPrefix;
-                if (prefix > bits)
-                    prefix = bits;
-            }
-            else
-            {
-                error = $"\"{token}\" has an invalid prefix or netmask.";
-                return false;
+                else
+                    prefix++;
             }
         }
-        var addressBytes = address.GetAddressBytes();
-        var maskBytesResult = new byte[addressBytes.Length];
-        var networkBytes = new byte[addressBytes.Length];
-        for (var index = 0; index < addressBytes.Length; index++)
-        {
-            var remaining = prefix - index * 8;
-            var maskByte = remaining >= 8 ? (byte)0xFF : remaining <= 0 ? (byte)0 : (byte)(0xFF << (8 - remaining));
-            maskBytesResult[index] = maskByte;
-            networkBytes[index] = (byte)(addressBytes[index] & maskByte);
-        }
-        network = networkBytes;
-        mask = maskBytesResult;
-        family = address.AddressFamily;
         return true;
     }
 }

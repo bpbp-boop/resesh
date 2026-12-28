@@ -16,15 +16,18 @@ public sealed class SerialTerminalSessionTests
         private bool _open;
         private bool _breakState;
         private int _disposeCount;
+        private int _flushCount;
 
         public Action? OnOpen { get; init; }
         public Action<byte[]>? OnWrite { get; init; }
+        public Action? OnFlushOutput { get; init; }
         public Action? OnDiscardOutBuffer { get; init; }
         public Action? OnDispose { get; init; }
 
         public bool IsOpen => _open;
         public bool IsDisposed => _disposedEvent.IsSet;
         public int DisposeCount => Volatile.Read(ref _disposeCount);
+        public int FlushCount => Volatile.Read(ref _flushCount);
         public ManualResetEventSlim DisposedSignal => _disposedEvent;
 
         public bool BreakState
@@ -94,6 +97,12 @@ public sealed class SerialTerminalSessionTests
             var copy = buffer.AsSpan(offset, count).ToArray();
             Record("write:" + Encoding.UTF8.GetString(copy));
             OnWrite?.Invoke(copy);
+        }
+
+        public void FlushOutput()
+        {
+            Interlocked.Increment(ref _flushCount);
+            OnFlushOutput?.Invoke();
         }
 
         public void DiscardOutBuffer()
@@ -203,9 +212,98 @@ public sealed class SerialTerminalSessionTests
         session.Write(Enumerable.Repeat((byte)'a', 32).ToArray());
 
         Assert.True(first.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(SpinWait.SpinUntil(() => port.FlushCount == 1, TimeSpan.FromSeconds(2)));
         Assert.False(second.Wait(TimeSpan.FromMilliseconds(150)));
         port.DsrHolding = true;
         Assert.True(second.Wait(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
+    public void DtrDsrWaitsForInFlightSliceToDrainBeforeCheckingDsrAgain()
+    {
+        var flushEntered = new ManualResetEventSlim(false);
+        var releaseFlush = new ManualResetEventSlim(false);
+        var secondSliceWritten = new ManualResetEventSlim(false);
+        var total = 0;
+        FakeSerialPort port = null!;
+        port = new FakeSerialPort
+        {
+            OnWrite = chunk =>
+            {
+                total += chunk.Length;
+                if (total == 32)
+                    secondSliceWritten.Set();
+            },
+            OnFlushOutput = () =>
+            {
+                if (total != 16)
+                    return;
+                flushEntered.Set();
+                releaseFlush.Wait(TimeSpan.FromSeconds(2));
+                port.DsrHolding = false;
+            },
+        };
+        using var session = new SerialTerminalSession((_, _) => port, _ => true);
+        session.Open(Target() with { FlowControl = SerialFlowControl.DtrDsr });
+
+        session.Write(Enumerable.Repeat((byte)'a', 32).ToArray());
+
+        Assert.True(flushEntered.Wait(TimeSpan.FromSeconds(2)));
+        Assert.False(secondSliceWritten.Wait(TimeSpan.FromMilliseconds(100)));
+        releaseFlush.Set();
+        Assert.False(secondSliceWritten.Wait(TimeSpan.FromMilliseconds(150)));
+
+        port.DsrHolding = true;
+        Assert.True(secondSliceWritten.Wait(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
+    public void Dispose_WhileDtrDsrHeldLow_WakesSenderWithoutWritingOrRaisingClosed()
+    {
+        var port = new FakeSerialPort { DsrHolding = false };
+        var closedRaised = false;
+        using var session = new SerialTerminalSession((_, _) => port, _ => true);
+        session.Closed += _ => closedRaised = true;
+        session.Open(Target() with { FlowControl = SerialFlowControl.DtrDsr });
+
+        session.Write("held"u8.ToArray());
+        Thread.Sleep(50);
+        Assert.Empty(port.Events);
+
+        session.Dispose();
+        Assert.True(session.WaitForSenderExit(TimeSpan.FromSeconds(2)));
+        Assert.True(port.DisposedSignal.Wait(TimeSpan.FromSeconds(2)));
+        Assert.DoesNotContain(port.Events, entry => entry.StartsWith("write:", StringComparison.Ordinal));
+        Assert.False(closedRaised);
+    }
+
+    [Fact]
+    public void Dispose_UnblocksBlockedDtrDsrFlushViaPurge()
+    {
+        var flushEntered = new ManualResetEventSlim(false);
+        var flushUnblocked = new ManualResetEventSlim(false);
+        var closedRaised = false;
+        var port = new FakeSerialPort
+        {
+            OnFlushOutput = () =>
+            {
+                flushEntered.Set();
+                flushUnblocked.Wait(TimeSpan.FromSeconds(2));
+                throw new IOException("aborted by purge");
+            },
+            OnDiscardOutBuffer = () => flushUnblocked.Set(),
+        };
+        var session = new SerialTerminalSession((_, _) => port, _ => true);
+        session.Closed += _ => closedRaised = true;
+        session.Open(Target() with { FlowControl = SerialFlowControl.DtrDsr });
+
+        session.Write("stalled"u8.ToArray());
+        Assert.True(flushEntered.Wait(TimeSpan.FromSeconds(2)));
+
+        session.Dispose();
+        Assert.True(port.DisposedSignal.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(session.WaitForSenderExit(TimeSpan.FromSeconds(2)));
+        Assert.False(closedRaised);
     }
 
     [Fact]

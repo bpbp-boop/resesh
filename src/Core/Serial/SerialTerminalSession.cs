@@ -23,6 +23,7 @@ internal interface ISerialPortAdapter : IDisposable
     void Open();
     int Read(byte[] buffer, int offset, int count);
     void Write(byte[] buffer, int offset, int count);
+    void FlushOutput();
     void DiscardOutBuffer();
 }
 
@@ -89,6 +90,8 @@ internal sealed class SystemSerialPortAdapter : ISerialPortAdapter
     public int Read(byte[] buffer, int offset, int count) => _stream!.Read(buffer, offset, count);
 
     public void Write(byte[] buffer, int offset, int count) => _stream!.Write(buffer, offset, count);
+
+    public void FlushOutput() => _stream!.Flush();
 
     public void DiscardOutBuffer() => _port.DiscardOutBuffer();
 
@@ -467,8 +470,9 @@ public sealed class SerialTerminalSession : ITerminalBackend, IBreakSender
                 if (_flowControl == SerialFlowControl.DtrDsr)
                 {
                     // System.IO.Ports cannot wire DSR as a hardware handshake on Windows.
-                    // Check DSR before each small slice so a line that falls mid-buffer
-                    // stops the remainder instead of overrunning the device.
+                    // Send small slices and wait for each to leave the driver before checking
+                    // DSR again, so a line that falls mid-buffer stops the remainder with at
+                    // most one slice already in flight. Close's purge aborts a blocked flush.
                     for (var offset = 0; offset < bytes.Length;)
                     {
                         while (!port.DsrHolding && Volatile.Read(ref _closingPort) == 0 && !_lifecycle.IsStopped
@@ -479,6 +483,7 @@ public sealed class SerialTerminalSession : ITerminalBackend, IBreakSender
                             break;
                         var count = Math.Min(16, bytes.Length - offset);
                         port.Write(bytes, offset, count);
+                        port.FlushOutput();
                         offset += count;
                     }
                     if (Volatile.Read(ref _closingPort) != 0 || _lifecycle.IsStopped)

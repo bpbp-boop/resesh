@@ -3,6 +3,7 @@
     Style="{StaticResource DefaultContentDialogStyle}"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="TFTP Server"
     CloseButtonText="Close"
     DefaultButton="Close"
     Closed="Dialog_Closed">
@@ -13,8 +14,6 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="Body" Spacing="12" Width="540" Padding="0,0,12,0">
-            <TextBlock Text="Serves files from one folder (and its subfolders) to devices using TFTP." TextWrapping="Wrap" />
-
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

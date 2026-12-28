@@ -16,34 +16,22 @@ namespace Resesh.Core.Ssh;
 internal sealed class HalfCloseForwardedPort : ForwardedPort
 {
     private const string ChannelTypeName = "Renci.SshNet.Channels.ChannelDirectTcpip";
-    private const string SessionTypeName = "Renci.SshNet.ISession";
     private const BindingFlags InstanceMembers = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const DynamicallyAccessedMemberTypes ChannelMembers = DynamicallyAccessedMemberTypes.PublicMethods
         | DynamicallyAccessedMemberTypes.NonPublicMethods | DynamicallyAccessedMemberTypes.PublicProperties
         | DynamicallyAccessedMemberTypes.NonPublicProperties;
 
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties,
-        typeof(ForwardedPort))]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods,
-        SessionTypeName, "Renci.SshNet")]
-    [DynamicDependency(ChannelMembers, ChannelTypeName, "Renci.SshNet")]
     private static readonly PropertyInfo? SessionProperty = typeof(ForwardedPort).GetProperty("Session", InstanceMembers);
-    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)]
-    private static readonly Type? SessionType = FindSessionType();
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods,
-        SessionTypeName, "Renci.SshNet")]
-    private static readonly MethodInfo? CreateChannelMethod = SessionType?.GetMethod("CreateChannelDirectTcpip",
-        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+    // Root the interface method by its literal name. SSH.NET implements it explicitly;
+    // dispatch through ISession keeps the implementation without naming it to the linker.
+    private static readonly MethodInfo? CreateChannelMethod = Type.GetType("Renci.SshNet.ISession, Renci.SshNet")
+        ?.GetMethod("CreateChannelDirectTcpip", InstanceMembers, []);
     [DynamicallyAccessedMembers(ChannelMembers)]
     private static readonly Type? ChannelType = FindChannelType();
-    [DynamicDependency(ChannelMembers, ChannelTypeName, "Renci.SshNet")]
     private static readonly MethodInfo? OpenMethod = ChannelType?.GetMethod("Open", InstanceMembers,
         [typeof(string), typeof(uint), typeof(IForwardedPort), typeof(Socket)]);
-    [DynamicDependency(ChannelMembers, ChannelTypeName, "Renci.SshNet")]
     private static readonly MethodInfo? BindMethod = ChannelType?.GetMethod("Bind", InstanceMembers, []);
-    [DynamicDependency(ChannelMembers, ChannelTypeName, "Renci.SshNet")]
     private static readonly MethodInfo? SendEofMethod = ChannelType?.GetMethod("SendEof", InstanceMembers, []);
-    [DynamicDependency(ChannelMembers, ChannelTypeName, "Renci.SshNet")]
     private static readonly PropertyInfo? IsOpenProperty = ChannelType?.GetProperty("IsOpen", InstanceMembers);
 
     private readonly string _bindAddress;
@@ -80,14 +68,6 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
     [UnconditionalSuppressMessage("Trimming", "IL2073", Justification = "DynamicDependency keeps the type's methods.")]
     [return: DynamicallyAccessedMembers(ChannelMembers)]
     private static Type? FindChannelType() => typeof(SshClient).Assembly.GetType(ChannelTypeName);
-
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods,
-        SessionTypeName, "Renci.SshNet")]
-    [DynamicDependency("Renci.SshNet.ISession.CreateChannelDirectTcpip", "Renci.SshNet.Session", "Renci.SshNet")]
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "DynamicDependency keeps the named type.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2073", Justification = "DynamicDependency keeps the type's methods.")]
-    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)]
-    private static Type? FindSessionType() => typeof(SshClient).Assembly.GetType(SessionTypeName);
 
     protected override void StartPort()
     {

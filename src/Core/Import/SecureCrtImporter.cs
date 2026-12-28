@@ -179,8 +179,9 @@ public static class SecureCrtImporter
             {
                 // Real session files store nonempty descriptions as Z:"Description"=<count>
                 // followed by that many indented lines; 00000000 means no description.
+                // The count is untrusted: grow only as lines are actually consumed.
                 var count = TryParseDHex(value, out var parsedCount) ? Math.Max(0, parsedCount) : 0;
-                var parts = new List<string>(count);
+                var parts = new List<string>();
                 for (var part = 0; part < count && lineIndex + 1 < lines.Length; part++)
                     parts.Add(lines[++lineIndex].TrimEnd('\r').Trim());
                 description = string.Join('\n', parts);

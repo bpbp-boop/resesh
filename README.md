@@ -101,6 +101,7 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
   network-device exec timers alive with a string or protocol NO-OP, answer login prompts
   automatically, translate CR/8-bit/answerback for old gear, and hold uploads while DSR is low.
 - **TFTP server** (File › TFTP Server…) serving one folder for config backups and firmware loads.
+  Up to 32 transfers can run at once. If a device reports “Server busy”, retry after a transfer finishes.
 
 ### Command history and compare
 

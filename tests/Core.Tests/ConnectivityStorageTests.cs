@@ -111,6 +111,25 @@ public sealed class ConnectivityStorageTests : IDisposable
         Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.0.0.1"), 8080));
     }
 
+    [Theory]
+    [InlineData("0", "::1", true)]
+    [InlineData("::", "::1", true)]
+    [InlineData("95", "::fffe:0:1", true)]
+    [InlineData("ffff:ffff:ffff:ffff:ffff:fffe::", "::fffe:0:1", true)]
+    [InlineData("95", "::1", false)]
+    [InlineData("96", "::fffe:0:1", false)]
+    [InlineData("128", "::1", false)]
+    public void MappedRulesKeepBothAddressFamiliesInOrder(string mask, string native, bool denied)
+    {
+        var filter = $"deny ::ffff:127.0.0.1/{mask} 8080; allow ::/0; allow 0.0.0.0/0";
+        Assert.True(TunnelSourceFilter.TryParse(filter, out var rules, out _));
+        Assert.Equal(!denied, TunnelSourceFilter.Allows(rules, IPAddress.Parse(native), 8080));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback.MapToIPv6(), 8080));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse(native), 8081));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8081));
+    }
+
     [Fact]
     public void TunnelValidationCoversSourceFiltersAndLaunchFields()
     {

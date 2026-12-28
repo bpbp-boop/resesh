@@ -534,9 +534,12 @@ public sealed unsafe partial class NativeTerminalSurface
             AnnotationsUs = FrameStats.Microseconds(0, annotationTicks),
             KeyframeUs = FrameStats.Microseconds(0, keyframeTicks),
         });
-        if (parsedBytes > 0 && stats.PendingInputTicks != 0 && stats.PendingInputTicks <= readEnd
-            && Interlocked.CompareExchange(ref _statsPendingInputTicks, 0, stats.PendingInputTicks) == stats.PendingInputTicks)
+        if (parsedBytes > 0 && stats.PendingInputTicks != 0 && stats.PendingInputTicks <= readEnd)
+        {
+            // A key typed during Draw belongs to the next frame, but this sample is still valid.
+            Interlocked.CompareExchange(ref _statsPendingInputTicks, 0, stats.PendingInputTicks);
             FrameStats.InputLatency(_renderer.StatsSurface, frameNumber, stats.PendingInputTicks, end);
+        }
         _statsLastFrame = frameStart;
     }
 }

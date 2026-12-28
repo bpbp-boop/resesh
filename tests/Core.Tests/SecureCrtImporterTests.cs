@@ -172,6 +172,16 @@ public sealed class SecureCrtImporterTests
     }
 
     [Fact]
+    public void Parse_HugeDescriptionCountOnlyConsumesAvailableLines()
+    {
+        var candidate = SecureCrtImporter.Parse(
+            "S:\"Hostname\"=h\nZ:\"Description\"=7FFFFFFF\n  first line\n  second line",
+            "x", "", "x.ini");
+
+        Assert.Equal("first line\nsecond line", candidate.Notes);
+    }
+
+    [Fact]
     public void Parse_SerialAliasesAndUnsupportedPorts()
     {
         var alias = SecureCrtImporter.Parse(

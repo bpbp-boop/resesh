@@ -16,18 +16,21 @@ namespace Resesh.Core.Ssh;
 internal sealed class SshProxyCommandRoute : IDisposable
 {
     private const int MaxStderrCharacters = 2048;
+    private static readonly TimeSpan StderrDrainWait = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan StdoutDrainWait = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ExitPublicationWait = TimeSpan.FromSeconds(1);
 
     private readonly Process _process;
     private readonly TcpListener _listener;
-    private readonly CancellationTokenSource _acceptCancellation = new();
+    private readonly CancellationTokenSource _cancellation = new();
+    private readonly TaskCompletionSource<string?> _failure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _acceptTask;
     private readonly Task _stderrTask;
-    private readonly Task<int> _exitTask;
     private readonly Task _exitHandled;
     private readonly object _stderrGate = new();
     private readonly StringBuilder _stderr = new();
     private TcpClient? _client;
-    private volatile string? _failure;
+    private volatile bool _relayEnded;
     private int _disposed;
 
     private SshProxyCommandRoute(Process process, TcpListener listener)
@@ -36,13 +39,8 @@ internal sealed class SshProxyCommandRoute : IDisposable
         _listener = listener;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         _stderrTask = DrainStderrAsync(process.StandardError.BaseStream);
-        _exitTask = Task.Run(() =>
-        {
-            process.WaitForExit();
-            return process.ExitCode;
-        });
-        _exitHandled = _exitTask.ContinueWith(task => OnProcessExited(task.Result), TaskScheduler.Default);
         _acceptTask = AcceptLoopAsync();
+        _exitHandled = WatchExitAsync();
     }
 
     public string Host => Tunnel.Loopback;
@@ -50,7 +48,17 @@ internal sealed class SshProxyCommandRoute : IDisposable
     public int Port { get; }
 
     /// <summary>Why the command ended or could not start, once known.</summary>
-    public string? Failure => _failure;
+    public string? Failure
+    {
+        get
+        {
+            // Pipe EOF can precede the process exit notification. Only wait on a failed
+            // relay, never on a live command (for example after an SSH login rejection).
+            if (!_failure.Task.IsCompleted && (_relayEnded || _acceptTask.IsCompleted))
+                _failure.Task.Wait(ExitPublicationWait);
+            return _failure.Task.IsCompletedSuccessfully ? _failure.Task.Result : null;
+        }
+    }
 
     public static SshProxyCommandRoute? Open(Session session, CancellationToken cancellationToken)
     {
@@ -168,68 +176,52 @@ internal sealed class SshProxyCommandRoute : IDisposable
     {
         try
         {
-            using var client = await _listener.AcceptTcpClientAsync(_acceptCancellation.Token);
-            if (Interlocked.CompareExchange(ref _client, client, null) is not null)
-                return;
+            using var client = await _listener.AcceptTcpClientAsync(_cancellation.Token).ConfigureAwait(false);
+            Volatile.Write(ref _client, client);
             _listener.Stop();
-            using var streams = new LinkedStreams(client, _process);
-            await streams.RunAsync(_acceptCancellation.Token);
+            using var network = client.GetStream();
+            using var stdin = _process.StandardInput.BaseStream;
+            using var stdout = _process.StandardOutput.BaseStream;
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
+            var toProcess = PumpAsync(network, stdin, flush: true, stop.Token);
+            var toClient = PumpAsync(stdout, network, flush: false, stop.Token);
+            var first = await Task.WhenAny(toProcess, toClient).ConfigureAwait(false);
+            // A broken stdin pipe does not mean the command's last reply has drained.
+            // A client disconnect, on the other hand, leaves nobody to drain it to.
+            if (first == toProcess && await toProcess.ConfigureAwait(false))
+                await toClient.WaitAsync(StdoutDrainWait).ConfigureAwait(false);
+            _relayEnded = true;
+            stop.Cancel();
         }
-        catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException or IOException)
+        catch (Exception exception) when (exception is OperationCanceledException or SocketException
+            or ObjectDisposedException or IOException or TimeoutException)
         {
         }
     }
 
-    /// <summary>Pumps bytes both ways between the SSH client and the command's pipes.</summary>
-    private sealed class LinkedStreams : IDisposable
+    /// <summary>Returns true when the destination closed, false on source EOF or cancellation.</summary>
+    private static async Task<bool> PumpAsync(Stream source, Stream destination, bool flush, CancellationToken token)
     {
-        private readonly NetworkStream _clientStream;
-        private readonly Stream _stdin;
-        private readonly Stream _stdout;
-
-        public LinkedStreams(TcpClient client, Process process)
+        var buffer = new byte[16 * 1024];
+        var writing = false;
+        try
         {
-            _clientStream = client.GetStream();
-            _stdin = process.StandardInput.BaseStream;
-            _stdout = process.StandardOutput.BaseStream;
-        }
-
-        public async Task RunAsync(CancellationToken cancellationToken)
-        {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var toProcess = PumpAsync(_clientStream, _stdin, flush: true, deadline.Token);
-            var toClient = PumpAsync(_stdout, _clientStream, flush: false, deadline.Token);
-            await Task.WhenAny(toProcess, toClient);
-            deadline.Cancel();
-            try
-            {
-                await Task.WhenAll(toProcess, toClient).WaitAsync(TimeSpan.FromSeconds(1));
-            }
-            catch (Exception exception) when (exception is OperationCanceledException or IOException or SocketException
-                or ObjectDisposedException or TimeoutException)
-            {
-            }
-        }
-
-        private static async Task PumpAsync(Stream source, Stream target, bool flush, CancellationToken cancellationToken)
-        {
-            var buffer = new byte[16 * 1024];
             while (true)
             {
-                var read = await source.ReadAsync(buffer, cancellationToken);
-                if (read <= 0)
-                    return;
-                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                var read = await source.ReadAsync(buffer, token).ConfigureAwait(false);
+                if (read == 0)
+                    return false;
+                writing = true;
+                await destination.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
                 if (flush)
-                    await target.FlushAsync(cancellationToken);
+                    await destination.FlushAsync(token).ConfigureAwait(false);
+                writing = false;
             }
         }
-
-        public void Dispose()
+        catch (Exception exception) when (exception is IOException or SocketException
+            or OperationCanceledException or ObjectDisposedException)
         {
-            try { _stdin.Dispose(); } catch (ObjectDisposedException) { }
-            try { _stdout.Dispose(); } catch (ObjectDisposedException) { }
-            try { _clientStream.Dispose(); } catch (ObjectDisposedException) { }
+            return writing && !token.IsCancellationRequested;
         }
     }
 
@@ -240,7 +232,7 @@ internal sealed class SshProxyCommandRoute : IDisposable
         {
             while (true)
             {
-                var read = await stream.ReadAsync(buffer);
+                var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
                 if (read <= 0)
                     return;
                 var text = Encoding.UTF8.GetString(buffer, 0, read);
@@ -257,28 +249,35 @@ internal sealed class SshProxyCommandRoute : IDisposable
         }
     }
 
-    private void OnProcessExited(int exitCode)
+    private async Task WatchExitAsync()
     {
-        if (Volatile.Read(ref _disposed) != 0)
-            return;
-        try { _stderrTask.Wait(TimeSpan.FromMilliseconds(200)); } catch (AggregateException) { }
-        if (Volatile.Read(ref _disposed) != 0)
-            return;
-        string detail;
-        lock (_stderrGate)
-            detail = _stderr.ToString().Trim();
-        _failure = $"The proxy command ended (exit code {exitCode})"
-            + (detail.Length > 0 ? $": {detail}" : ".");
-        Interlocked.Exchange(ref _client, null)?.Dispose();
-        try { _acceptCancellation.Cancel(); } catch (ObjectDisposedException) { }
-        try { _listener.Stop(); } catch (ObjectDisposedException) { }
+        var token = _cancellation.Token;
+        try
+        {
+            await _process.WaitForExitAsync(token).ConfigureAwait(false);
+            _listener.Stop();
+            try { await _stderrTask.WaitAsync(StderrDrainWait, token).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            string detail;
+            lock (_stderrGate)
+                detail = _stderr.ToString().Trim();
+            _failure.TrySetResult($"The proxy command ended (exit code {_process.ExitCode})"
+                + (detail.Length > 0 ? $": {detail}" : "."));
+
+            // The accept task owns the client through the last stdout write, even when
+            // the process exits between accepting the connection and starting the pumps.
+            try { await _acceptTask.WaitAsync(StdoutDrainWait, token).ConfigureAwait(false); }
+            catch (TimeoutException) { Interlocked.Exchange(ref _client, null)?.Dispose(); }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        try { _acceptCancellation.Cancel(); } catch (ObjectDisposedException) { }
+        _failure.TrySetResult(null);
+        _cancellation.Cancel();
         try { _listener.Stop(); } catch (ObjectDisposedException) { }
         Interlocked.Exchange(ref _client, null)?.Dispose();
         try { _process.StandardInput.BaseStream.Close(); } catch (Exception) { }
@@ -294,6 +293,6 @@ internal sealed class SshProxyCommandRoute : IDisposable
         try { _acceptTask.Wait(TimeSpan.FromMilliseconds(200)); } catch (Exception) { }
         try { _exitHandled.Wait(TimeSpan.FromMilliseconds(500)); } catch (Exception) { }
         try { _process.Dispose(); } catch (Exception) { }
-        _acceptCancellation.Dispose();
+        _cancellation.Dispose();
     }
 }

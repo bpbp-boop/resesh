@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -17,19 +18,23 @@ public sealed class TftpServerTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
-    private TftpServer Start(Action<string>? log = null, bool allowUpload = true, bool allowOverwrite = false)
+    private TftpServer Start(Action<string>? log = null, bool allowUpload = true, bool allowOverwrite = false,
+        int? maxConcurrentTransfers = null, int transferTimeoutSeconds = 1)
     {
-        _server = new TftpServer(new TftpServerOptions
+        var options = new TftpServerOptions
         {
             BindAddress = IPAddress.Loopback,
             Port = 0,
             RootDirectory = _root,
             AllowUpload = allowUpload,
             AllowOverwrite = allowOverwrite,
-            TransferTimeoutSeconds = 1,
+            TransferTimeoutSeconds = transferTimeoutSeconds,
             MaxRetries = 2,
             LogPath = Path.Combine(_root, "tftp.log"),
-        }, log);
+        };
+        if (maxConcurrentTransfers is not null)
+            options.MaxConcurrentTransfers = maxConcurrentTransfers.Value;
+        _server = new TftpServer(options, log);
         _server.Start();
         return _server;
     }
@@ -174,6 +179,252 @@ public sealed class TftpServerTests : IDisposable
         Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(refused.AsSpan(2)));
     }
 
+    [Fact]
+    public async Task RejectsTransfersBeyondLimitAndReleasesSlotAfterCleanup()
+    {
+        var server = Start(maxConcurrentTransfers: 1);
+        using var first = new TftpClient(server.Port);
+        var ack0 = await first.Request(2, "first.cfg", "octet");
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(ack0));
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16BigEndian(ack0.AsSpan(2)));
+
+        using var second = new TftpClient(server.Port);
+        var busy = await second.Request(2, "second.cfg", "octet");
+        Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(busy));
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16BigEndian(busy.AsSpan(2)));
+
+        await first.SendError(0, "abort");
+        await WaitFor(() => !Directory.EnumerateFiles(_root, "*.tftp").Any());
+
+        byte[]? accepted = null;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            accepted = await second.Request(2, "second.cfg", "octet");
+            if (BinaryPrimitives.ReadUInt16BigEndian(accepted) == 4)
+                break;
+            Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(accepted));
+            Assert.Equal(0, BinaryPrimitives.ReadUInt16BigEndian(accepted.AsSpan(2)));
+            await Task.Delay(20);
+        }
+        Assert.NotNull(accepted);
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(accepted!));
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16BigEndian(accepted!.AsSpan(2)));
+    }
+
+    [Fact]
+    public async Task RetransmittedFinalDataGetsAcknowledgedWithoutRecommitOrDuplicateLog()
+    {
+        var logs = new ConcurrentQueue<string>();
+        var server = Start(logs.Enqueue);
+        using var client = new TftpClient(server.Port);
+        var content = "original"u8.ToArray();
+        var oack = await client.Request(2, "dally.cfg", "octet", "blksize", "512", "tsize", content.Length.ToString());
+        Assert.Equal(6, BinaryPrimitives.ReadUInt16BigEndian(oack));
+
+        await client.SendData(1, content);
+        var ack = await client.Receive();
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(ack));
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16BigEndian(ack.AsSpan(2)));
+
+        var path = Path.Combine(_root, "dally.cfg");
+        Assert.Equal(content, await File.ReadAllBytesAsync(path));
+        await WaitFor(() => logs.Any(line => line.Contains("upload dally.cfg", StringComparison.Ordinal)
+            && line.Contains(" bytes ok", StringComparison.Ordinal)));
+
+        await File.WriteAllTextAsync(path, "replaced");
+        await client.SendData(1, content);
+        var duplicateAck = await client.Receive();
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(duplicateAck));
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16BigEndian(duplicateAck.AsSpan(2)));
+        Assert.Equal("replaced", await File.ReadAllTextAsync(path));
+
+        var uploads = logs.Where(line => line.Contains("upload dally.cfg", StringComparison.Ordinal)).ToArray();
+        Assert.Single(uploads);
+        Assert.Contains(" bytes ok", uploads[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DallyAfterFinalAckEndsWhenServerStops()
+    {
+        var server = Start(transferTimeoutSeconds: 10);
+        using var client = new TftpClient(server.Port);
+        var oack = await client.Request(2, "long-dally.cfg", "octet", "timeout", "10");
+        Assert.Equal(6, BinaryPrimitives.ReadUInt16BigEndian(oack));
+        await client.SendData(1, "done"u8.ToArray());
+        var ack = await client.Receive();
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(ack));
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16BigEndian(ack.AsSpan(2)));
+        await WaitFor(() => File.Exists(Path.Combine(_root, "long-dally.cfg")));
+
+        await Task.Run(server.Stop).WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task ReparsePointAncestorsAndTargetsAreRefused()
+    {
+        var outside = Directory.CreateTempSubdirectory("tftp-outside").FullName;
+        var ancestor = Path.Combine(_root, "linked");
+        var target = Path.Combine(_root, "target");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(outside, "secret.txt"), "secret");
+            if (!TryCreateDirectoryLink(ancestor, outside) || !TryCreateDirectoryLink(target, outside))
+                return;
+
+            var server = Start();
+            using (var download = new TftpClient(server.Port))
+            {
+                var response = await download.Request(1, "linked/secret.txt", "octet");
+                Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(response));
+                Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(2)));
+            }
+            using (var upload = new TftpClient(server.Port))
+            {
+                var response = await upload.Request(2, "linked/new.cfg", "octet");
+                Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(response));
+                Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(2)));
+            }
+            using (var targetRead = new TftpClient(server.Port))
+            {
+                var response = await targetRead.Request(1, "target", "octet");
+                Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(response));
+                Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(2)));
+            }
+            using (var targetWrite = new TftpClient(server.Port))
+            {
+                var response = await targetWrite.Request(2, "target", "octet");
+                Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(response));
+                Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(2)));
+            }
+            Assert.False(File.Exists(Path.Combine(outside, "new.cfg")));
+            Assert.Empty(Directory.EnumerateFiles(outside, "*.tftp"));
+        }
+        finally
+        {
+            DeleteLink(ancestor);
+            DeleteLink(target);
+            try { Directory.Delete(outside, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task DanglingSymlinkTargetIsRefusedAsPathViolation()
+    {
+        var outside = Directory.CreateTempSubdirectory("tftp-outside").FullName;
+        var dangling = Path.Combine(_root, "dangling.cfg");
+        try
+        {
+            if (!TryCreateFileLink(dangling, Path.Combine(outside, "missing.cfg")))
+                return;
+            var server = Start();
+            using var client = new TftpClient(server.Port);
+            var response = await client.Request(1, "dangling.cfg", "octet");
+            Assert.Equal(5, BinaryPrimitives.ReadUInt16BigEndian(response));
+            Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(2)));
+        }
+        finally
+        {
+            DeleteLink(dangling);
+            try { Directory.Delete(outside, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task CommitRechecksTargetForReparsePointAfterUploadStarts()
+    {
+        var outside = Directory.CreateTempSubdirectory("tftp-outside").FullName;
+        var target = Path.Combine(_root, "raced.cfg");
+        try
+        {
+            var logs = new ConcurrentQueue<string>();
+            var server = Start(logs.Enqueue, allowOverwrite: true);
+            using var client = new TftpClient(server.Port);
+            var ack0 = await client.Request(2, "raced.cfg", "octet");
+            Assert.Equal(4, BinaryPrimitives.ReadUInt16BigEndian(ack0));
+            Assert.NotEmpty(Directory.EnumerateFiles(_root, "*.tftp"));
+            if (!TryCreateDirectoryLink(target, outside))
+                return;
+
+            await client.SendData(1, "data"u8.ToArray());
+            await WaitFor(() => logs.Any(line => line.Contains("upload raced.cfg", StringComparison.Ordinal)
+                && line.Contains("failed", StringComparison.Ordinal)));
+            var failure = logs.First(line => line.Contains("upload raced.cfg", StringComparison.Ordinal));
+            Assert.Contains("Access violation.", failure, StringComparison.Ordinal);
+            Assert.True((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
+            Assert.DoesNotContain(logs, line => line.Contains("upload raced.cfg", StringComparison.Ordinal)
+                && line.Contains(" bytes ok", StringComparison.Ordinal));
+        }
+        finally
+        {
+            DeleteLink(target);
+            try { Directory.Delete(outside, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private static bool TryCreateDirectoryLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return Directory.Exists(link);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+        }
+        if (!OperatingSystem.IsWindows())
+            return false;
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/d /c mklink /J \"{link}\" \"{target}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            if (process is null)
+                return false;
+            process.WaitForExit(5000);
+            return process.HasExited && process.ExitCode == 0 && Directory.Exists(link);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryCreateFileLink(string link, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+            return (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static void DeleteLink(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path);
+            else
+                File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     private static Dictionary<string, string> ParseOptions(ReadOnlySpan<byte> payload)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -245,6 +496,16 @@ public sealed class TftpServerTests : IDisposable
 
         public Task SendAck(ushort block) => Send(4, block, []);
         public Task SendData(ushort block, byte[] payload) => Send(3, block, payload);
+
+        public Task SendError(ushort code, string message)
+        {
+            var text = Encoding.ASCII.GetBytes(message);
+            var packet = new byte[4 + text.Length + 1];
+            BinaryPrimitives.WriteUInt16BigEndian(packet, 5);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), code);
+            text.CopyTo(packet.AsSpan(4));
+            return _socket.SendToAsync(packet, SocketFlags.None, _peer);
+        }
 
         private Task Send(ushort opcode, ushort block, byte[] payload)
         {

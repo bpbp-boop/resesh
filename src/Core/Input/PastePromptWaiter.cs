@@ -7,14 +7,27 @@ namespace Resesh.Core.Input;
 public sealed class PastePromptWaiter
 {
     private readonly byte[] _expect;
+    private readonly int[] _expectPrefix;
     private readonly object _gate = new();
-    private readonly List<byte> _buffered = [];
     private TaskCompletionSource<bool>? _waiter;
     private bool _matched;
+    private int _expectState;
+
+    // The command echo to drop for the current line, as a KMP matcher. Pending bytes are a
+    // prefix of the echo that has not been ruled out as its start; they are held briefly so
+    // a prompt-looking character inside the echo cannot complete a wait.
+    private byte[] _echo = [];
+    private int[] _echoPrefix = [];
+    private byte[] _echoPending = [];
+    private int _echoLength;
+    private int _echoState;
+    private int _echoHead;
+    private bool _echoActive;
 
     public PastePromptWaiter(string expect)
     {
-        _expect = Encoding.UTF8.GetBytes(expect);
+        _expect = Lower(Encoding.UTF8.GetBytes(expect));
+        _expectPrefix = BuildPrefix(_expect);
     }
 
     /// <summary>Forgets text seen before the next line is sent.</summary>
@@ -22,125 +35,225 @@ public sealed class PastePromptWaiter
     {
         lock (_gate)
         {
-            _buffered.Clear();
+            ResetMatch();
+            _matched = false;
+        }
+    }
+
+    /// <summary>Forgets text seen before the line whose command bytes are
+    /// <paramref name="sentLine"/> is sent, and ignores that command's echo when it returns
+    /// from the device.</summary>
+    public void Reset(ReadOnlySpan<byte> sentLine)
+    {
+        lock (_gate)
+        {
+            ResetMatch();
+            _matched = false;
+            SetEcho(sentLine);
+        }
+    }
+
+    /// <summary>Forgets text seen before the line whose command is
+    /// <paramref name="sentLine"/> is sent, and ignores that command's echo.</summary>
+    public void Reset(string sentLine)
+    {
+        var max = Encoding.UTF8.GetMaxByteCount(sentLine.Length);
+        Span<byte> buffer = max <= 512 ? stackalloc byte[max] : new byte[max];
+        var length = Encoding.UTF8.GetBytes(sentLine, buffer);
+        lock (_gate)
+        {
+            ResetMatch();
+            _matched = false;
+            SetEcho(buffer[..length]);
+        }
+    }
+
+    /// <summary>Starts prompt matching after the line's Enter has been sent. Output seen
+    /// before the Enter cannot release the wait, while an echo still arriving is ignored.</summary>
+    public void BeginPrompt()
+    {
+        lock (_gate)
+        {
+            _expectState = 0;
             _matched = false;
         }
     }
 
     /// <summary>Feeds output from the connection. Matching is ordinal and case-insensitive.
-    /// A complete match is recorded before the buffer is trimmed, whether or not a wait is
-    /// active yet; otherwise only a suffix that could begin a match is retained.</summary>
+    /// A complete match is recorded whether or not a wait is active yet; a command echo armed
+    /// by <see cref="Reset(ReadOnlySpan{byte})"/> is skipped first.</summary>
     public void Feed(ReadOnlySpan<byte> data)
     {
         if (_expect.Length == 0 || data.Length == 0)
             return;
         lock (_gate)
         {
-            _buffered.AddRange(data);
-            if (Find() >= 0)
-            {
-                _buffered.Clear();
-                if (_waiter is not null)
-                {
-                    var waiter = _waiter;
-                    _waiter = null;
-                    waiter.TrySetResult(true);
-                }
-                else
-                {
-                    _matched = true;
-                }
+            if (_matched)
                 return;
+            for (var index = 0; index < data.Length; index++)
+            {
+                if (FeedByte(data[index]))
+                    return;
             }
-            RetainPartialSuffix();
         }
     }
 
-    private void RetainPartialSuffix()
+    private bool FeedByte(byte original)
     {
-        var keep = Math.Min(_expect.Length - 1, _buffered.Count);
-        for (var length = keep; length > 0; length--)
+        if (_echoActive)
         {
-            if (!SuffixMatchesPrefix(length))
-                continue;
-            if (length < _buffered.Count)
-                _buffered.RemoveRange(0, _buffered.Count - length);
-            return;
-        }
-        _buffered.Clear();
-    }
-
-    private bool SuffixMatchesPrefix(int length)
-    {
-        var start = _buffered.Count - length;
-        for (var index = 0; index < length; index++)
-        {
-            var left = _buffered[start + index];
-            var right = _expect[index];
-            if (left is >= (byte)'A' and <= (byte)'Z')
-                left += 32;
-            if (right is >= (byte)'A' and <= (byte)'Z')
-                right += 32;
-            if (left != right)
+            var value = Lower(original);
+            while (_echoState > 0 && value != _echo[_echoState])
+            {
+                var fallback = _echoPrefix[_echoState - 1];
+                var emitCount = _echoState - fallback;
+                for (var index = 0; index < emitCount; index++)
+                {
+                    var pending = _echoPending[_echoHead];
+                    _echoHead = (_echoHead + 1) % _echoLength;
+                    if (FeedPromptByte(pending))
+                        return true;
+                }
+                _echoState = fallback;
+            }
+            if (value == _echo[_echoState])
+            {
+                _echoPending[(_echoHead + _echoState) % _echoLength] = original;
+                _echoState++;
+                if (_echoState == _echoLength)
+                {
+                    _echoActive = false;
+                    _echoState = 0;
+                    _echoHead = 0;
+                }
                 return false;
+            }
         }
+        return FeedPromptByte(original);
+    }
+
+    private bool FeedPromptByte(byte original)
+    {
+        var value = Lower(original);
+        while (_expectState > 0 && value != _expect[_expectState])
+            _expectState = _expectPrefix[_expectState - 1];
+        if (value != _expect[_expectState])
+            return false;
+        _expectState++;
+        if (_expectState < _expect.Length)
+            return false;
+        _expectState = 0;
+        RecordMatch();
         return true;
     }
 
+    private void RecordMatch()
+    {
+        _echoActive = false;
+        _echoState = 0;
+        _echoHead = 0;
+        if (_waiter is not null)
+        {
+            var waiter = _waiter;
+            _waiter = null;
+            waiter.TrySetResult(true);
+        }
+        else
+        {
+            _matched = true;
+        }
+    }
+
+    private void ResetMatch()
+    {
+        _expectState = 0;
+        _echoActive = false;
+        _echoState = 0;
+        _echoHead = 0;
+        _echoLength = 0;
+    }
+
+    private void SetEcho(ReadOnlySpan<byte> sentLine)
+    {
+        if (sentLine.Length == 0)
+            return;
+        if (_echo.Length < sentLine.Length)
+        {
+            _echo = new byte[sentLine.Length];
+            _echoPrefix = new int[sentLine.Length];
+            _echoPending = new byte[sentLine.Length];
+        }
+        _echoLength = sentLine.Length;
+        for (var index = 0; index < _echoLength; index++)
+            _echo[index] = Lower(sentLine[index]);
+        _echoPrefix[0] = 0;
+        for (int index = 1, matched = 0; index < _echoLength; index++)
+        {
+            while (matched > 0 && _echo[index] != _echo[matched])
+                matched = _echoPrefix[matched - 1];
+            if (_echo[index] == _echo[matched])
+                matched++;
+            _echoPrefix[index] = matched;
+        }
+        _echoState = 0;
+        _echoHead = 0;
+        _echoActive = true;
+    }
+
     /// <summary>Waits until the prompt appears or <paramref name="timeout"/> expires. A prompt
-    /// already buffered since the previous wait completes immediately.</summary>
+    /// already seen since the previous wait completes immediately.</summary>
     public async Task<bool> WaitAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
-        Task<bool> wait;
+        TaskCompletionSource<bool> waiter;
         lock (_gate)
         {
-            if (_matched || Find() >= 0)
+            if (_matched)
             {
                 _matched = false;
-                _buffered.Clear();
+                ResetMatch();
                 return true;
             }
-            _waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            wait = _waiter.Task;
+            waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiter = waiter;
         }
         try
         {
-            return await wait.WaitAsync(timeout, cancellationToken);
+            return await waiter.Task.WaitAsync(timeout, cancellationToken);
         }
         catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
         {
             lock (_gate)
             {
-                _waiter = null;
-                _buffered.Clear();
+                if (ReferenceEquals(_waiter, waiter))
+                    _waiter = null;
+                ResetMatch();
+                _matched = false;
             }
             return false;
         }
     }
 
-    private int Find()
+    private static byte[] Lower(byte[] pattern)
     {
-        var limit = _buffered.Count - _expect.Length;
-        for (var start = 0; start <= limit; start++)
-        {
-            var match = true;
-            for (var offset = 0; offset < _expect.Length; offset++)
-            {
-                var left = _buffered[start + offset];
-                var right = _expect[offset];
-                if (left is >= (byte)'A' and <= (byte)'Z')
-                    left += 32;
-                if (right is >= (byte)'A' and <= (byte)'Z')
-                    right += 32;
-                if (left != right)
-                {
-                    match = false;
-                    break;
-                }
-            }
-            if (match)
-                return start;
-        }
-        return -1;
+        for (var index = 0; index < pattern.Length; index++)
+            pattern[index] = Lower(pattern[index]);
+        return pattern;
     }
+
+    private static int[] BuildPrefix(byte[] pattern)
+    {
+        var prefix = new int[pattern.Length];
+        for (int index = 1, matched = 0; index < pattern.Length; index++)
+        {
+            while (matched > 0 && pattern[index] != pattern[matched])
+                matched = prefix[matched - 1];
+            if (pattern[index] == pattern[matched])
+                matched++;
+            prefix[index] = matched;
+        }
+        return prefix;
+    }
+
+    private static byte Lower(byte value) =>
+        value is >= (byte)'A' and <= (byte)'Z' ? (byte)(value + 32) : value;
 }

@@ -123,6 +123,38 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void NullLogonActionInFileFallsBackToBackup()
+    {
+        var good = NewSession() with { LogonActions = [new LogonAction { Expect = "login:", Send = "\\s" }] };
+        var store = NewStore();
+        store.Add(good);
+        File.Copy(StorePath, StorePath + ".bak", overwrite: true);
+        File.WriteAllText(StorePath, "{\"sessions\":[{\"name\":\"bad\",\"logonActions\":[null]}]}");
+
+        var recovered = NewStore();
+        Assert.Equal(good.Id, Assert.Single(recovered.Sessions).Id);
+        Assert.Equal(StoreLoadState.RecoveredFromBackup, recovered.LoadState);
+    }
+
+    [Fact]
+    public void NullLogonActionEntryIsRejectedBeforePublishingOrWriting()
+    {
+        var store = NewStore();
+        var good = NewSession();
+        store.Add(good);
+        var file = File.ReadAllText(StorePath);
+        var invalid = NewSession("bad") with { LogonActions = [null!] };
+
+        Assert.Throws<InvalidDataException>(() => store.Add(invalid));
+        Assert.Equal([good], store.Sessions);
+        Assert.Equal(file, File.ReadAllText(StorePath));
+
+        Assert.Throws<InvalidDataException>(() => store.Update(good with { LogonActions = [null!] }));
+        Assert.Equal([good], store.Sessions);
+        Assert.Equal(file, File.ReadAllText(StorePath));
+    }
+
+    [Fact]
     public void DuplicateIdsInJsonKeepTheFirstSession()
     {
         var id = Guid.NewGuid();

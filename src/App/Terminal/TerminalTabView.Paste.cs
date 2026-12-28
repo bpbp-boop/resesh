@@ -123,13 +123,16 @@ public sealed partial class TerminalTabView
                 console.PromptWaiter = promptWaiter;
         }
         var timeout = TimeSpan.FromMilliseconds(Session.PastePromptTimeoutMs > 0 ? Session.PastePromptTimeoutMs : 5000);
+        var promptCursor = promptWaiter is null
+            ? null
+            : new PastePromptCursor(promptWaiter, PastePlan.Normalize(text).Split('\n'));
         try
         {
             // Chunks go out on the UI thread through the surface, as typing does; the waits
             // between them are timer awaits, so the window stays responsive.
             await PastePlan.SendAsync(
                 PastePlan.Chunks(text, Session.PasteLineDelay, Session.PasteCharacterDelay),
-                chunk => SendPacedChunk(chunk, connection, promptWaiter), progress, cancel.Token,
+                chunk => SendPacedChunk(chunk, connection, promptCursor), progress, cancel.Token,
                 waitAfterLine: promptWaiter is null ? null : ct => promptWaiter.WaitAsync(timeout, ct));
         }
         finally
@@ -156,17 +159,38 @@ public sealed partial class TerminalTabView
     /// for a typed Enter or an unbracketed paste, and a shell without integration still gets
     /// the command marked and recorded.</summary>
     private void SendPacedChunk(PasteChunk chunk, TerminalConnectionLifetime connection,
-        PastePromptWaiter? promptWaiter)
+        PastePromptCursor? promptCursor)
     {
         if (!IsLive(connection))
         {
             CancelPacedPaste();
             return;
         }
-        // Clear echoed command text before the Enter that starts prompt matching.
-        if (chunk.EndsLine)
-            promptWaiter?.Reset();
+        promptCursor?.BeforeChunk(chunk);
         _terminal.SendInput(chunk.Bytes, pressesEnter: chunk.EndsLine);
+    }
+
+    /// <summary>Tells the prompt waiter which command line is being sent so its echo is
+    /// ignored, and starts prompt matching when the line's Enter goes out.</summary>
+    private sealed class PastePromptCursor(PastePromptWaiter waiter, IReadOnlyList<string> lines)
+    {
+        private int _line;
+        private bool _armed;
+
+        public void BeforeChunk(PasteChunk chunk)
+        {
+            if (!_armed)
+            {
+                waiter.Reset(_line < lines.Count ? lines[_line] : "");
+                _armed = true;
+            }
+            if (chunk.EndsLine)
+            {
+                waiter.BeginPrompt();
+                _armed = false;
+                _line++;
+            }
+        }
     }
 
     /// <summary>The surface's typed-input filter: a key stops a slow paste, and a lone Esc
