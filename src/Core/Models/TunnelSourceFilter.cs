@@ -127,12 +127,7 @@ internal static class TunnelSourceFilter
                     error = $"\"{token}\" has a prefix outside 0-{originalBits}.";
                     return false;
                 }
-                if (mapped && parsedPrefix is > 80 and < 96)
-                {
-                    error = $"\"{token}\" has a mapped IPv6 prefix that does not cover IPv4.";
-                    return false;
-                }
-                prefix = mapped ? (parsedPrefix <= 80 ? 0 : parsedPrefix - 96) : parsedPrefix;
+                prefix = mapped ? Math.Max(0, parsedPrefix - 96) : parsedPrefix;
                 if (prefix > bits)
                     prefix = bits;
             }
@@ -157,12 +152,7 @@ internal static class TunnelSourceFilter
                     else
                         originalPrefix++;
                 }
-                if (mapped && originalPrefix is > 80 and < 96)
-                {
-                    error = $"\"{token}\" has a mapped IPv6 prefix that does not cover IPv4.";
-                    return false;
-                }
-                prefix = mapped ? (originalPrefix <= 80 ? 0 : originalPrefix - 96) : originalPrefix;
+                prefix = mapped ? Math.Max(0, originalPrefix - 96) : originalPrefix;
                 if (prefix > bits)
                     prefix = bits;
             }

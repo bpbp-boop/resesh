@@ -105,7 +105,10 @@ public sealed class ConnectivityStorageTests : IDisposable
         Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
         Assert.True(TunnelSourceFilter.TryParse("deny ::ffff:127.0.0.0/120; allow 0.0.0.0/0", out rules, out _));
         Assert.False(TunnelSourceFilter.Allows(rules, IPAddress.Parse("127.0.0.9"), 8080));
-        Assert.NotNull(TunnelSourceFilter.Validate("allow ::ffff:127.0.0.1/90"));
+        Assert.Null(TunnelSourceFilter.Validate("allow ::ffff:127.0.0.1/90"));
+        Assert.True(TunnelSourceFilter.TryParse("allow ::ffff:127.0.0.1/90", out rules, out _));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Loopback, 8080));
+        Assert.True(TunnelSourceFilter.Allows(rules, IPAddress.Parse("10.0.0.1"), 8080));
     }
 
     [Fact]

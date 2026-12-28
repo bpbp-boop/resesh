@@ -512,6 +512,42 @@ public sealed class SshConnectivityTests : IDisposable
     }
 
     [Fact]
+    public async Task FilteredTunnelThroughSshDoesNotReportErrorWhenDestinationClosesFirst()
+    {
+        using var host = new TestSshHost("host");
+        using var destination = new ReplyThenCloseServer();
+        using var session = Connect(host);
+        var tunnel = new Tunnel
+        {
+            Kind = TunnelKind.Local,
+            BindPort = TestSshHost.FreePort(),
+            DestinationHost = "127.0.0.1",
+            DestinationPort = destination.Port,
+            SourceFilter = "allow,127.0.0.0/8,0",
+        };
+        Assert.Equal(TunnelState.Listening, session.StartTunnel(tunnel).State);
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, tunnel.BindPort).WaitAsync(TimeSpan.FromSeconds(5));
+            var stream = client.GetStream();
+            var buffer = new byte[5];
+            await stream.ReadExactlyAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("hello", Encoding.UTF8.GetString(buffer));
+            Assert.Equal(0, await stream.ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+            await Task.Delay(200);
+
+            var status = Assert.Single(session.Tunnels);
+            Assert.Equal(TunnelState.Listening, status.State);
+            Assert.Null(status.Error);
+        }
+        finally
+        {
+            session.StopTunnel(tunnel.Id);
+        }
+    }
+
+    [Fact]
     public async Task FilteredTunnelThroughSshDeliversReplyAfterClientHalfClose()
     {
         using var host = new TestSshHost("host");
@@ -603,6 +639,35 @@ public sealed class SshConnectivityTests : IDisposable
         var buffer = new byte[bytes.Length];
         await stream.ReadExactlyAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         return Encoding.UTF8.GetString(buffer);
+    }
+
+    /// <summary>Sends a reply and closes its sending side without waiting for the client.</summary>
+    private sealed class ReplyThenCloseServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public ReplyThenCloseServer()
+        {
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    var stream = client.GetStream();
+                    await stream.WriteAsync("hello"u8.ToArray());
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    await Task.Delay(2000);
+                }
+                catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+                {
+                }
+            });
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public void Dispose() => _listener.Dispose();
     }
 
     /// <summary>Reads until the client half-closes, then sends a delayed reply.</summary>

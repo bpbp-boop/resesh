@@ -112,7 +112,7 @@ internal sealed class SshTunnelSet(SshClient client, Action<TunnelStatus> change
             }
         }
         catch (Exception ex) when (ex is SshException or System.Net.Sockets.SocketException or ArgumentException
-            or InvalidOperationException or ObjectDisposedException or IOException)
+            or InvalidOperationException or ObjectDisposedException or IOException or NotSupportedException)
         {
             error = Explain(tunnel, ex);
         }

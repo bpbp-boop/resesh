@@ -75,6 +75,7 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
         && SendEofMethod is not null && IsOpenProperty is not null;
 
     [DynamicDependency(ChannelMembers, ChannelTypeName, "Renci.SshNet")]
+    [DynamicDependency(ChannelMembers, "Renci.SshNet.Channels.Channel", "Renci.SshNet")]
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "DynamicDependency keeps the named type.")]
     [UnconditionalSuppressMessage("Trimming", "IL2073", Justification = "DynamicDependency keeps the type's methods.")]
     [return: DynamicallyAccessedMembers(ChannelMembers)]
@@ -82,6 +83,7 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods,
         SessionTypeName, "Renci.SshNet")]
+    [DynamicDependency("Renci.SshNet.ISession.CreateChannelDirectTcpip", "Renci.SshNet.Session", "Renci.SshNet")]
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "DynamicDependency keeps the named type.")]
     [UnconditionalSuppressMessage("Trimming", "IL2073", Justification = "DynamicDependency keeps the type's methods.")]
     [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)]
@@ -152,6 +154,7 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
     private async Task HandleConnectionAsync(Socket client, CancellationToken cancellationToken)
     {
         object? channel = null;
+        var bindStarted = false;
         try
         {
             var session = SessionProperty!.GetValue(this);
@@ -161,6 +164,7 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
             if (channel is null)
                 return;
             OpenMethod!.Invoke(channel, [_destinationHost, _destinationPort, this, client]);
+            bindStarted = true;
             try
             {
                 BindMethod!.Invoke(channel, null);
@@ -181,6 +185,10 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
         catch (OperationCanceledException)
         {
         }
+        catch (Exception) when (bindStarted && IsChannelClosed(channel))
+        {
+            // The destination closed while Bind was reading the local socket.
+        }
         catch (Exception exception)
         {
             if (exception is TargetInvocationException { InnerException: { } inner })
@@ -197,6 +205,20 @@ internal sealed class HalfCloseForwardedPort : ForwardedPort
             try { client.Dispose(); } catch (ObjectDisposedException) { }
             lock (_gate)
                 _sockets.Remove(client);
+        }
+    }
+
+    private static bool IsChannelClosed(object? channel)
+    {
+        if (channel is null)
+            return true;
+        try
+        {
+            return IsOpenProperty?.GetValue(channel) is not true;
+        }
+        catch (Exception)
+        {
+            return true;
         }
     }
 
