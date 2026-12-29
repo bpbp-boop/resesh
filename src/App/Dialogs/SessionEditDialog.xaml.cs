@@ -109,7 +109,7 @@ public sealed partial class SessionEditDialog : ContentDialog
                 // Editable ComboBox resets Text set before it loads; apply it after.
                 TerminalTypeBox.Loaded += (_, _) => TerminalTypeBox.Text = existing.TerminalType;
             PersistentToggle.IsOn = existing.Persistent;
-            PersistenceBackendBox.SelectedIndex = existing.SessionAgent ? 1 : 0;
+            PersistenceBackendBox.SelectedIndex = (int)existing.Keeper;
             DetachedSessionsBox.SelectedIndex = (int)existing.DetachedSessions;
             ShellIntegrationBox.SelectedIndex = existing.ShellIntegration switch
             {
@@ -738,7 +738,7 @@ public sealed partial class SessionEditDialog : ContentDialog
             TelnetReport80x25 = telnet && TelnetReport80x25Toggle.IsOn,
             TelnetFixed80Columns = telnet && TelnetFixed80ColumnsToggle.IsOn,
             Persistent = ssh && PersistentToggle.IsOn,
-            SessionAgent = ssh && PersistentToggle.IsOn && PersistenceBackendBox.SelectedIndex == 1,
+            Keeper = ssh && PersistentToggle.IsOn ? (SessionKeeper)PersistenceBackendBox.SelectedIndex : SessionKeeper.Tmux,
             DetachedSessions = DetachedSessionsBox.SelectedIndex switch
             {
                 1 => DetachedSessionAction.StartNew,

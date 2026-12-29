@@ -94,6 +94,7 @@
                 <ComboBoxItem Content="No change" />
                 <ComboBoxItem Content="tmux" />
                 <ComboBoxItem Content="Resesh agent" />
+                <ComboBoxItem Content="Resesh agent (experimental)" />
             </ComboBox>
             <TextBlock
                 x:Name="ImpactText"

@@ -99,20 +99,44 @@ public enum AgentInstallOutcome
 }
 
 /// <summary>
-/// Getting the session agent onto a host over the SSH connection that is already open: a
+/// Getting a session agent onto a host over the SSH connection that is already open: a
 /// probe, a decision, and an upload that is checked before it replaces anything. The host
 /// downloads nothing. Everything here is text; the caller runs it
 /// (<see cref="SshTerminalSession.RunCommand(string, ReadOnlyMemory{byte}, TimeSpan)"/>).
 /// <para>
-/// The agent lives at <c>~/.local/share/resesh/&lt;version&gt;/resesh-agent</c>. The version
-/// is in the path so that a new app never replaces the binary that sessions started by an
-/// older app are still running from.
+/// The app carries two agents without letting either overwrite a binary that running
+/// sessions still use. <see cref="Standard"/> lives at
+/// <c>~/.local/share/resesh/&lt;version&gt;/resesh-agent</c> in
+/// <c>ZMX_DIR</c>; <see cref="Experimental"/> lives at
+/// <c>~/.local/share/resesh-agent/&lt;version&gt;/resesh-agent</c> in
+/// <c>RESESH_AGENT_DIR</c>. The version is in each path so that a new app never replaces
+/// a binary that sessions started by an older app are still running from.
 /// </para>
 /// </summary>
-public static partial class AgentInstall
+public sealed partial class AgentInstall
 {
     private const string ProbeMark = "resesh-agent-probe";
     private const string InstallMark = "resesh-agent-install";
+
+    /// <summary>The Resesh session agent (the zmx protocol).</summary>
+    public static AgentInstall Standard { get; } = new("resesh", "ZMX_DIR");
+
+    /// <summary>The experimental native resesh-agent.</summary>
+    public static AgentInstall Experimental { get; } = new("resesh-agent", "RESESH_AGENT_DIR");
+
+    private readonly string _root;
+
+    private AgentInstall(string root, string environmentVariable)
+    {
+        _root = root;
+        EnvironmentVariable = environmentVariable;
+    }
+
+    /// <summary>The environment variable the agent's sockets are found through.</summary>
+    public string EnvironmentVariable { get; }
+
+    /// <summary>Where the sessions' sockets live, under the home directory.</summary>
+    public string SocketDirectory => $"$HOME/.local/share/{_root}/sock";
 
     /// <summary>Hash with whichever tool the host has. Prints nothing when it has none.
     /// Inside <c>$( )</c> it needs a space after the opening: dash reads <c>$((</c> as
@@ -124,14 +148,13 @@ public static partial class AgentInstall
 
     public static bool IsSha256(string hash) => Sha256Hex().IsMatch(hash);
 
-    /// <summary>The agent's directory for one version, for use inside double quotes.</summary>
-    public static string RemoteDirectory(string version) =>
-        IsPlainVersion(version)
-            ? $"$HOME/.local/share/resesh/{version}"
-            : throw new ArgumentException("Not a plain version.", nameof(version));
+    /// <summary>This agent's directory for one version, for use inside double quotes.</summary>
+    public string RemoteDirectory(string version) => IsPlainVersion(version)
+        ? $"$HOME/.local/share/{_root}/{version}"
+        : throw new ArgumentException("Not a plain version.", nameof(version));
 
-    /// <summary>The agent's path, already quoted for a POSIX shell command.</summary>
-    public static string RemotePath(string version) => $"\"{RemoteDirectory(version)}/resesh-agent\"";
+    /// <summary>This agent's path, already quoted for a POSIX shell command.</summary>
+    public string RemotePath(string version) => $"\"{RemoteDirectory(version)}/resesh-agent\"";
 
     /// <summary>The build that runs on a host, from its <c>uname -s</c> and <c>uname -m</c>.
     /// Null when there is none; only Linux is built so far.</summary>
@@ -144,12 +167,12 @@ public static partial class AgentInstall
     /// <summary>A script for <c>sh -s</c> that prints one line for <see cref="ParseProbe"/>.
     /// It changes nothing on a host without the agent; where the agent is installed, the
     /// test run creates the socket directory it will use anyway.</summary>
-    public static string ProbeScript(string version) =>
+    public string ProbeScript(string version) =>
         $"f={RemotePath(version)}\n"
         + "h=; r=0\n"
         + "if test -f \"$f\"; then\n"
         + $"  h=$( {HashOf} )\n"
-        + $"  if ZMX_DIR=\"{AgentPersistence.SocketDirectory}\" \"$f\" version >/dev/null 2>&1; then r=1; fi\n"
+        + $"  if {WithEnvironment("\"$f\"")} version >/dev/null 2>&1; then r=1; fi\n"
         + "fi\n"
         + $"printf '{ProbeMark} os=%s machine=%s hash=%s runs=%s\\n' \"$(uname -s)\" \"$(uname -m)\" \"$h\" \"$r\"\n";
 
@@ -170,7 +193,7 @@ public static partial class AgentInstall
     /// <summary><paramref name="mayUpload"/> is the saved session's own setting
     /// (<see cref="Models.Session.SessionAgent"/>): turning the agent on for a host is the
     /// consent to put it there, so nothing asks again at connect time.</summary>
-    public static AgentInstallPlan Plan(AgentProbe probe, AgentPackage package, bool mayUpload)
+    public AgentInstallPlan Plan(AgentProbe probe, AgentPackage package, bool mayUpload)
     {
         if (Architecture(probe.Os, probe.Machine) is not { } architecture
             || !package.Binaries.TryGetValue(architecture, out var binary))
@@ -196,7 +219,7 @@ public static partial class AgentInstall
     /// whatever the account's login shell is.
     /// </para>
     /// </summary>
-    public static string InstallCommand(string version, AgentBinary binary)
+    public string InstallCommand(string version, AgentBinary binary)
     {
         if (!IsSha256(binary.Sha256) || binary.Size <= 0)
             throw new ArgumentException("Not a plain hash and size.", nameof(binary));
@@ -206,7 +229,7 @@ public static partial class AgentInstall
             + $"h=$( {HashOf} ); "
             + $"if test -n \"$h\"; then test \"$h\" = \"{binary.Sha256}\" || {{ echo \"{InstallMark} mismatch\"; exit 3; }}; "
             + $"else test \"$(wc -c < \"$f\" | tr -d \" \")\" = \"{binary.Size}\" || {{ echo \"{InstallMark} mismatch\"; exit 3; }}; fi; "
-            + $"chmod 700 \"$f\"; ZMX_DIR=\"{AgentPersistence.SocketDirectory}\" \"$f\" version >/dev/null 2>&1 || {{ echo \"{InstallMark} cannot-run\"; exit 4; }}; "
+            + $"chmod 700 \"$f\"; {WithEnvironment("\"$f\"")} version >/dev/null 2>&1 || {{ echo \"{InstallMark} cannot-run\"; exit 4; }}; "
             + $"mv -f \"$f\" \"$d/resesh-agent\"; echo \"{InstallMark} ok\"";
         return "sh -c '" + script + "'";
     }
@@ -229,6 +252,8 @@ public static partial class AgentInstall
         }
         return AgentInstallOutcome.Failed;
     }
+
+    private string WithEnvironment(string command) => $"{EnvironmentVariable}=\"{SocketDirectory}\" {command}";
 
     [GeneratedRegex(@"^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")]
     private static partial Regex PlainVersion();

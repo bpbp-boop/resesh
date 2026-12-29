@@ -53,6 +53,14 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup Condition="Exists('..\..\.artifacts\resesh-agent\agent-manifest.json')">
+    <!-- Experimental native session agent, built by eng/build-resesh-agent.ps1.
+         Optional: without it the experimental choice falls back to tmux. -->
+    <Content Include="..\..\.artifacts\resesh-agent\**\*"
+             Link="ReseshAgent\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" />

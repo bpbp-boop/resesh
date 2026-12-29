@@ -490,11 +490,12 @@
                         AutomationProperties.AutomationId="PersistenceBackendBox">
                         <x:String>tmux</x:String>
                         <x:String>Resesh agent</x:String>
+                        <x:String>Resesh agent (experimental)</x:String>
                     </ComboBox>
                     <TextBlock
                         Style="{ThemeResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="tmux must already be on the host. The agent is uploaded to your home directory (2 MB, Linux)."
+                        Text="tmux must already be on the host. Either agent uploads about 2 MB to your Linux home directory. The experimental agent compresses scrollback when detached."
                         TextWrapping="Wrap" />
                     <ComboBox
                         x:Name="DetachedSessionsBox"

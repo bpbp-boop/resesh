@@ -41,13 +41,12 @@ public sealed record SessionBulkEdit
     /// <see cref="SessionRules.CanBePersistent"/> refuses; see <see cref="PersistentSkipped"/>.</summary>
     public bool? Persistent { get; init; }
 
-    /// <summary>What keeps a persistent shell alive: the Resesh agent (true) or tmux
-    /// (false). SSH sessions only, and only kept on a session that is persistent.</summary>
-    public bool? SessionAgent { get; init; }
+    /// <summary>Only applies to persistent SSH sessions. Null keeps each session's choice.</summary>
+    public SessionKeeper? Keeper { get; init; }
 
     public bool IsEmpty =>
         Login is null && Port is null && !SetJumpHost && !SetColor && !SetIcon && !SetTheme && Persistent is null
-        && SessionAgent is null;
+        && Keeper is null;
 
     /// <summary>The session with this edit applied; the same instance when nothing changes.</summary>
     public Session Apply(Session session)
@@ -83,7 +82,11 @@ public sealed record SessionBulkEdit
         if (Persistent is { } persistent && session.Kind == SessionKind.Ssh && !SkipsPersistent(session))
             edited = edited with { Persistent = persistent };
         if (session.Kind == SessionKind.Ssh)
-            edited = edited with { SessionAgent = (SessionAgent ?? edited.SessionAgent) && edited.Persistent };
+        {
+            var keeper = edited.Persistent ? Keeper ?? edited.Keeper : SessionKeeper.Tmux;
+            if (keeper != edited.Keeper)
+                edited = edited with { Keeper = keeper };
+        }
         return edited == session ? session : edited;
     }
 

@@ -31,6 +31,12 @@ public partial class App : Application
     public static Resesh.Core.Ssh.AgentPackage? AgentPackage { get; } =
         Resesh.Core.Ssh.AgentPackage.Load(Path.Combine(AppContext.BaseDirectory, "Agent"));
 
+    /// <summary>The experimental native resesh-agent binaries this copy of the app carries,
+    /// or null when it was built without them (eng/build-resesh-agent.ps1). The experimental
+    /// choice then falls back to tmux.</summary>
+    public static Resesh.Core.Ssh.AgentPackage? NativeAgentPackage { get; } =
+        Resesh.Core.Ssh.AgentPackage.Load(Path.Combine(AppContext.BaseDirectory, "ReseshAgent"));
+
     /// <summary>Persistent shell ownership across every window and connect worker.</summary>
     public static TmuxSlotReservations TmuxSlots { get; } = new();
 

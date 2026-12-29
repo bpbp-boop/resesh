@@ -206,7 +206,7 @@ public sealed class PropertyTests
             OneOf<string?>(null, "ubuntu", "none"),
             OneOf<string?>(null, "claude", "none"),
             Gen.Bool,
-            Gen.Bool,
+            OneOf(SessionKeeper.Tmux, SessionKeeper.Agent, SessionKeeper.ExperimentalAgent),
             OverridesGen))
         .Select((a, b) => new Session
         {
@@ -219,7 +219,7 @@ public sealed class PropertyTests
             Icon = b.Item1,
             Agent = b.Item2,
             Persistent = b.Item3,
-            SessionAgent = b.Item4,
+            Keeper = b.Item4,
             Overrides = b.Item5,
         });
 
@@ -240,8 +240,10 @@ public sealed class PropertyTests
             Assert.True(SessionMerge.SameValue(once, twice));
 
             // Coupled persistence group never mixes halves from edited and latest.
-            var matchesEditedPersistence = once.Persistent == edited.Persistent && once.SessionAgent == edited.SessionAgent;
-            var matchesLatestPersistence = once.Persistent == latest.Persistent && once.SessionAgent == latest.SessionAgent;
+            var matchesEditedPersistence = once.Persistent == edited.Persistent
+                && once.Keeper == edited.Keeper;
+            var matchesLatestPersistence = once.Persistent == latest.Persistent
+                && once.Keeper == latest.Keeper;
             Assert.True(matchesEditedPersistence || matchesLatestPersistence);
         }, iter: DefaultIterations);
     }

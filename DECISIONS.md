@@ -3474,3 +3474,12 @@ so a failed dial elsewhere cannot erase it. Reset the parser on every attempt.
 A folder backup must still work when the route cannot connect. Walk available
 SSH references once, preserving missing links and cycles for repair after restore.
 Keep strict route validation on the connection path.
+
+## 2026-12-29 - Keep experimental Linux shells separate from zmx
+
+The two agents use the same profile and slot names, but their sockets speak different
+protocols. Keep the experimental binary and sockets under `~/.local/share/resesh-agent`
+and leave the zmx directory alone. A change of backend never migrates or ends a shell.
+Old profiles keep their `sessionAgent` boolean; only an explicit experimental choice
+opts into the new binary. Use its strict `resume` command rather than checking a list
+and then calling `attach`, which could recreate a shell that just ended.
