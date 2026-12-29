@@ -86,21 +86,32 @@ public sealed class SessionBulkEditTests
         Assert.Same(local, edit.Apply(local));
     }
 
-    [Fact]
-    public void SessionAgent_IsOnlyKeptOnAPersistentSession()
+    [Theory]
+    [InlineData(SessionKeeper.Agent)]
+    [InlineData(SessionKeeper.ExperimentalAgent)]
+    public void Keeper_OnlyAppliesToPersistentSshSessions(SessionKeeper keeper)
     {
-        var persistent = Ssh() with { Persistent = true };
-        Assert.True(new SessionBulkEdit { SessionAgent = true }.Apply(persistent).SessionAgent);
-        Assert.False(new SessionBulkEdit { SessionAgent = false }.Apply(persistent with { SessionAgent = true }).SessionAgent);
+        var edit = new SessionBulkEdit { Keeper = keeper };
+        Assert.False(edit.IsEmpty);
+        Assert.Equal(SessionKeeper.Tmux, edit.Apply(Ssh()).Keeper);
+        var telnet = Ssh("bbs") with { Kind = SessionKind.Telnet };
+        Assert.Same(telnet, edit.Apply(telnet));
 
-        // Chosen together with turning persistence on, or lost with turning it off.
-        Assert.True(new SessionBulkEdit { Persistent = true, SessionAgent = true }.Apply(Ssh()).SessionAgent);
-        Assert.False(new SessionBulkEdit { SessionAgent = true }.Apply(Ssh()).SessionAgent);
-        Assert.False(new SessionBulkEdit { Persistent = false }.Apply(persistent with { SessionAgent = true }).SessionAgent);
+        var enabled = (edit with { Persistent = true }).Apply(Ssh());
+        Assert.True(enabled.Persistent);
+        Assert.Equal(keeper, enabled.Keeper);
+        Assert.Same(enabled, new SessionBulkEdit { Persistent = true }.Apply(enabled));
+        Assert.Equal(SessionKeeper.Tmux, new SessionBulkEdit { Persistent = false }.Apply(enabled).Keeper);
+        Assert.Equal(SessionKeeper.Tmux, new SessionBulkEdit { Keeper = SessionKeeper.Tmux }.Apply(enabled).Keeper);
+    }
 
-        // Nothing asked, nothing changed.
-        var agent = persistent with { SessionAgent = true };
-        Assert.Same(agent, new SessionBulkEdit { Persistent = true }.Apply(agent));
+    [Fact]
+    public void SwitchingBackToTheStandardAgentClearsTheExperimentalChoice()
+    {
+        var session = Ssh() with { Persistent = true, Keeper = SessionKeeper.ExperimentalAgent };
+        var standard = new SessionBulkEdit { Keeper = SessionKeeper.Agent }.Apply(session);
+        Assert.True(standard.SessionAgent);
+        Assert.False(standard.ExperimentalAgent);
     }
 
     [Fact]

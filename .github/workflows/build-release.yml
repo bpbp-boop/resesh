@@ -209,6 +209,20 @@ jobs:
         shell: pwsh
         run: ./eng/build-agent.ps1 -BuildRoot "$env:RUNNER_TEMP/agent-build" -ZigRoot "$env:RUNNER_TEMP/ghostty-build"
 
+      # The experimental native agent is pinned separately in eng/resesh-agent.json.
+      # It is optional at runtime but releases include it so the backend can be tried.
+      - name: Cache experimental session agent
+        id: native-agent-cache
+        uses: actions/cache@v5
+        with:
+          path: .artifacts/resesh-agent
+          key: resesh-agent-${{ hashFiles('eng/resesh-agent.json', 'eng/build-resesh-agent.ps1') }}
+
+      - name: Build experimental session agent
+        if: steps.native-agent-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./eng/build-resesh-agent.ps1 -BuildRoot "$env:RUNNER_TEMP/resesh-agent-build"
+
       - name: Build self-contained app
         shell: pwsh
         run: |
@@ -277,6 +291,9 @@ jobs:
           foreach ($fileName in @("agent-manifest.json", "x86_64/resesh-agent", "aarch64/resesh-agent")) {
             if (-not (Test-Path (Join-Path $appExe.Directory.FullName "Agent/$fileName"))) {
               throw "Build output is missing the session agent file Agent/$fileName."
+            }
+            if (-not (Test-Path (Join-Path $appExe.Directory.FullName "ReseshAgent/$fileName"))) {
+              throw "Build output is missing the experimental session agent file ReseshAgent/$fileName."
             }
           }
 

@@ -41,6 +41,7 @@ public sealed class SessionMergeTests
         Persistent = false,
         DetachedSessions = DetachedSessionAction.Ask,
         SessionAgent = false,
+        ExperimentalAgent = false,
         ShellIntegration = ShellIntegrationMode.Disabled,
         Notes = "",
         ColorTag = null,
@@ -80,6 +81,7 @@ public sealed class SessionMergeTests
         Persistent = true,
         DetachedSessions = DetachedSessionAction.StartNew,
         SessionAgent = true,
+        ExperimentalAgent = true,
         ShellIntegration = ShellIntegrationMode.Bash,
         Notes = "rack 4",
         ColorTag = "#E74856",
@@ -185,6 +187,21 @@ public sealed class SessionMergeTests
         Assert.Equal(identity, saved.IdentityId);
         Assert.False(saved.InheritLogin);
         Assert.Equal(SessionLogin.Identity, saved.Login);
+    }
+
+    [Fact]
+    public void Rebase_MovesExperimentalAgentWithTheRestOfPersistence()
+    {
+        var original = First();
+        var edited = original with { Persistent = true, SessionAgent = true, ExperimentalAgent = true };
+        var latest = original with { Notes = "moved meanwhile" };
+
+        var saved = SessionMerge.Rebase(original, edited, latest);
+
+        Assert.True(saved.Persistent);
+        Assert.True(saved.SessionAgent);
+        Assert.True(saved.ExperimentalAgent);
+        Assert.Equal("moved meanwhile", saved.Notes);
     }
 
     [Fact]

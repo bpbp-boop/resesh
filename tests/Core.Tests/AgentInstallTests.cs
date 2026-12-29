@@ -38,12 +38,12 @@ public sealed class AgentInstallTests
     [Fact]
     public void AnInstalledAgentThatMatchesIsUsed()
     {
-        var plan = AgentInstall.Plan(new AgentProbe("Linux", "x86_64", Sha, true), Package, mayUpload: false);
+        var plan = AgentInstall.Standard.Plan(new AgentProbe("Linux", "x86_64", Sha, true), Package, mayUpload: false);
         Assert.Equal(new AgentInstallPlan.Ready($"\"$HOME/.local/share/resesh/{Version}/resesh-agent\""), plan);
 
         // No hashing tool on the host: an agent that runs is taken as it is.
         Assert.IsType<AgentInstallPlan.Ready>(
-            AgentInstall.Plan(new AgentProbe("Linux", "x86_64", "", true), Package, mayUpload: false));
+            AgentInstall.Standard.Plan(new AgentProbe("Linux", "x86_64", "", true), Package, mayUpload: false));
     }
 
     [Fact]
@@ -54,26 +54,62 @@ public sealed class AgentInstallTests
         var broken = new AgentProbe("Linux", "x86_64", Sha, false);
         foreach (var probe in new[] { missing, stale, broken })
         {
-            Assert.Equal(new AgentInstallPlan.Upload("x86_64", X64), AgentInstall.Plan(probe, Package, mayUpload: true));
-            Assert.IsType<AgentInstallPlan.Unavailable>(AgentInstall.Plan(probe, Package, mayUpload: false));
+            Assert.Equal(new AgentInstallPlan.Upload("x86_64", X64), AgentInstall.Standard.Plan(probe, Package, mayUpload: true));
+            Assert.IsType<AgentInstallPlan.Unavailable>(AgentInstall.Standard.Plan(probe, Package, mayUpload: false));
         }
     }
 
     [Fact]
     public void AHostWeHaveNoBuildForGetsNoUpload()
     {
-        var mac = AgentInstall.Plan(new AgentProbe("Darwin", "arm64", "", false), Package, mayUpload: true);
+        var mac = AgentInstall.Standard.Plan(new AgentProbe("Darwin", "arm64", "", false), Package, mayUpload: true);
         Assert.Equal("there is no session agent for Darwin arm64", Assert.IsType<AgentInstallPlan.Unavailable>(mac).Reason);
 
         // Built for the architecture, but not carried by this copy of the app.
         Assert.IsType<AgentInstallPlan.Unavailable>(
-            AgentInstall.Plan(new AgentProbe("Linux", "aarch64", "", false), Package, mayUpload: true));
+            AgentInstall.Standard.Plan(new AgentProbe("Linux", "aarch64", "", false), Package, mayUpload: true));
+    }
+
+    [Fact]
+    public void StandardAgentUsesItsOwnPathAndEnvironment()
+    {
+        Assert.Equal($"$HOME/.local/share/resesh/{Version}", AgentInstall.Standard.RemoteDirectory(Version));
+        Assert.Equal($"\"$HOME/.local/share/resesh/{Version}/resesh-agent\"", AgentInstall.Standard.RemotePath(Version));
+        Assert.Equal("ZMX_DIR", AgentInstall.Standard.EnvironmentVariable);
+        Assert.Equal("$HOME/.local/share/resesh/sock", AgentInstall.Standard.SocketDirectory);
+
+        var script = AgentInstall.Standard.ProbeScript(Version);
+        Assert.Contains($"f=\"$HOME/.local/share/resesh/{Version}/resesh-agent\"", script);
+        Assert.Contains($"ZMX_DIR=\"$HOME/.local/share/resesh/sock\" \"$f\" version >/dev/null 2>&1", script);
+        Assert.DoesNotContain("RESESH_AGENT_DIR", script);
+    }
+
+    [Fact]
+    public void ExperimentalAgentUsesItsOwnPathAndEnvironment()
+    {
+        Assert.Equal($"$HOME/.local/share/resesh-agent/{Version}", AgentInstall.Experimental.RemoteDirectory(Version));
+        Assert.Equal($"\"$HOME/.local/share/resesh-agent/{Version}/resesh-agent\"", AgentInstall.Experimental.RemotePath(Version));
+        Assert.Equal("RESESH_AGENT_DIR", AgentInstall.Experimental.EnvironmentVariable);
+        Assert.Equal("$HOME/.local/share/resesh-agent/sock", AgentInstall.Experimental.SocketDirectory);
+
+        var script = AgentInstall.Experimental.ProbeScript(Version);
+        Assert.Contains($"f=\"$HOME/.local/share/resesh-agent/{Version}/resesh-agent\"", script);
+        Assert.Contains($"RESESH_AGENT_DIR=\"$HOME/.local/share/resesh-agent/sock\" \"$f\" version >/dev/null 2>&1", script);
+        Assert.DoesNotContain("ZMX_DIR", script);
+
+        var plan = AgentInstall.Experimental.Plan(new AgentProbe("Linux", "x86_64", Sha, true), Package, mayUpload: false);
+        Assert.Equal(new AgentInstallPlan.Ready($"\"$HOME/.local/share/resesh-agent/{Version}/resesh-agent\""), plan);
+
+        var command = AgentInstall.Experimental.InstallCommand(Version, X64);
+        Assert.Contains($"d=\"$HOME/.local/share/resesh-agent/{Version}\"", command);
+        Assert.Contains($"RESESH_AGENT_DIR=\"$HOME/.local/share/resesh-agent/sock\" \"$f\" version >/dev/null 2>&1", command);
+        Assert.DoesNotContain("ZMX_DIR", command);
     }
 
     [Fact]
     public void InstallCommandIsOneArgumentForAnyLoginShell()
     {
-        var command = AgentInstall.InstallCommand(Version, X64);
+        var command = AgentInstall.Standard.InstallCommand(Version, X64);
         Assert.StartsWith("sh -c '", command);
         Assert.EndsWith("'", command);
         var script = command["sh -c '".Length..^1];
@@ -81,6 +117,7 @@ public sealed class AgentInstallTests
         Assert.DoesNotContain('\n', script);
         Assert.Contains($"d=\"$HOME/.local/share/resesh/{Version}\"", script);
         Assert.Contains($"test \"$h\" = \"{Sha}\"", script);
+        Assert.Contains("test -n \"$h\"", script);
         Assert.Contains("= \"1809936\"", script);
         // Checked and run before it replaces anything.
         Assert.True(script.IndexOf("cannot-run", StringComparison.Ordinal) < script.IndexOf("mv -f", StringComparison.Ordinal));
@@ -91,8 +128,8 @@ public sealed class AgentInstallTests
     {
         // dash reads "$((" as arithmetic, so "$( (a || b) | c )" needs its space. Found on
         // a real host: the probe failed with "Missing '))'".
-        Assert.DoesNotContain("$((", AgentInstall.ProbeScript(Version));
-        Assert.DoesNotContain("$((", AgentInstall.InstallCommand(Version, X64));
+        Assert.DoesNotContain("$((", AgentInstall.Standard.ProbeScript(Version));
+        Assert.DoesNotContain("$((", AgentInstall.Standard.InstallCommand(Version, X64));
     }
 
     [Theory]
@@ -103,14 +140,18 @@ public sealed class AgentInstallTests
     public void AVersionThatIsNotPlainNeverReachesAShell(string version)
     {
         Assert.False(AgentInstall.IsPlainVersion(version));
-        Assert.Throws<ArgumentException>(() => AgentInstall.RemotePath(version));
-        Assert.Throws<ArgumentException>(() => AgentInstall.ProbeScript(version));
-        Assert.Throws<ArgumentException>(() => AgentInstall.InstallCommand(version, X64));
+        Assert.Throws<ArgumentException>(() => AgentInstall.Standard.RemotePath(version));
+        Assert.Throws<ArgumentException>(() => AgentInstall.Standard.ProbeScript(version));
+        Assert.Throws<ArgumentException>(() => AgentInstall.Standard.InstallCommand(version, X64));
     }
 
     [Fact]
-    public void AHashThatIsNotPlainNeverReachesAShell() =>
-        Assert.Throws<ArgumentException>(() => AgentInstall.InstallCommand(Version, X64 with { Sha256 = "\"; id; \"" }));
+    public void AHashOrSizeThatIsNotPlainNeverReachesAShell()
+    {
+        Assert.False(AgentInstall.IsSha256("A".PadLeft(64, 'A')));
+        Assert.Throws<ArgumentException>(() => AgentInstall.Standard.InstallCommand(Version, X64 with { Sha256 = "\"; id; \"" }));
+        Assert.Throws<ArgumentException>(() => AgentInstall.Standard.InstallCommand(Version, X64 with { Size = 0 }));
+    }
 
     [Fact]
     public void InstallOutcomeIsOnlySuccessWhenTheHostSaidSo()

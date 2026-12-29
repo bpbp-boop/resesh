@@ -3,35 +3,24 @@ using System.Text.Json;
 namespace Resesh.Core.Ssh;
 
 /// <summary>
-/// The remote session agent (our build of zmx, see eng/build-agent.ps1) as the layer that
-/// keeps a session alive, in tmux's place. One daemon per session holds the pty and
-/// forwards bytes untouched; nothing here is a second terminal in the stream.
-/// <para>
-/// So far this is the listing only: what to run on the host to see its sessions, and how
-/// to read the reply. Starting, attaching and getting the binary onto the host come next.
-/// Session names and slots are the ones <see cref="TmuxPersistence"/> uses, and the result
-/// is a <see cref="TmuxSessionInfo"/>, so <see cref="TmuxPersistence.PlanConnect"/> decides
-/// the same way for both.
-/// </para>
+/// Both agents keep one PTY per daemon and share the same listing and command syntax.
+/// Only the experimental agent guarantees strict resume and requires protocol 1.
 /// </summary>
-public static class AgentPersistence
+internal sealed class AgentPersistence(string agentPath, AgentInstall installer) : PersistenceBackend
 {
-    /// <summary>
-    /// Where the sessions' sockets live, under the home directory. Not the agent's default
-    /// under /run/user: systemd removes that directory when the user's last login ends,
-    /// which would leave running sessions that nothing can reach.
-    /// </summary>
-    public const string SocketDirectory = "$HOME/.local/share/resesh/sock";
+    // Use env for non-POSIX login shells too. Only zmx has a detach key to disable.
+    private readonly string _agent = $"env {installer.EnvironmentVariable}=\"{installer.SocketDirectory}\" "
+        + (installer == AgentInstall.Standard ? "ZMX_NO_DETACH_KEY=1 " : "") + agentPath;
 
-    /// <summary>Lists every session as one JSON object per line. Prints nothing when there
-    /// are none. <paramref name="agentPath"/> is used as given, so quote it if needed.</summary>
-    public static string ListCommand(string agentPath) => $"{Agent(agentPath)} list --json";
+    public override bool StatusRidesOnTitle => false;
+    public override string ManagementCommand() => $"{_agent} list --json";
+    public override string CurrentPathCommand() => ManagementCommand();
+    public override string? ParseCurrentPath(string output, Guid id, int slot) =>
+        Sftp.RemotePath.FromUntrusted(
+            ParseManagedSessions(output, id).FirstOrDefault(session => session.Slot == slot)?.CurrentPath);
 
-    /// <summary>The agent with its environment. <c>env</c> rather than a shell assignment,
-    /// so the same text works typed into any login shell. The detach key is off: Ctrl+\
-    /// belongs to the program in the session, and the tab is how this app detaches.</summary>
-    private static string Agent(string agentPath) =>
-        $"env ZMX_DIR=\"{SocketDirectory}\" ZMX_NO_DETACH_KEY=1 {agentPath}";
+    // A host with no sessions lists nothing and succeeds.
+    public override bool IsAbsent(SshCommandResult result) => false;
 
     /// <summary>
     /// Typed into the login shell to start a session, or attach to it if it is already
@@ -39,13 +28,12 @@ public static class AgentPersistence
     /// <see cref="TmuxPersistence.BootstrapCommand"/>. There is no replay here: on a
     /// reattach the agent sends the screen itself.
     /// </summary>
-    public static string BootstrapCommand(string agentPath, Guid id, int slot,
-        string? newShellCommand = null, string? fallbackCommand = null)
+    public override string BootstrapCommand(Guid id, int slot, string? newShellCommand, string? fallbackCommand)
     {
         var name = TmuxPersistence.SessionName(id, slot);
         var exec = fallbackCommand is null ? "exec " : "";
         return " printf '\\033[2J\\033[3J\\033[H'; "
-            + $"{exec}{Agent(agentPath)} attach {name}"
+            + $"{exec}{_agent} attach {name}"
             + (newShellCommand is not null ? " sh -c " + ShellIntegration.RemoteShellIntegration.QuotePosix(newShellCommand) : "")
             + (fallbackCommand is not null
                 ? "; resesh_result=$?; if test \"$resesh_result\" -eq 0; then exit 0; fi; "
@@ -54,27 +42,25 @@ public static class AgentPersistence
             + " # resesh-agent-bootstrap";
     }
 
-    /// <summary>Explicit resume never recreates a shell that ended after discovery: attach
-    /// would start a new one under the same name, so the name is checked first.</summary>
-    public static string ResumeCommand(string agentPath, Guid id, int slot)
+    public override string ResumeCommand(Guid id, int slot)
     {
         var name = TmuxPersistence.SessionName(id, slot);
-        return " printf '\\033[2J\\033[3J\\033[H'; "
-            + $"if {Agent(agentPath)} list --short | grep -qx {name}; then exec {Agent(agentPath)} attach {name}; "
+        const string clear = " printf '\\033[2J\\033[3J\\033[H'; ";
+        if (installer == AgentInstall.Experimental)
+            return $"{clear}exec {_agent} resume {name}";
+
+        // zmx only offers attach-or-create. Check that the shell is still there first.
+        return clear + $"if {_agent} list --short | grep -qx {name}; then exec {_agent} attach {name}; "
             + "else printf '[resesh] That session has ended.\\n'; exit 1; fi";
     }
 
-    public static string KillCommand(string agentPath, Guid id, int slot) =>
-        $"{Agent(agentPath)} kill {TmuxPersistence.SessionName(id, slot)}";
+    public override string KillCommand(Guid id, int slot) =>
+        $"{_agent} kill {TmuxPersistence.SessionName(id, slot)}";
 
-    /// <summary>Each kill is its own command, so one vanished session cannot stop the rest.</summary>
-    public static string KillCommand(string agentPath, Guid id, IEnumerable<int> slots) =>
-        string.Join("; ", slots.Distinct().Order().Select(slot => KillCommand(agentPath, id, slot)));
+    public override string KillCommand(Guid id, IEnumerable<int> slots) =>
+        string.Join("; ", slots.Distinct().Order().Select(slot => KillCommand(id, slot)));
 
-    /// <summary>Reads the sessions that belong to one saved profile from
-    /// <see cref="ListCommand"/> output. Lines that are not ours, did not answer, or do not
-    /// parse are skipped.</summary>
-    public static IReadOnlyList<TmuxSessionInfo> ParseSessions(string output, Guid id)
+    public override IReadOnlyList<TmuxSessionInfo> ParseManagedSessions(string output, Guid id)
     {
         var primaryName = TmuxPersistence.SessionName(id, 0);
         var sessions = new Dictionary<int, TmuxSessionInfo>();
@@ -88,15 +74,21 @@ public static class AgentPersistence
                 var session = document.RootElement;
                 if (session.ValueKind != JsonValueKind.Object
                     || session.TryGetProperty("error", out _)
+                    || (installer == AgentInstall.Experimental
+                        && (!session.TryGetProperty("protocol", out var version)
+                            || version.ValueKind != JsonValueKind.Number
+                            || !version.TryGetInt32(out var protocol) || protocol != 1))
                     || Text(session, "name") is not { } name
                     || !TmuxPersistence.TryParseSlot(name, primaryName, out var slot)
                     || name != TmuxPersistence.SessionName(id, slot)
                     || !session.TryGetProperty("clients", out var clientsValue)
+                    || clientsValue.ValueKind != JsonValueKind.Number
                     || !clientsValue.TryGetInt32(out var clients) || clients < 0)
                     continue;
 
                 DateTimeOffset? created = null;
                 if (session.TryGetProperty("created", out var createdValue)
+                    && createdValue.ValueKind == JsonValueKind.Number
                     && createdValue.TryGetInt64(out var seconds) && seconds is > 0 and <= 253402300799)
                     created = DateTimeOffset.FromUnixTimeSeconds(seconds);
 

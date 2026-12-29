@@ -64,6 +64,9 @@ sessions over from SecureCRT, PuTTY and OpenSSH in a few clicks.
   and saved **local, remote and dynamic tunnels** that open with the session.
 - **Persistent remote shells:** close the tab or lose Wi-Fi and the shell keeps running on the host.
   Reconnect and you're back, scrollback and all. Kept alive by a tiny resesh agent or by tmux.
+  On Linux, **Kept alive by → Resesh agent (experimental)** tries the
+  [new agent](https://github.com/bpbp-boop/resesh-agent), which compresses scrollback after
+  you disconnect. Each backend lists its own shells. Switch back to reach an earlier shell.
 - Per-session **SSH algorithm choices**, legacy ones marked, with one click to harden.
 
 ### A terminal that's actually fast

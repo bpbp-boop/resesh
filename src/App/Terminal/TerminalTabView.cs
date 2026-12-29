@@ -1253,37 +1253,45 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
 
     /// <summary>
     /// Picks what keeps this session's shells alive on the host behind
-    /// <paramref name="connected"/>: the session agent when the saved session asks for it
-    /// and it is there, or can be put there; tmux otherwise. Says why in the terminal when
-    /// the agent was asked for and is not used. Runs on an SSH worker.
+    /// <paramref name="connected"/>: the saved backend when the session asks for an agent
+    /// and it is there, or can be put there; tmux otherwise. The experimental choice uses
+    /// <see cref="AgentInstall.Experimental"/> for its paths, probe and upload commands.
+    /// Says why in the window when the agent was asked for and is not used. Runs on an SSH
+    /// worker.
     /// </summary>
     internal PersistenceBackend ResolvePersistenceBlocking(SshTerminalSession connected, bool mayUpload, CancellationToken token)
     {
-        if (!Session.SessionAgent)
+        if (Session.Keeper == SessionKeeper.Tmux)
             return PersistenceBackend.Tmux;
-        if (App.AgentPackage is not { } package)
-            return Fallback("this copy of Resesh was built without it");
+
+        var native = Session.Keeper == SessionKeeper.ExperimentalAgent;
+        var installer = native ? AgentInstall.Experimental : AgentInstall.Standard;
+        var agentName = native ? "experimental Resesh agent" : "Resesh agent";
+        if ((native ? App.NativeAgentPackage : App.AgentPackage) is not { } package)
+            return Fallback(native
+                ? "this copy of Resesh was built without the experimental agent"
+                : "this copy of Resesh was built without it");
 
         var timeout = TimeSpan.FromSeconds(60);
-        var probed = connected.RunCommand("sh -s", System.Text.Encoding.UTF8.GetBytes(AgentInstall.ProbeScript(package.Version)), timeout);
+        var probed = connected.RunCommand("sh -s", System.Text.Encoding.UTF8.GetBytes(installer.ProbeScript(package.Version)), timeout);
         token.ThrowIfCancellationRequested();
         if (AgentInstall.ParseProbe(probed?.Output ?? "") is not { } probe)
             return Fallback("the host did not answer the check for it");
 
-        switch (AgentInstall.Plan(probe, package, mayUpload))
+        switch (installer.Plan(probe, package, mayUpload))
         {
             case AgentInstallPlan.Ready ready:
-                return PersistenceBackend.Agent(ready.RemotePath);
+                return PersistenceBackend.Agent(ready.RemotePath, installer);
             case AgentInstallPlan.Upload upload:
                 if (AgentPackage.ReadVerified(upload.Binary) is not { } bytes)
                     return Fallback("its file in the Resesh folder is missing or damaged");
-                Notice($"Uploading the Resesh session agent ({upload.Architecture}, {bytes.Length / 1024} KB) …");
+                Notice($"Uploading the {agentName} ({upload.Architecture}, {bytes.Length / 1024} KB) …");
                 var outcome = AgentInstall.ParseInstall(
-                    connected.RunCommand(AgentInstall.InstallCommand(package.Version, upload.Binary), bytes, timeout));
+                    connected.RunCommand(installer.InstallCommand(package.Version, upload.Binary), bytes, timeout));
                 token.ThrowIfCancellationRequested();
                 return outcome switch
                 {
-                    AgentInstallOutcome.Installed => PersistenceBackend.Agent(AgentInstall.RemotePath(package.Version)),
+                    AgentInstallOutcome.Installed => PersistenceBackend.Agent(installer.RemotePath(package.Version), installer),
                     AgentInstallOutcome.CannotRun => Fallback("the host would not run it; the home directory may be mounted noexec"),
                     AgentInstallOutcome.Mismatch => Fallback("the upload did not arrive intact"),
                     _ => Fallback("the upload failed"),
@@ -1301,7 +1309,7 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
             {
                 if (!_disposed && !token.IsCancellationRequested)
                     App.WindowFor(_tab)?.ShowOperationNotice(
-                        $"{Session.Name}: using tmux, not the Resesh agent",
+                        $"{Session.Name}: using tmux, not the {agentName}",
                         char.ToUpperInvariant(reason[0]) + reason[1..] + ".");
             });
             return PersistenceBackend.Tmux;
@@ -1328,12 +1336,13 @@ public sealed partial class TerminalTabView : Grid, IDisposable, ITabActionSourc
         var count = TmuxPersistence.ParseManagedSessions(result.Output, Session.Id).Count;
         if (count == 0)
             return;
+        var agentName = Session.Keeper == SessionKeeper.ExperimentalAgent ? "experimental Resesh agent" : "Resesh agent";
         DispatcherQueue.TryPost(() =>
         {
             if (!_disposed && !token.IsCancellationRequested)
                 App.WindowFor(_tab)?.ShowOperationNotice(
                     count == 1 ? $"{Session.Name}: 1 tmux shell is still running" : $"{Session.Name}: {count} tmux shells are still running",
-                    "Started before this session moved to the Resesh agent. Set \"Kept alive by\" to tmux to reach " + (count == 1 ? "it." : "them."));
+                    $"Started before this session moved to the {agentName}. Set \"Kept alive by\" to tmux to reach " + (count == 1 ? "it." : "them."));
         });
     }
 

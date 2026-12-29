@@ -42,7 +42,7 @@ public static class SessionMerge
         var login = loginEdited ? edited : latest;
         var routeEdited = edited.JumpHostId != original.JumpHostId || edited.Proxy != original.Proxy;
         var route = routeEdited ? edited : latest;
-        var persistenceEdited = edited.Persistent != original.Persistent || edited.SessionAgent != original.SessionAgent;
+        var persistenceEdited = edited.Persistent != original.Persistent || edited.Keeper != original.Keeper;
         var persistence = persistenceEdited ? edited : latest;
 
         return latest with
@@ -73,7 +73,7 @@ public static class SessionMerge
             PasteLineDelay = Pick(s => s.PasteLineDelay),
             PasteCharacterDelay = Pick(s => s.PasteCharacterDelay),
             Persistent = persistence.Persistent,
-            SessionAgent = persistence.SessionAgent,
+            Keeper = persistence.Keeper,
             DetachedSessions = Pick(s => s.DetachedSessions),
             ShellIntegration = Pick(s => s.ShellIntegration),
             Notes = Pick(s => s.Notes),

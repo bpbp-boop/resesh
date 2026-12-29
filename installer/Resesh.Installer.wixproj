@@ -30,5 +30,7 @@
          so only a package that left it out by accident is refused here. -->
     <Error Condition="!Exists('$(PayloadDir)\Agent\agent-manifest.json') Or !Exists('$(PayloadDir)\Agent\x86_64\resesh-agent') Or !Exists('$(PayloadDir)\Agent\aarch64\resesh-agent')"
            Text="PayloadDir has no session agent. Run eng/build-agent.ps1 before building the app." />
+    <Error Condition="!Exists('$(PayloadDir)\ReseshAgent\agent-manifest.json') Or !Exists('$(PayloadDir)\ReseshAgent\x86_64\resesh-agent') Or !Exists('$(PayloadDir)\ReseshAgent\aarch64\resesh-agent')"
+           Text="PayloadDir has no experimental session agent. Run eng/build-resesh-agent.ps1 before building the app." />
   </Target>
 </Project>

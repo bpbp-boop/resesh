@@ -126,12 +126,9 @@ public sealed partial class BulkEditSessionsDialog : ContentDialog
                 2 => false,
                 _ => null,
             },
-            SessionAgent = PersistenceBackendBox.SelectedIndex switch
-            {
-                1 => false,
-                2 => true,
-                _ => null,
-            },
+            // The bulk picker prepends "No change" to the session editor's choices.
+            Keeper = PersistenceBackendBox.SelectedIndex > 0
+                ? (SessionKeeper)(PersistenceBackendBox.SelectedIndex - 1) : null,
         };
     }
 

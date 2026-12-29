@@ -9,6 +9,13 @@ public enum AuthMethod
     None,
 }
 
+public enum SessionKeeper
+{
+    Tmux,
+    Agent,
+    ExperimentalAgent,
+}
+
 /// <summary>Where an SSH session's login comes from.</summary>
 public enum SessionLogin
 {
@@ -261,7 +268,7 @@ public sealed record Session
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int PasteCharacterDelay { get; set; }
 
-    /// <summary>Run the remote shell inside tmux so it survives disconnects (requires tmux on the host).</summary>
+    /// <summary>Keep the remote shell running when the SSH connection closes.</summary>
     public bool Persistent { get; init; }
 
     /// <summary>Connect-time handling of persistent shells left running by closed tabs.</summary>
@@ -273,6 +280,23 @@ public sealed record Session
     /// out of date. Applies only with <see cref="Persistent"/>.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SessionAgent { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExperimentalAgent { get; init; }
+
+    // Keep the existing sessionAgent boolean on disk. A missing experimental flag
+    // must never opt an existing profile into a different binary or socket directory.
+    [JsonIgnore]
+    public SessionKeeper Keeper
+    {
+        get => !SessionAgent ? SessionKeeper.Tmux
+            : ExperimentalAgent ? SessionKeeper.ExperimentalAgent : SessionKeeper.Agent;
+        init
+        {
+            SessionAgent = value is SessionKeeper.Agent or SessionKeeper.ExperimentalAgent;
+            ExperimentalAgent = value == SessionKeeper.ExperimentalAgent;
+        }
+    }
 
     /// <summary>Shell integration for new terminals; disabled for new and legacy profiles.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
